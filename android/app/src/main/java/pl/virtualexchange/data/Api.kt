@@ -101,7 +101,7 @@ object Api {
 
     @Synchronized
     private fun persistOffline(m: OfflineMarket) {
-        if (offlinePersistenceBlocked) return
+        if (offlinePersistenceBlocked || market !== m) return
         val context = appContext ?: return
 
         try {
@@ -115,7 +115,22 @@ object Api {
         }
     }
 
+    @Synchronized
+    private fun stopBotsAndPersist() {
+        botJob?.cancel()
+        botJob = null
+
+        // Przed przejściem ONLINE lub zatrzymaniem aplikacji
+        // zapisujemy ostatni stan, a nie tylko snapshot sprzed 5 kroków.
+        if (offline) {
+            market?.let { persistOffline(it) }
+        }
+    }
+
     fun setOffline(value: Boolean) {
+        // Najpierw zatrzymaj i zapisz poprzednią sesję OFFLINE.
+        if (offline && !value) stopBotsAndPersist()
+
         offline = value
         prefs?.edit()?.putBoolean("offline", value)?.apply()
         applyMode()
@@ -161,8 +176,7 @@ object Api {
     }
 
     fun pauseBots() {
-        botJob?.cancel()
-        botJob = null
+        stopBotsAndPersist()
     }
 
     fun save(url: String, key: String) {

@@ -26,7 +26,11 @@ należy skonfigurować własne konta, hasła i bezpieczne tokeny.
 **Tryb offline (domyślny):** aplikacja działa bez serwera - na telefonie chodzi lokalny silnik giełdy i boty
 (market makerzy + traderzy). Boty składają zwykłe zlecenia przez ten sam silnik co gracz, więc ceny i świece
 powstają wyłącznie z dopasowanych zleceń. Przełącznik **OFFLINE / ONLINE** jest w zakładce Więcej.
-Offline: stan nie jest zapisywany po zamknięciu aplikacji (przycisk „Resetuj symulację" zaczyna od nowa).
+Offline: stan silnika (konta, salda, aktywa, zlecenia, transakcje i dane firm) jest
+zapisywany lokalnie przez Android `AtomicFile`. Zmiany użytkownika zapisują się po operacji,
+boty tworzą snapshot co 5 kroków, a zatrzymanie botów i przejście OFFLINE → ONLINE wymusza
+końcowy zapis. Przycisk „Resetuj symulację” usuwa zapis i tworzy nową sesję. Jeśli zapis jest
+nieczytelny lub niekompatybilny, aplikacja zachowuje plik i blokuje jego automatyczne nadpisanie.
 Otwórz folder `android/` w Android Studio (Jellyfish lub nowsze), poczekaj na synchronizację Gradle i uruchom
 konfigurację `app`.
 
@@ -58,14 +62,14 @@ Pełna lista wymagań i statusów: `docs/CHECKLISTA.md`.
 
 ## Znane ograniczenia
 - Konto demo (`demo-token`) i aktywa startowe mają saldo bez pokrycia w `total_supply` - tylko do testów lokalnych.
-- Brak Gradle Wrappera (CI używa Gradle 8.9). Brak: logo aktywów, panelu moderatora, firm i akcji, PostgreSQL.
-- Tryb offline: logikę silnika i botów skompilowano i uruchomiono poza Androidem (kontrola niezmienników), ale bez zapisu stanu na dysku.
-- Kod Androida nie był kompilowany lokalnie (tylko kontrola składni) - pierwszą pełną weryfikacją jest GitHub Actions.
+- Brak Gradle Wrappera (CI używa Gradle 8.9). Brak: logo aktywów, panelu moderatora i PostgreSQL. Moduły firm, rozwoju przedsiębiorstw i IPO są już obecne; ich status opisuje `docs/CHECKLISTA.md`.
+- Tryb offline: zapis jest atomowy i cykliczny. Nagłe zabicie procesu może jednak pozostawić ostatnie kroki botów poza snapshotem; operacje użytkownika zapisują się od razu.
+- Android jest budowany i testowany w GitHub Actions. Ostatni znany zielony build to run #41 dla commita `4f36859`; nowe poprawki wymagają ponownego CI.
 - Klucze API w bazie jawnym tekstem, brak limitów zapytań - do dopracowania przed publicznym wdrożeniem.
 
-To wersja bazowa do dalszego rozwijania, a nie gotowa giełda produkcyjna.
+Projekt jest rozwijany w kierunku wersji 1.0. Nie jest gotową giełdą produkcyjną.
 Nie zawiera prawdziwych pieniędzy, płatności ani integracji z brokerem.
 
 ## WARNING
 
-THIS APP IS IN WORK AND AGTER IT FINISH ITS GONNA GO PRIVATE. GITHUB IS USED ONLY FOR WORKFLOWS AND BETTER AI INTEGRATION FOR SEARCHING FOR BUGS AND ERRORS.
+THIS APP IS UNDER ACTIVE DEVELOPMENT AND MAY BECOME PRIVATE AFTER RELEASE. GITHUB IS USED FOR SOURCE CONTROL, CI WORKFLOWS AND CODE REVIEW.

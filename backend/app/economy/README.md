@@ -1,9 +1,10 @@
 # VirtualExchange economy core (domain prototype v1)
 
-This package is a pure-Python domain layer. It is intentionally isolated from
-FastAPI routes and SQLite persistence so its money, inventory and production
-invariants can be tested before it is connected to user accounts or the
-existing company-development subsystem.
+This package contains the Python domain layer for accounting, production,
+households and money circulation. Domain rules are separated from the adapters:
+`store.py` provides SQLite persistence and `api.py` exposes the FastAPI endpoints.
+Integration with the legacy company-development subsystem is explicit and limited;
+this economy core is not identical to the separate private-company and IPO lifecycle.
 
 ## Implemented
 
@@ -66,4 +67,4 @@ tick is rolled back, logged and retried. Without it, ticks only run via `POST /e
 - One region in practice (SIM); no FX, banks, agents, events. Legacy `company_development` still
   creates its own cash in the old system; cash activated from it is imported as-is.
 - Hiring checks region workforce but does not move `employed` between groups.
-- Android is not connected.
+- Android includes an online Economy screen that consumes economy status, region, household, supplier, own-firm and transaction endpoints and exposes selected firm operations. This is a partial UI integration, not a complete management interface for every Economy Core feature. Offline mode continues to use its separate local market engine.

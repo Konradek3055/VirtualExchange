@@ -128,6 +128,94 @@ class LocalEngineTest {
         assertTrue(market.getCompanyDevelopment("NOVA").getString("cash").toBigDecimal() > BigDecimal.ZERO)
     }
 
+    @Test fun offlineSnapshotRestoresTradesOrdersAndCompanyState() {
+        val fixedNow = 1_700_000_000_000L
+        val market = OfflineMarket(
+            seed = 41,
+            wallClock = { fixedNow },
+            consumerSpendRatePerHour = BigDecimal.ZERO,
+        )
+
+        // Spółka publiczna z własnym skarbcem.
+        val asset = market.engine.createUserAsset(
+            market.playerId,
+            "NOVA",
+            "Nova Systems",
+            "Test company",
+            bd("1000000"),
+        )
+        market.registerCreatedCompany(asset)
+        market.fundCompany("NOVA", "500")
+
+        // Częściowo zrealizowane zlecenie ma pozostać otwarte po restarcie.
+        val investor = market.engine.createAccount("Investor", false, bd("1000")).id
+
+        market.engine.placeOrder(
+            market.playerId, "NOVA", "sell", "limit", bd("10"), bd("2")
+        )
+        val matched = market.engine.placeOrder(
+            investor, "NOVA", "buy", "limit", bd("4"), bd("2")
+        )
+        assertEquals("FILLED", matched.order.status)
+
+        val openBefore = market.engine.openOrdersOf(market.playerId, "NOVA")
+        assertEquals(1, openBefore.size)
+        assertEquals("PARTIAL", openBefore.single().status)
+
+        // Firma prywatna również musi przetrwać zapis.
+        market.foundPrivateCompany(
+            "North Labs",
+            "Test company",
+            "technology",
+            "jdg",
+            bd("1500"),
+        )
+
+        val tradesBefore = market.engine.trades.count { it.symbol == "NOVA" }
+        val companyCashBefore =
+            market.getCompanyDevelopment("NOVA").getString("cash").toBigDecimal()
+        val economyBefore = market.economyTotal()
+
+        // Symulacja rzeczywistego zapisu i odczytu pliku JSON.
+        val saved = org.json.JSONObject(market.snapshot().toString())
+
+        val restored = OfflineMarket(
+            seed = 42,
+            restoredState = saved,
+            wallClock = { fixedNow },
+            consumerSpendRatePerHour = BigDecimal.ZERO,
+        )
+
+        assertEquals(market.playerId, restored.playerId)
+        assertEquals(
+            tradesBefore,
+            restored.engine.trades.count { it.symbol == "NOVA" },
+        )
+
+        val restoredOrders =
+            restored.engine.openOrdersOf(restored.playerId, "NOVA")
+
+        assertEquals(1, restoredOrders.size)
+        assertEquals("PARTIAL", restoredOrders.single().status)
+        assertEquals(0, bd("6").compareTo(restoredOrders.single().remaining))
+
+        val companyCashAfter =
+            restored.getCompanyDevelopment("NOVA").getString("cash").toBigDecimal()
+
+        assertEquals(0, companyCashBefore.compareTo(companyCashAfter))
+
+        val privateCompanies = restored.listPrivateCompanies()
+        assertEquals(1, privateCompanies.length())
+        assertEquals(
+            "North Labs",
+            privateCompanies.getJSONObject(0).getString("name"),
+        )
+
+        assertEquals(0, economyBefore.compareTo(restored.economyTotal()))
+
+        restored.engine.checkInvariants()
+    }
+
     @Test fun offlineClockFollowsInjectedWallClock() {
         var now = 1_700_000_000_000L
         val market = OfflineMarket(seed = 101, wallClock = { now }, consumerSpendRatePerHour = BigDecimal.ZERO)
