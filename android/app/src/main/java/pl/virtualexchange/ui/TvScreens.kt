@@ -695,6 +695,19 @@ fun TvPortfolioTab(store: Store, scope: CoroutineScope) {
                         PortfolioMetric("AKTYWA", assetsValue, showValues, Modifier.weight(1f), Color.White)
                         PortfolioMetric("ZABLOK.", lockedCash, showValues, Modifier.weight(1f), Tv.Muted)
                     }
+                    if (total > 0.0) {
+                        val cashFrac = ((cash + lockedCash) / total).toFloat().coerceIn(0f, 1f)
+                        val assetFrac = (1f - cashFrac).coerceIn(0f, 1f)
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Tv.Chip)) {
+                            if (cashFrac > 0.01f) Box(Modifier.fillMaxHeight().weight(cashFrac).background(Tv.Up))
+                            if (assetFrac > 0.01f) Box(Modifier.fillMaxHeight().weight(assetFrac).background(Tv.Blue))
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Gotówka ${(cashFrac * 100).toInt()}%", color = Tv.Up, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                            Text("Aktywa ${(assetFrac * 100).toInt()}%", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
                 }
                 if (store.accountError.isNotBlank()) Text(store.accountError, color = Tv.Down, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
                 Spacer(Modifier.height(14.dp))

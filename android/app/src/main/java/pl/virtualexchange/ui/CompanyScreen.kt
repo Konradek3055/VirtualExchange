@@ -1,6 +1,9 @@
 package pl.virtualexchange.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,7 +13,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -421,6 +428,11 @@ private fun CompanyDevelopmentCard(
     val revenue = state.optString("hourly_revenue", "0").toDoubleOrNull() ?: 0.0
     val expenses = state.optString("hourly_expenses", "0").toDoubleOrNull() ?: 0.0
     val profit = state.optString("hourly_profit", "0").toDoubleOrNull() ?: 0.0
+    val devIndex = state.optInt("development_index", 100)
+    val marginPct = if (revenue > 0.0) (profit / revenue * 100.0) else 0.0
+    val estValuation = cash + (profit.coerceAtLeast(0.0) * 24.0 * 7.0) + (devIndex * 18.0)
+    var selectedBranch by remember(state.optString("symbol")) { mutableStateOf("production") }
+    var showAllBranches by remember(state.optString("symbol")) { mutableStateOf(false) }
     TvCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
@@ -442,6 +454,24 @@ private fun CompanyDevelopmentCard(
             CompanyStat("PRZYCHÓD / H", fmtUsd(revenue))
             CompanyStat("KOSZTY / H", fmtUsd(expenses))
             CompanyStat("WYNIK / H", fmtUsd(profit))
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(9.dp)).background(Tv.Bg).padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text("SZACOWANA WYCENA", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text(fmtUsd(estValuation) + " USD", color = Tv.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("MARŻA OPERACYJNA", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    fmtPct(marginPct),
+                    color = if (marginPct >= 0) Tv.Up else Tv.Down,
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+                )
+            }
         }
         Text("WYNIKI OD STARTU", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(top = 9.dp, bottom = 4.dp))
@@ -490,20 +520,60 @@ private fun CompanyDevelopmentCard(
                 Text("ZATRUDNIJ +1", color = Color(0xFF07131E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Text("UPGRADY I ROZWÓJ DZIAŁÓW", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 14.dp, bottom = 3.dp))
-        Text("Upgrady są finansowane z kasy firmy i trwale zwiększają przychody, popyt oraz jakość produktu.",
-            color = Tv.Muted, fontSize = 9.sp, modifier = Modifier.padding(bottom = 7.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 3.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("GRAF UPGRADÓW FIRMY", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (showAllBranches) "TYLKO WYBRANY" else "POKAŻ WSZYSTKIE",
+                color = Tv.Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { showAllBranches = !showAllBranches }.padding(4.dp),
+            )
+        }
+        Text("Kliknij węzeł na grafie, aby zobaczyć poziom, efekt i wykonać upgrade z kasy firmy.",
+            color = Tv.Muted, fontSize = 9.sp, modifier = Modifier.padding(bottom = 8.dp))
         val upgradesObj = state.optJSONObject("upgrades")
-        CompanyBranch("BIURO I ZARZĄDZANIE", "office", state.optInt("office_level"), next?.optLong("office", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("office"), onUpgrade)
-        Spacer(Modifier.height(7.dp))
-        CompanyBranch("LABORATORIUM I R&D", "research", state.optInt("research_level"), next?.optLong("research", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("research"), onUpgrade)
-        Spacer(Modifier.height(7.dp))
-        CompanyBranch("MARKETING I SPRZEDAŻ", "marketing", state.optInt("marketing_level"), next?.optLong("marketing", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("marketing"), onUpgrade)
-        Spacer(Modifier.height(7.dp))
-        CompanyBranch("PRODUKCJA I PRODUKT", "production", state.optInt("production_level"), next?.optLong("production", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("production"), onUpgrade)
-        Spacer(Modifier.height(7.dp))
-        CompanyBranch("LOGISTYKA I OPERACJE", "logistics", state.optInt("logistics_level"), next?.optLong("logistics", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("logistics"), onUpgrade)
+        val branches = listOf(
+            "office" to "BIURO I ZARZĄDZANIE",
+            "research" to "LABORATORIUM I R&D",
+            "marketing" to "MARKETING I SPRZEDAŻ",
+            "production" to "PRODUKCJA I PRODUKT",
+            "logistics" to "LOGISTYKA I OPERACJE",
+        )
+        CompanyUpgradeGraph(
+            companyLevel = state.optInt("company_level", 1),
+            devIndex = devIndex,
+            maxLevel = maxLevel,
+            cashAvailable = cash,
+            selectedBranch = selectedBranch,
+            levels = mapOf(
+                "office" to state.optInt("office_level"),
+                "research" to state.optInt("research_level"),
+                "marketing" to state.optInt("marketing_level"),
+                "production" to state.optInt("production_level"),
+                "logistics" to state.optInt("logistics_level"),
+            ),
+            costs = mapOf(
+                "office" to (next?.optLong("office", 500L) ?: 500L),
+                "research" to (next?.optLong("research", 500L) ?: 500L),
+                "marketing" to (next?.optLong("marketing", 500L) ?: 500L),
+                "production" to (next?.optLong("production", 500L) ?: 500L),
+                "logistics" to (next?.optLong("logistics", 500L) ?: 500L),
+            ),
+            onSelect = { selectedBranch = it },
+        )
+        Spacer(Modifier.height(10.dp))
+        val visibleBranches = if (showAllBranches) branches else branches.filter { it.first == selectedBranch }
+        visibleBranches.forEachIndexed { idx, (key, title) ->
+            if (idx > 0) Spacer(Modifier.height(7.dp))
+            CompanyBranch(
+                title, key, state.optInt("${key}_level"),
+                next?.optLong(key, 500L) ?: 500L, maxLevel, busy, cash,
+                upgradesObj?.optJSONObject(key), onUpgrade,
+            )
+        }
         Text(if (allowDividends)
             "Firma działa w symulacji godzinowej. Rozwój wpływa na produktywność, popyt, jakość produktu i koszty. Dywidenda trafia proporcjonalnie do aktualnych akcjonariuszy, a kurs wynika z dopasowanych zleceń."
             else "Prywatne przedsiębiorstwo nie wypłaca dywidendy giełdowej. Kapitał zostaje w firmie i finansuje pensje, inwestycje, zapasy oraz rozwój przed IPO.",
@@ -546,6 +616,116 @@ private val BRANCH_EFFECTS = mapOf(
     "production" to "+16% produktywności, +6 jakości / poz.",
     "logistics" to "+6% produktywności i skalowanie / poz.",
 )
+
+@Composable
+private fun CompanyUpgradeGraph(
+    companyLevel: Int,
+    devIndex: Int,
+    maxLevel: Int,
+    cashAvailable: Double,
+    selectedBranch: String,
+    levels: Map<String, Int>,
+    costs: Map<String, Long>,
+    onSelect: (String) -> Unit,
+) {
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Tv.Bg)
+            .border(1.dp, Tv.Line, RoundedCornerShape(12.dp)).padding(10.dp),
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            val root = Offset(w * 0.5f, h * 0.16f)
+            val row1Y = h * 0.50f
+            val row2Y = h * 0.84f
+            val targets = listOf(
+                "office" to Offset(w * 0.17f, row1Y),
+                "research" to Offset(w * 0.50f, row1Y),
+                "marketing" to Offset(w * 0.83f, row1Y),
+                "production" to Offset(w * 0.30f, row2Y),
+                "logistics" to Offset(w * 0.70f, row2Y),
+            )
+            targets.forEach { (key, pt) ->
+                val active = key == selectedBranch
+                val lvl = levels[key] ?: 0
+                val cost = costs[key] ?: 500L
+                val ready = lvl < maxLevel && cashAvailable >= cost.toDouble()
+                val lineColor = when {
+                    active -> Tv.Blue
+                    lvl >= maxLevel -> Tv.Gold.copy(alpha = 0.75f)
+                    ready -> Tv.Up.copy(alpha = 0.65f)
+                    else -> Tv.Line
+                }
+                val path = Path().apply {
+                    moveTo(root.x, root.y)
+                    cubicTo(root.x, (root.y + pt.y) * 0.5f, pt.x, (root.y + pt.y) * 0.5f, pt.x, pt.y)
+                }
+                drawPath(path, lineColor, style = Stroke(width = if (active) 3.dp.toPx() else 1.6.dp.toPx()))
+            }
+        }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(Tv.Card)
+                    .border(1.5.dp, Tv.Gold, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("HQ FIRMY · POZ. $companyLevel", color = Tv.Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Indeks $devIndex", color = Tv.Muted, fontSize = 9.sp)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                GraphNode("Biuro", "office", levels["office"] ?: 0, maxLevel, costs["office"] ?: 500L, cashAvailable, selectedBranch == "office", Modifier.weight(1f), onSelect)
+                GraphNode("R&D", "research", levels["research"] ?: 0, maxLevel, costs["research"] ?: 500L, cashAvailable, selectedBranch == "research", Modifier.weight(1f), onSelect)
+                GraphNode("Marketing", "marketing", levels["marketing"] ?: 0, maxLevel, costs["marketing"] ?: 500L, cashAvailable, selectedBranch == "marketing", Modifier.weight(1f), onSelect)
+            }
+            Row(Modifier.fillMaxWidth(0.84f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GraphNode("Produkcja", "production", levels["production"] ?: 0, maxLevel, costs["production"] ?: 500L, cashAvailable, selectedBranch == "production", Modifier.weight(1f), onSelect)
+                GraphNode("Logistyka", "logistics", levels["logistics"] ?: 0, maxLevel, costs["logistics"] ?: 500L, cashAvailable, selectedBranch == "logistics", Modifier.weight(1f), onSelect)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GraphNode(
+    shortName: String,
+    branch: String,
+    level: Int,
+    maxLevel: Int,
+    cost: Long,
+    cashAvailable: Double,
+    selected: Boolean,
+    modifier: Modifier,
+    onSelect: (String) -> Unit,
+) {
+    val atMax = level >= maxLevel
+    val ready = !atMax && cashAvailable >= cost.toDouble()
+    val borderColor = when {
+        selected -> Tv.Blue
+        atMax -> Tv.Gold
+        ready -> Tv.Up
+        else -> Tv.Line
+    }
+    Column(
+        modifier.clip(RoundedCornerShape(9.dp))
+            .background(if (selected) Tv.Blue.copy(alpha = 0.16f) else Tv.Card)
+            .border(if (selected) 1.8.dp else 1.dp, borderColor, RoundedCornerShape(9.dp))
+            .clickable { onSelect(branch) }
+            .padding(horizontal = 6.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(shortName, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(
+            if (atMax) "MAX" else "$level/$maxLevel",
+            color = when {
+                atMax -> Tv.Gold
+                ready -> Tv.Up
+                else -> Tv.Muted
+            },
+            fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace,
+        )
+    }
+}
 
 @Composable
 private fun CompanyBranch(
