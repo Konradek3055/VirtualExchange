@@ -73,12 +73,7 @@ fun ExchangeApp() {
     LaunchedEffect(store.selected) { Api.connect(store.selected) }
     LaunchedEffect(Unit) {
         Api.ticks.collect {
-            try {
-                store.refreshMarket()
-                store.refreshAccount()
-            } catch (_: Exception) {
-                // Cykliczne odświeżanie ponowi pobieranie.
-            }
+            store.refreshLive()
         }
     }
     DisposableEffect(Unit) { onDispose { Api.disconnect(); Api.pauseBots() } }

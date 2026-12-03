@@ -37,8 +37,23 @@ class Store {
     var accountError by mutableStateOf("")
     var message by mutableStateOf("")
 
+    val favorites = mutableStateMapOf<String, Boolean>()
+
     val lastPrice: String
         get() = assets.firstOrNull { it.optString("symbol") == selected }?.optString("last_price", "0") ?: "0"
+
+    suspend fun refreshLive() {
+        try {
+            assets = Api.getArray("assets").objects()
+            refreshMarket()
+            if (Api.offline) {
+                bots = try { Api.getArray("bots").objects() } catch (_: Exception) { bots }
+            }
+            refreshAccount()
+        } catch (_: Exception) {
+            // Cykliczne odświeżanie ponowi pobieranie.
+        }
+    }
 
     suspend fun refreshMarket() {
         val symbol = selected
@@ -50,6 +65,7 @@ class Store {
         candles = fillCandles(
             parseCandles(Api.getArray("candles/$symbol?limit=2000&interval=$iv")),
             TvIntervals.seconds(iv),
+            continuous = false,
         )
         stats = try {
             Api.getObject("stats")
@@ -96,9 +112,7 @@ class Store {
                 selected = assets.first().optString("symbol")
             }
             refreshMarket()
-            bots = if (Api.offline) {
-                try { Api.getArray("bots").objects() } catch (_: Exception) { emptyList() }
-            } else emptyList()
+            bots = try { Api.getArray("bots").objects() } catch (_: Exception) { emptyList() }
             try { refreshSparks() } catch (_: Exception) {}
             status = if (Api.offline) "OFFLINE · symulacja z botami" else "ONLINE · wspólny rynek"
         } catch (error: Exception) {

@@ -210,22 +210,48 @@ object Api {
     suspend fun register(username: String) =
         post("accounts", JSONObject().put("username", username.trim()), auth = false)
 
+    private var socketSymbol: String = ""
+    private var reconnectJob: Job? = null
+
     fun connect(symbol: String) {
+        socketSymbol = symbol
         disconnect()
         if (offline) return
         try {
-            val url = baseUrl.replaceFirst("http", "ws") + "ws/" + symbol
+            val url = baseUrl.replaceFirst("http", "ws") + "ws/market"
             socket = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     ticks.tryEmit(symbol)
                 }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                    scheduleReconnect()
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (code != 1000) scheduleReconnect()
+                }
             })
         } catch (e: Exception) {
-            socket = null   // zły adres - działa odświeżanie cykliczne
+            socket = null
+            scheduleReconnect()
+        }
+    }
+
+    private fun scheduleReconnect() {
+        if (offline) return
+        reconnectJob?.cancel()
+        reconnectJob = botScope.launch {
+            delay(2000)
+            if (!offline && socketSymbol.isNotEmpty()) {
+                connect(socketSymbol)
+            }
         }
     }
 
     fun disconnect() {
+        reconnectJob?.cancel()
+        reconnectJob = null
         socket?.close(1000, null)
         socket = null
     }

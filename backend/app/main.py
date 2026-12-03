@@ -7,6 +7,7 @@ from .engine import place_order,cancel_order,seed
 from .assets import asset_info, create_user_asset, report_asset
 from .economy.api import router as economy_router
 from .economy import scheduler as economy_scheduler
+from . import market_bots
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
 import calendar
@@ -31,12 +32,18 @@ async def start_economy_ticker():
     seconds = economy_scheduler.interval_seconds()
     if seconds:
         app.state.economy_task = asyncio.create_task(economy_scheduler.run_loop(seconds))
+    if market_bots.bots_enabled():
+        await asyncio.to_thread(market_bots.seed_bots_and_history)
+        app.state.bots_task = asyncio.create_task(
+            market_bots.run_loop(market_bots.bot_interval_seconds(), notify_many)
+        )
 
 @app.on_event("shutdown")
 async def stop_economy_ticker():
-    task = getattr(app.state, "economy_task", None)
-    if task:
-        task.cancel()
+    for attr in ("economy_task", "bots_task"):
+        task = getattr(app.state, attr, None)
+        if task:
+            task.cancel()
 
 def account_from_key(key):
     if not key:
@@ -204,12 +211,25 @@ def company_staff(symbol:str,body:dict,x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
     return manage_company_staff(account["id"],symbol.upper(),str(body.get("action", "")),body.get("count", 1))
 
+@app.get("/bots")
+def bots():
+    if not market_bots.bots_enabled():
+        return []
+    return market_bots.bot_overview()
+
 async def notify(symbol):
-    for ws in list(sockets.get(symbol,set())):
-        try:
-            await ws.send_json({"type":"update","symbol":symbol})
-        except Exception:
-            sockets[symbol].discard(ws)
+    symbol = symbol.upper()
+    payload = {"type":"update","symbol":symbol}
+    for target in (symbol, "*"):
+        for ws in list(sockets.get(target,set())):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                sockets[target].discard(ws)
+
+async def notify_many(symbols):
+    for sym in symbols:
+        await notify(sym)
 
 @app.post("/orders")
 async def add_order(body:OrderIn,x_api_key:str|None=Header(default=None)):
@@ -290,6 +310,17 @@ def candles(symbol:str,limit:int=100,interval:str="1m"):
             c["close"] = p
             c["volume"] += q
     return list(result.values())[-limit:]
+
+@app.websocket("/ws/market")
+async def global_market_ws(ws:WebSocket):
+    await ws.accept()
+    sockets.setdefault("*",set()).add(ws)
+    try:
+        await ws.send_json({"type":"connected","symbol":"*"})
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        sockets.get("*",set()).discard(ws)
 
 @app.websocket("/ws/{symbol}")
 async def market_ws(ws:WebSocket,symbol:str):

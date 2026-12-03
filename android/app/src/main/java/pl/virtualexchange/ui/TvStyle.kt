@@ -37,18 +37,18 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlin.math.abs
 
-/** System wizualny VirtualExchange. Wykres TradingView zachowuje własne kolory i geometrię. */
+/** System wizualny VirtualExchange w stylu OKX / Binance / TradingView. */
 object Tv {
-    // Własna identyfikacja VirtualExchange. Wykres TradingView zachowuje własną paletę.
-    val Bg = Color(0xFF0A0F18)
-    val Card = Color(0xFF121B2A)
-    val Chip = Color(0xFF1B293B)
-    val Line = Color(0xFF26364A)
-    val Muted = Color(0xFF91A2B8)
-    val Up = Color(0xFF19C99A)
-    val Down = Color(0xFFFF647C)
-    val Blue = Color(0xFF48B9FF)
-    val Light = Color(0xFFE5F5FF)
+    val Bg = Color(0xFF0B0E11)
+    val Card = Color(0xFF161A1E)
+    val Chip = Color(0xFF1E2329)
+    val Line = Color(0xFF2B3139)
+    val Muted = Color(0xFF848E9C)
+    val Up = Color(0xFF0ECB81)
+    val Down = Color(0xFFF6465D)
+    val Blue = Color(0xFF2962FF)
+    val Gold = Color(0xFFF0B90B)
+    val Light = Color(0xFFEAECEF)
 }
 
 private val PL = Locale.forLanguageTag("pl-PL")
@@ -195,7 +195,7 @@ fun TvBottomBar(tab: Int, onTab: (Int) -> Unit) {
         "Portfel" to Icons.Outlined.AccountBalanceWallet,
         "Spółki" to Icons.Outlined.Business,
     )
-    Column(Modifier.fillMaxWidth().background(Color(0xFF0D1522)).navigationBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(Color(0xFF11151B)).navigationBarsPadding()) {
         HorizontalDivider(color = Tv.Line)
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 8.dp),

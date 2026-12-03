@@ -17,6 +17,53 @@ BRANCHES = {
     "production": "production_level",
     "logistics": "logistics_level",
 }
+UPGRADE_META = {
+    "office": {
+        "title": "BIURO I ZARZĄDZANIE",
+        "effect": "+3,5% produktywności / poz.",
+        "tiers": [
+            "Biuro Coworkingowe", "Małe Biuro", "Dział Operacyjny", "Piętro Biurowe",
+            "Regionalne HQ", "Centrum Zarządzania", "Nowoczesny Kampus", "Biurowiec Klasy A",
+            "Globalne Centrum", "Wieżowiec Korporacyjny",
+        ],
+    },
+    "research": {
+        "title": "LABORATORIUM I R&D",
+        "effect": "+9% produktywności, +4 jakości / poz.",
+        "tiers": [
+            "Warsztat Prototypów", "Pracownia Testowa", "Dział R&D", "Laboratorium Innowacji",
+            "Centrum Patentowe", "Instytut Technologii", "Hub Automatyzacji", "Laboratorium AI",
+            "Akademia Badawcza", "Centrum Przyszłości",
+        ],
+    },
+    "marketing": {
+        "title": "MARKETING I SPRZEDAŻ",
+        "effect": "+11% popytu, +12 klientów / poz.",
+        "tiers": [
+            "Wizytówki i Social Media", "Kampania Lokalna", "Zespół Sprzedaży", "Agencja Marki",
+            "Reklama Ogólnokrajowa", "Sieć Partnerska", "Ekspansja Międzynarodowa", "Globalny Branding",
+            "Dominacja Rynkowa", "Ikona Rynku",
+        ],
+    },
+    "production": {
+        "title": "PRODUKCJA I PRODUKT",
+        "effect": "+16% produktywności, +6 jakości / poz.",
+        "tiers": [
+            "Linia Ręczna", "Półautomatyzacja", "Zakład Produkcyjny", "Linia Szybkiego Montażu",
+            "Fabryka Modułowa", "Robotyzacja Przemysłowa", "Smart Factory 4.0", "Mega-Zakład",
+            "Sieć Fabryk", "Autonomiczna Megafabryka",
+        ],
+    },
+    "logistics": {
+        "title": "LOGISTYKA I OPERACJE",
+        "effect": "+6% produktywności i skalowanie / poz.",
+        "tiers": [
+            "Magazyn Podręczny", "Własny Transport", "Centrum Dystrybucji", "Sieć Kurierska",
+            "Zautomatyzowany Magazyn", "Hub Logistyczny", "Łańcuch Dostaw JIT", "Port Przeładunkowy",
+            "Globalna Flota", "Sieć Logistyczna 24/7",
+        ],
+    },
+}
 D = Decimal
 CENT = D("0.01")
 
@@ -142,6 +189,18 @@ def _payload(row):
         "status": "OPERATING" if D(row["cash"]) > 0 else "LOW_CAPITAL",
         "next_costs": {
             key: BASE_COST * (int(row[field]) + 1) ** 2 if int(row[field]) < MAX_LEVEL else 0
+            for key, field in BRANCHES.items()
+        },
+        "upgrades": {
+            key: {
+                "title": UPGRADE_META[key]["title"],
+                "effect": UPGRADE_META[key]["effect"],
+                "level": int(row[field]),
+                "max_level": MAX_LEVEL,
+                "current_name": UPGRADE_META[key]["tiers"][int(row[field]) - 1] if int(row[field]) > 0 else "Poziom podstawowy",
+                "next_name": UPGRADE_META[key]["tiers"][int(row[field])] if int(row[field]) < MAX_LEVEL else "Maksymalny poziom",
+                "cost": BASE_COST * (int(row[field]) + 1) ** 2 if int(row[field]) < MAX_LEVEL else 0,
+            }
             for key, field in BRANCHES.items()
         },
         "max_level": MAX_LEVEL,

@@ -490,19 +490,20 @@ private fun CompanyDevelopmentCard(
                 Text("ZATRUDNIJ +1", color = Color(0xFF07131E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
-        Text("ROZWÓJ DZIAŁÓW", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+        Text("UPGRADY I ROZWÓJ DZIAŁÓW", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(top = 14.dp, bottom = 3.dp))
-        Text("Ulepszenia są finansowane z kasy firmy. Wpłać kapitał, jeśli brakuje środków.",
+        Text("Upgrady są finansowane z kasy firmy i trwale zwiększają przychody, popyt oraz jakość produktu.",
             color = Tv.Muted, fontSize = 9.sp, modifier = Modifier.padding(bottom = 7.dp))
-        CompanyBranch("BIURO I ZARZĄDZANIE", "office", state.optInt("office_level"), next?.optLong("office", 500L) ?: 500L, maxLevel, busy, cash, onUpgrade)
+        val upgradesObj = state.optJSONObject("upgrades")
+        CompanyBranch("BIURO I ZARZĄDZANIE", "office", state.optInt("office_level"), next?.optLong("office", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("office"), onUpgrade)
         Spacer(Modifier.height(7.dp))
-        CompanyBranch("LABORATORIUM I R&D", "research", state.optInt("research_level"), next?.optLong("research", 500L) ?: 500L, maxLevel, busy, cash, onUpgrade)
+        CompanyBranch("LABORATORIUM I R&D", "research", state.optInt("research_level"), next?.optLong("research", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("research"), onUpgrade)
         Spacer(Modifier.height(7.dp))
-        CompanyBranch("MARKETING I SPRZEDAŻ", "marketing", state.optInt("marketing_level"), next?.optLong("marketing", 500L) ?: 500L, maxLevel, busy, cash, onUpgrade)
+        CompanyBranch("MARKETING I SPRZEDAŻ", "marketing", state.optInt("marketing_level"), next?.optLong("marketing", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("marketing"), onUpgrade)
         Spacer(Modifier.height(7.dp))
-        CompanyBranch("PRODUKCJA I PRODUKT", "production", state.optInt("production_level"), next?.optLong("production", 500L) ?: 500L, maxLevel, busy, cash, onUpgrade)
+        CompanyBranch("PRODUKCJA I PRODUKT", "production", state.optInt("production_level"), next?.optLong("production", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("production"), onUpgrade)
         Spacer(Modifier.height(7.dp))
-        CompanyBranch("LOGISTYKA I OPERACJE", "logistics", state.optInt("logistics_level"), next?.optLong("logistics", 500L) ?: 500L, maxLevel, busy, cash, onUpgrade)
+        CompanyBranch("LOGISTYKA I OPERACJE", "logistics", state.optInt("logistics_level"), next?.optLong("logistics", 500L) ?: 500L, maxLevel, busy, cash, upgradesObj?.optJSONObject("logistics"), onUpgrade)
         Text(if (allowDividends)
             "Firma działa w symulacji godzinowej. Rozwój wpływa na produktywność, popyt, jakość produktu i koszty. Dywidenda trafia proporcjonalnie do aktualnych akcjonariuszy, a kurs wynika z dopasowanych zleceń."
             else "Prywatne przedsiębiorstwo nie wypłaca dywidendy giełdowej. Kapitał zostaje w firmie i finansuje pensje, inwestycje, zapasy oraz rozwój przed IPO.",
@@ -510,33 +511,93 @@ private fun CompanyDevelopmentCard(
     }
 }
 
+private val BRANCH_TIERS = mapOf(
+    "office" to listOf(
+        "Biuro Coworkingowe", "Małe Biuro", "Dział Operacyjny", "Piętro Biurowe",
+        "Regionalne HQ", "Centrum Zarządzania", "Nowoczesny Kampus", "Biurowiec Klasy A",
+        "Globalne Centrum", "Wieżowiec Korporacyjny",
+    ),
+    "research" to listOf(
+        "Warsztat Prototypów", "Pracownia Testowa", "Dział R&D", "Laboratorium Innowacji",
+        "Centrum Patentowe", "Instytut Technologii", "Hub Automatyzacji", "Laboratorium AI",
+        "Akademia Badawcza", "Centrum Przyszłości",
+    ),
+    "marketing" to listOf(
+        "Wizytówki i Social Media", "Kampania Lokalna", "Zespół Sprzedaży", "Agencja Marki",
+        "Reklama Ogólnokrajowa", "Sieć Partnerska", "Ekspansja Międzynarodowa", "Globalny Branding",
+        "Dominacja Rynkowa", "Ikona Rynku",
+    ),
+    "production" to listOf(
+        "Linia Ręczna", "Półautomatyzacja", "Zakład Produkcyjny", "Linia Szybkiego Montażu",
+        "Fabryka Modułowa", "Robotyzacja Przemysłowa", "Smart Factory 4.0", "Mega-Zakład",
+        "Sieć Fabryk", "Autonomiczna Megafabryka",
+    ),
+    "logistics" to listOf(
+        "Magazyn Podręczny", "Własny Transport", "Centrum Dystrybucji", "Sieć Kurierska",
+        "Zautomatyzowany Magazyn", "Hub Logistyczny", "Łańcuch Dostaw JIT", "Port Przeładunkowy",
+        "Globalna Flota", "Sieć Logistyczna 24/7",
+    ),
+)
+
+private val BRANCH_EFFECTS = mapOf(
+    "office" to "+3,5% produktywności / poz.",
+    "research" to "+9% produktywności, +4 jakości / poz.",
+    "marketing" to "+11% popytu, +12 klientów / poz.",
+    "production" to "+16% produktywności, +6 jakości / poz.",
+    "logistics" to "+6% produktywności i skalowanie / poz.",
+)
+
 @Composable
 private fun CompanyBranch(
     label: String, branch: String, level: Int, cost: Long, maxLevel: Int,
-    busy: Boolean, cashAvailable: Double, onUpgrade: (String) -> Unit,
+    busy: Boolean, cashAvailable: Double, meta: JSONObject?, onUpgrade: (String) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Tv.Chip).padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Text("Poziom $level / $maxLevel", color = Tv.Muted, fontSize = 10.sp,
-                modifier = Modifier.padding(top = 3.dp))
+    val atMax = level >= maxLevel
+    val affordable = cashAvailable >= cost.toDouble()
+    val tiers = BRANCH_TIERS[branch].orEmpty()
+    val currentName = meta?.optString("current_name")?.takeIf { it.isNotBlank() }
+        ?: if (level > 0 && level <= tiers.size) tiers[level - 1] else "Poziom podstawowy"
+    val nextName = meta?.optString("next_name")?.takeIf { it.isNotBlank() }
+        ?: if (level < tiers.size) tiers[level] else "Maksymalny poziom"
+    val effectText = meta?.optString("effect")?.takeIf { it.isNotBlank() }
+        ?: BRANCH_EFFECTS[branch].orEmpty()
+    val progress = (level.toFloat() / maxLevel.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp)).background(Tv.Chip).padding(11.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(effectText, color = Tv.Up, fontSize = 9.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 2.dp))
+            }
+            Text("Poz. $level / $maxLevel", color = Tv.Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
-        val atMax = level >= maxLevel
-        val affordable = cashAvailable >= cost.toDouble()
-        Button(onClick = { onUpgrade(branch) }, enabled = !busy && !atMax && affordable,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = if (atMax) Tv.Chip else Tv.Blue),
-            shape = RoundedCornerShape(9.dp)) {
-            Text(
-                when {
-                    atMax -> "MAX"
-                    !affordable -> "BRAK ŚRODKÓW"
-                    else -> "ROZWIŃ · ${fmtUsd(cost.toDouble())} USD"
-                },
-                color = if (atMax) Tv.Muted else Color(0xFF07131E),
-                fontSize = 9.sp, fontWeight = FontWeight.Bold
-            )
+        Spacer(Modifier.height(6.dp))
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Tv.Bg)) {
+            Box(Modifier.fillMaxWidth(progress).height(4.dp).background(if (atMax) Tv.Up else Tv.Blue))
+        }
+        Spacer(Modifier.height(7.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("Obecnie: $currentName", color = Tv.Muted, fontSize = 9.sp, maxLines = 1)
+                if (!atMax) {
+                    Text("Upgrade: $nextName", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+            }
+            Button(onClick = { onUpgrade(branch) }, enabled = !busy && !atMax && affordable,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = if (atMax) Tv.Bg else Tv.Blue),
+                shape = RoundedCornerShape(8.dp)) {
+                Text(
+                    when {
+                        atMax -> "MAX POZIOM"
+                        !affordable -> "BRAK ŚRODKÓW"
+                        else -> "UPGRADE · ${fmtUsd(cost.toDouble())} USD"
+                    },
+                    color = if (atMax) Tv.Up else Color.White,
+                    fontSize = 9.sp, fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.*
@@ -121,9 +122,76 @@ fun TerminalChartTab(store: Store, onTrade: () -> Unit) {
         try { store.refreshMarket() } catch (_: Exception) {}
     }
     val asset = store.assets.firstOrNull { it.optString("symbol") == store.selected }
+    val stat = store.stats.optJSONObject(store.selected)
+    val pct = change(store, store.selected)
+    val lastPx = asset?.optString("last_price", "0") ?: "0"
     val intervalSec = TvIntervals.seconds(store.interval)
 
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF0B0E11))) {
+        // Binance / OKX / TradingView top ticker strip
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF131722)).statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).clickable { showPicker = true }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${store.selected}/USD", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(" ▾", color = MUTED, fontSize = 13.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Change(pct)
+                }
+                Text(
+                    fmtPx(lastPx),
+                    color = if ((pct ?: 0.0) >= 0) GREEN else RED,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    "24h H ${stat?.optString("high")?.takeUnless { it == "null" }?.let { fmtPx(it) } ?: "—"}",
+                    color = MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    "24h L ${stat?.optString("low")?.takeUnless { it == "null" }?.let { fmtPx(it) } ?: "—"}",
+                    color = MUTED, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+        // Quick timeframe selector bar (Binance / TradingView style)
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF0E121A))
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf("1m", "5m", "15m", "1h", "4h", "1d").forEach { iv ->
+                val active = store.interval == iv
+                Box(
+                    Modifier.clip(RoundedCornerShape(6.dp))
+                        .background(if (active) Color(0xFF2962FF).copy(alpha = 0.22f) else Color.Transparent)
+                        .clickable { store.interval = iv }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        TvIntervals.label(iv),
+                        color = if (active) Color(0xFF48B9FF) else MUTED,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
+            }
+            Box(
+                Modifier.clip(RoundedCornerShape(6.dp))
+                    .clickable { showInterval = true }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text("Więcej ▾", color = MUTED, fontSize = 12.sp)
+            }
+        }
         TvChart(
             store.candles, store.selected, asset?.optString("name").orEmpty(),
             intervalSec, rangeReq, store.indicators, store.tool, drawings,
@@ -133,19 +201,13 @@ fun TerminalChartTab(store: Store, onTrade: () -> Unit) {
             modifier = Modifier.weight(1f).fillMaxWidth()
         )
         Row(
-            Modifier.fillMaxWidth().background(Color(0xFF0A0A0A)).padding(horizontal = 10.dp, vertical = 2.dp),
+            Modifier.fillMaxWidth().background(Color(0xFF131722)).padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = { showPicker = true }) {
-                    Text(store.selected, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-                TextButton(onClick = { showInterval = true }) {
-                    Text(TvIntervals.label(store.interval), color = Color.White, fontSize = 16.sp)
-                }
                 IconButton(onClick = { showType = true }) {
                     Icon(Icons.Outlined.BarChart, "Typ wykresu", tint = if (store.chartType != ChartType.CANDLES) BLUE else Color.White)
                 }
@@ -157,11 +219,20 @@ fun TerminalChartTab(store: Store, onTrade: () -> Unit) {
                 }
                 IconButton(onClick = { showInfo = true }) { Icon(Icons.Outlined.Info, "Info", tint = MUTED) }
             }
-            Button(
-                onClick = onTrade,
-                colors = ButtonDefaults.buttonColors(containerColor = BLUE),
-                contentPadding = PaddingValues(horizontal = 16.dp)
-            ) { Text("Handel", maxLines = 1, softWrap = false) }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    onClick = onTrade,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0ECB81)),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                ) { Text("Kup", color = Color(0xFF07130E), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+                Button(
+                    onClick = onTrade,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF6465D)),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                ) { Text("Sprzedaj", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+            }
         }
     }
 

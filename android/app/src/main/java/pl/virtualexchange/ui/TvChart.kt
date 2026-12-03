@@ -51,11 +51,26 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 // Paleta jak w TradingView (ciemny motyw).
+private val CHART_BG = Color(0xFF131722)
 private val UP = Color(0xFF089981)
 private val DOWN = Color(0xFFF23645)
-private val GRID = Color(0xFF2A2E39)
+private val GRID = Color(0xFF1E222D)
 private val AXIS_TXT = Color(0xFFB2B5BE)
 private val PL = Locale.forLanguageTag("pl-PL")
+private val UTC_IN = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+private val LOCAL_HHMM = java.time.format.DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+private val LOCAL_DD = java.time.format.DateTimeFormatter.ofPattern("dd", Locale.US)
+private val LOCAL_DDMM = java.time.format.DateTimeFormatter.ofPattern("dd.MM", Locale.US)
+
+private fun localTimeParts(utcLabel: String): Triple<String, String, String>? {
+    if (utcLabel.length < 16) return null
+    val zdt = runCatching {
+        java.time.LocalDateTime.parse(utcLabel.substring(0, 16), UTC_IN)
+            .atZone(java.time.ZoneOffset.UTC)
+            .withZoneSameInstant(java.time.ZoneId.systemDefault())
+    }.getOrNull() ?: return null
+    return Triple(zdt.format(LOCAL_HHMM), zdt.format(LOCAL_DD), zdt.format(LOCAL_DDMM))
+}
 
 data class TvInterval(val key: String, val label: String, val seconds: Int, val group: String)
 
@@ -351,9 +366,9 @@ fun TvChart(
     val drawingsNow by rememberUpdatedState(drawings)
 
     val hoverIdx: Int? = cross?.let { c -> if (n == 0) null else floor(c.x / cw + startIdx).toInt().coerceIn(0, n - 1) }
-    val hover: Candle? = hoverIdx?.let { candles[it] }
-    val last = candles.lastOrNull()
-    val prev = if (n >= 2) candles[n - 2] else null
+    val hover: Candle? = hoverIdx?.let { shown[it] }
+    val last = shown.lastOrNull()
+    val prev = if (n >= 2) shown[n - 2] else null
     val headerColor: Color
     val headerText: String
     if (hover != null) {
@@ -428,7 +443,7 @@ fun TvChart(
     }
 
     Box(
-        modifier.background(Color.Black).onSizeChanged {
+        modifier.background(CHART_BG).onSizeChanged {
             widthPx = it.width.toFloat()
             heightPx = it.height.toFloat()
         }
@@ -456,19 +471,18 @@ fun TvChart(
                     p += g.step
                 }
 
-                // siatka czasu + etykiety (północ = pogrubiona data)
+                // siatka czasu + etykiety w lokalnej strefie czasowej (północ = pogrubiona data)
                 val every = max(1, ceil(90.dp.toPx() / cw).toInt())
                 for (i in g.i0 until g.i1) {
                     if (i % every != 0) continue
-                    val t = candles[i].time
-                    if (t.length < 16) continue
+                    val parts = localTimeParts(candles[i].time) ?: continue
                     val x = cx(i)
                     if (x < 0f || x > plotW) continue
-                    val hhmm = t.substring(11, 16)
+                    val (hhmm, dd, ddmm) = parts
                     val dayStart = hhmm == "00:00"
                     val label = when {
-                        intervalSec >= 86400 -> t.substring(8, 10) + "." + t.substring(5, 7)
-                        dayStart -> t.substring(8, 10)
+                        intervalSec >= 86400 -> ddmm
+                        dayStart -> dd
                         else -> hhmm
                     }
                     drawLine(GRID, Offset(x, 0f), Offset(x, bottomAll), 1f, pathEffect = dash)
@@ -499,19 +513,24 @@ fun TvChart(
                         val c = shown[i]
                         val col = if (c.close >= c.open) UP else DOWN
                         val x = cx(i)
-                        if (indicators.volume) {
-                            val vh = (if (maxVol > 0) (candles[i].volume / maxVol * volH * 0.95).toFloat() else 0f).coerceAtLeast(1.5f) // zerowy wolumen = cienki słupek zamiast dziury
-                            drawRect(col.copy(alpha = 0.4f), Offset(x - cw * 0.45f, mainBottom - vh), Size(cw * 0.9f, vh))
+                        if (indicators.volume && candles[i].volume > 0.0 && maxVol > 0.0) {
+                            val vh = (candles[i].volume / maxVol * volH * 0.92).toFloat().coerceAtLeast(2f)
+                            val vw = (cw * 0.72f).coerceIn(1.5f, 24f).coerceAtMost(cw)
+                            drawRect(col.copy(alpha = 0.38f), Offset(x - vw / 2f, mainBottom - vh), Size(vw, vh))
                         }
                         when (chartType) {
                             ChartType.CANDLES, ChartType.HEIKIN -> {
-                                // Korpus nie może być szerszy niż slot świecy.
-                                val bodyWidth = (cw * 0.84f).coerceAtLeast(minOf(1.2f, cw)).coerceAtMost(cw)
-                                val wick = (cw * 0.10f).coerceAtLeast(minOf(0.8f, cw)).coerceAtMost(cw)
-                                drawLine(col, Offset(x, g.y(c.high)), Offset(x, g.y(c.low)), wick)
+                                val bodyWidth = (cw * 0.72f).coerceIn(1.5f, 24f).coerceAtMost(cw)
+                                val wick = (cw * 0.09f).coerceIn(1.2f, 2.5f).coerceAtMost(cw)
+                                val highY = g.y(c.high)
+                                val lowY = g.y(c.low)
+                                if (lowY - highY > 0.5f) {
+                                    drawLine(col, Offset(x, highY), Offset(x, lowY), wick)
+                                }
                                 val top = g.y(max(c.open, c.close))
                                 val bot = g.y(min(c.open, c.close))
-                                drawRect(col, Offset(x - bodyWidth / 2f, top), Size(bodyWidth, max(bot - top, 1.5f)))
+                                val minBody = 1.5.dp.toPx().coerceAtMost(3f)
+                                drawRect(col, Offset(x - bodyWidth / 2f, top), Size(bodyWidth, max(bot - top, minBody)))
                             }
                             ChartType.BARS -> {
                                 val w = (cw * 0.08f).coerceIn(1.5f, 3f)

@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,16 +85,33 @@ private fun MarketSparkline(values: List<Double>, modifier: Modifier = Modifier)
 fun TvMarketTab(store: Store, onOpen: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableIntStateOf(0) }
+    var sortMode by remember { mutableIntStateOf(0) }
     val collapsed = remember { mutableStateMapOf<String, Boolean>() }
-    val filters = listOf("Wszystko", "Akcje", "Krypto", "Spółki")
+    val filters = listOf("Wszystko", "★ Ulubione", "Akcje", "Krypto", "Spółki")
+    val sorts = listOf("Domyślnie", "Zmiana ↓", "Zmiana ↑", "Cena ↓")
 
-    val assets = store.assets.filter { a ->
+    val baseAssets = store.assets.filter { a ->
         val symbol = a.optString("symbol")
-        (filter == 0 || category(symbol, !a.isNull("creator_id")) == filters[filter]) &&
-            (query.isBlank() || symbol.contains(query.trim(), true) || a.optString("name").contains(query.trim(), true))
+        val catOk = when (filter) {
+            0 -> true
+            1 -> store.favorites[symbol] == true
+            else -> category(symbol, !a.isNull("creator_id")) == filters[filter]
+        }
+        catOk && (query.isBlank() || symbol.contains(query.trim(), true) || a.optString("name").contains(query.trim(), true))
     }
-    val groups = filters.drop(1).map { group -> group to assets.filter { category(it.optString("symbol"), !it.isNull("creator_id")) == group } }
-        .filter { it.second.isNotEmpty() }
+    val assets = when (sortMode) {
+        1 -> baseAssets.sortedByDescending { changePct(store, it.optString("symbol")) ?: Double.NEGATIVE_INFINITY }
+        2 -> baseAssets.sortedBy { changePct(store, it.optString("symbol")) ?: Double.POSITIVE_INFINITY }
+        3 -> baseAssets.sortedByDescending { it.optString("last_price", "0").toDoubleOrNull() ?: 0.0 }
+        else -> baseAssets
+    }
+    val groupNames = listOf("Akcje", "Krypto", "Spółki")
+    val groups = if (sortMode != 0 || filter == 1) {
+        if (assets.isEmpty()) emptyList() else listOf((if (filter == 1) "Ulubione" else "Wyniki") to assets)
+    } else {
+        groupNames.map { group -> group to assets.filter { category(it.optString("symbol"), !it.isNull("creator_id")) == group } }
+            .filter { it.second.isNotEmpty() }
+    }
 
     LazyColumn(
         Modifier.fillMaxSize().background(Tv.Bg),
@@ -113,6 +131,20 @@ fun TvMarketTab(store: Store, onOpen: () -> Unit) {
                 }
                 Spacer(Modifier.height(13.dp))
                 PillTabs(filters, filter, { filter = it })
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    sorts.forEachIndexed { idx, label ->
+                        val active = sortMode == idx
+                        Box(
+                            Modifier.clip(RoundedCornerShape(8.dp))
+                                .background(if (active) Tv.Gold.copy(alpha = 0.18f) else Tv.Card)
+                                .clickable { sortMode = idx }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(label, color = if (active) Tv.Gold else Tv.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Tv.Card)
@@ -191,24 +223,54 @@ fun TvMarketTab(store: Store, onOpen: () -> Unit) {
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TvBadge(symbol, 42.dp)
-                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                        val fav = store.favorites[symbol] == true
+                        Text(
+                            if (fav) "★" else "☆",
+                            color = if (fav) Tv.Gold else Tv.Muted,
+                            fontSize = 16.sp,
+                            modifier = Modifier.clickable { store.favorites[symbol] = !fav }.padding(end = 8.dp),
+                        )
+                        TvBadge(symbol, 38.dp)
+                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(symbol, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text(symbol, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("/USD", color = Tv.Muted, fontSize = 11.sp)
                                 if (!asset.isNull("creator_id")) {
-                                    Text("SPOŁ.", color = Tv.Blue, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
+                                    Text("SPÓŁ.", color = Tv.Blue, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
                                 }
                             }
                             Text(
-                                asset.optString("name", symbol), color = Tv.Muted, fontSize = 12.sp,
+                                asset.optString("name", symbol), color = Tv.Muted, fontSize = 11.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        MarketSparkline(store.spark[symbol].orEmpty(), Modifier.size(54.dp, 28.dp))
-                        Spacer(Modifier.width(12.dp))
+                        MarketSparkline(store.spark[symbol].orEmpty(), Modifier.size(48.dp, 26.dp))
+                        Spacer(Modifier.width(10.dp))
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(fmtPx(price), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Change(abs, pct)
+                            Text(
+                                fmtPx(price), color = Color.White, fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            val pillBg = when {
+                                pct == null -> Tv.Chip
+                                pct >= 0 -> Tv.Up
+                                else -> Tv.Down
+                            }
+                            Box(
+                                Modifier.clip(RoundedCornerShape(6.dp))
+                                    .background(pillBg)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    if (pct == null) "—" else fmtPct(pct),
+                                    color = if (pct == null) Tv.Muted else Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
                         }
                     }
                     HorizontalDivider(Modifier.padding(start = 69.dp), color = Tv.Line)
@@ -232,15 +294,15 @@ fun TvMarketTab(store: Store, onOpen: () -> Unit) {
 
 @Composable
 private fun BookRow(level: Level, color: Color, maxQty: Double, onClick: () -> Unit) {
-    val frac = ((level.qty.toDoubleOrNull() ?: 0.0) / maxQty).coerceIn(0.03, 1.0).toFloat()
-    Box(Modifier.fillMaxWidth().height(25.dp).clickable(onClick = onClick)) {
+    val frac = ((level.qty.toDoubleOrNull() ?: 0.0) / maxQty).coerceIn(0.04, 1.0).toFloat()
+    Box(Modifier.fillMaxWidth().height(23.dp).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(frac).align(Alignment.CenterEnd).background(color.copy(alpha = 0.16f)))
         Row(
             Modifier.fillMaxSize().padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(fmtPx(level.price), color = color, fontSize = 12.sp, maxLines = 1)
-            Text(fmtQty(level.qty), color = Color.White, fontSize = 12.sp, maxLines = 1)
+            Text(fmtPx(level.price), color = color, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+            Text(fmtQty(level.qty), color = Tv.Light, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
         }
     }
 }
@@ -316,27 +378,17 @@ fun TvTradeTab(store: Store, scope: CoroutineScope) {
             }
         }
         item {
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                if (maxWidth < 520.dp) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TradeEntryPanel(
-                            Modifier.fillMaxWidth(), store, scope, side, { side = it }, kind, { kind = it },
-                            qty, { qty = it }, price, { price = it }, availableText, estimate,
-                        )
-                        OrderBookPanel(Modifier.fillMaxWidth(), store, dirColor, maxQty, spread) {
-                            price = plain(it); kind = "limit"
-                        }
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TradeEntryPanel(
-                            Modifier.weight(1.08f), store, scope, side, { side = it }, kind, { kind = it },
-                            qty, { qty = it }, price, { price = it }, availableText, estimate,
-                        )
-                        OrderBookPanel(Modifier.weight(0.92f), store, dirColor, maxQty, spread) {
-                            price = plain(it); kind = "limit"
-                        }
-                    }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                TradeEntryPanel(
+                    Modifier.weight(1.12f), store, scope, side, { side = it }, kind, { kind = it },
+                    qty, { qty = it }, price, { price = it }, availableText, estimate,
+                )
+                OrderBookPanel(Modifier.weight(0.88f), store, dirColor, maxQty, spread) {
+                    price = plain(it); kind = "limit"
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -351,11 +403,15 @@ fun TvTradeTab(store: Store, scope: CoroutineScope) {
             }
             1 -> {
                 if (trades.isEmpty()) item { Text("Brak transakcji — pojawią się po pierwszym dopasowaniu zleceń.", color = Tv.Muted, modifier = Modifier.padding(18.dp)) }
-                items(trades.take(30)) { t ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(fmtPx(t.optString("price")), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text(fmtQty(t.optString("quantity")), color = Tv.Muted, fontSize = 13.sp)
-                        Text(t.optString("created_at").takeLast(8), color = Tv.Muted, fontSize = 11.sp)
+                items(trades.take(30).size) { idx ->
+                    val t = trades[idx]
+                    val px = t.optString("price").toDoubleOrNull() ?: 0.0
+                    val prevPx = trades.getOrNull(idx + 1)?.optString("price")?.toDoubleOrNull() ?: px
+                    val tColor = if (px >= prevPx) Tv.Up else Tv.Down
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(fmtPx(t.optString("price")), color = tColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                        Text(fmtQty(t.optString("quantity")), color = Tv.Light, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                        Text(t.optString("created_at").takeLast(8), color = Tv.Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Tv.Line)
                 }
@@ -419,47 +475,80 @@ private fun TradeEntryPanel(
     price: String, onPrice: (String) -> Unit,
     availableText: String, estimate: Double,
 ) {
-    TvCard(modifier) {
-        Text("ZŁÓŻ ZLECENIE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(Tv.Chip)) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Tv.Card).padding(11.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Tv.Chip)) {
             listOf("buy" to "Kup", "sell" to "Sprzedaj").forEach { (key, label) ->
                 val selected = side == key
                 Box(
                     Modifier.weight(1f).background(if (!selected) Color.Transparent else if (key == "buy") Tv.Up else Tv.Down)
-                        .clickable { onSide(key) }.padding(vertical = 11.dp),
+                        .clickable { onSide(key) }.padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center,
-                ) { Text(label, color = Color.White.copy(alpha = if (selected) 1f else 0.68f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            listOf("limit" to "Limit", "market" to "Rynkowe").forEach { (key, label) ->
-                Text(label, color = if (kind == key) Color.White else Tv.Muted, fontSize = 13.sp,
-                    fontWeight = if (kind == key) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier.clickable { onKind(key) }.padding(vertical = 3.dp))
-            }
-        }
-        TvInput("Cena (USD)", if (kind == "limit") price else "", onPrice, enabled = kind == "limit",
-            keyboard = KeyboardType.Decimal, placeholder = if (kind == "limit") "0,00" else "Cena rynkowa")
-        Spacer(Modifier.height(8.dp))
-        TvInput("Ilość (${store.selected})", qty, onQty, keyboard = KeyboardType.Decimal, placeholder = "0")
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(25, 50, 75, 100).forEach { percent ->
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(7.dp)).background(Tv.Chip)
-                    .clickable { onQty(pctQty(store, side, kind, price, percent)) }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-                    Text("$percent%", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                ) {
+                    Text(
+                        label,
+                        color = if (selected && key == "buy") Color(0xFF07130E) else Color.White.copy(alpha = if (selected) 1f else 0.68f),
+                        fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                    )
                 }
             }
         }
-        Spacer(Modifier.height(11.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Dostępne", color = Tv.Muted, fontSize = 12.sp)
-            Text(availableText, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(9.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf("limit" to "Limit", "market" to "Market").forEach { (key, label) ->
+                val sel = kind == key
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(6.dp))
+                        .background(if (sel) Tv.Chip else Color.Transparent)
+                        .clickable { onKind(key) }.padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, color = if (sel) Color.White else Tv.Muted, fontSize = 12.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Szacowana wartość", color = Tv.Muted, fontSize = 12.sp)
-            Text(if (estimate > 0 && kind == "limit") fmtUsd(estimate) + " USD" else "—", color = Color.White, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        TvInput("Cena (USD)", if (kind == "limit") price else "", onPrice, enabled = kind == "limit",
+            keyboard = KeyboardType.Decimal, placeholder = if (kind == "limit") "0,00" else "Cena rynkowa")
+        if (kind == "limit") {
+            Row(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                fun bumpPrice(mult: Double) {
+                    val cur = price.replace(',', '.').toDoubleOrNull() ?: store.lastPrice.toDoubleOrNull() ?: return
+                    val next = cur * mult
+                    val decimals = if (next >= 1.0) 2 else 6
+                    onPrice(plain(String.format(java.util.Locale.US, "%.${decimals}f", next)))
+                }
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(Tv.Chip).clickable { bumpPrice(0.995) }.padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
+                    Text("−0,5%", color = Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(Tv.Chip).clickable {
+                    val bbo = if (side == "buy") store.asks.firstOrNull()?.price else store.bids.firstOrNull()?.price
+                    if (bbo != null) onPrice(plain(bbo))
+                }.padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
+                    Text("BBO", color = Tv.Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(Tv.Chip).clickable { bumpPrice(1.005) }.padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
+                    Text("+0,5%", color = Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        TvInput("Ilość (${store.selected})", qty, onQty, keyboard = KeyboardType.Decimal, placeholder = "0")
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(25, 50, 75, 100).forEach { percent ->
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(Tv.Chip)
+                    .clickable { onQty(pctQty(store, side, kind, price, percent)) }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                    Text("$percent%", color = Tv.Light, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        Spacer(Modifier.height(9.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Dostępne", color = Tv.Muted, fontSize = 10.sp)
+            Text(availableText, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Wartość", color = Tv.Muted, fontSize = 10.sp)
+            Text(if (estimate > 0 && kind == "limit") fmtUsd(estimate) + " USD" else "—", color = Color.White, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
         }
         Button(
             onClick = {
@@ -477,40 +566,36 @@ private fun TradeEntryPanel(
                     }
                 }
             },
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp),
-            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(42.dp),
+            shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(containerColor = if (side == "buy") Tv.Up else Tv.Down),
-            contentPadding = PaddingValues(horizontal = 8.dp),
-        ) { Text(if (side == "buy") "Kup ${store.selected}" else "Sprzedaj ${store.selected}", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-        if (store.message.isNotBlank()) Text(store.message, color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
+            contentPadding = PaddingValues(horizontal = 6.dp),
+        ) {
+            Text(
+                if (side == "buy") "Kup ${store.selected}" else "Sprzedaj ${store.selected}",
+                color = if (side == "buy") Color(0xFF07130E) else Color.White,
+                fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            )
+        }
+        if (store.message.isNotBlank()) Text(store.message, color = Tv.Gold, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
 @Composable
 private fun OrderBookPanel(modifier: Modifier, store: Store, dirColor: Color, maxQty: Double, spread: Double?, onPricePick: (String) -> Unit) {
-    TvCard(modifier) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("KSIĘGA ZLECEŃ", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-            Spacer(Modifier.weight(1f))
-            Text("USD", color = Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Tv.Card).padding(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Cena (USD)", color = Tv.Muted, fontSize = 9.sp)
+            Text("Ilość", color = Tv.Muted, fontSize = 9.sp)
         }
-        Row(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Cena", color = Tv.Muted, fontSize = 10.sp)
-            Text("Ilość", color = Tv.Muted, fontSize = 10.sp)
+        Spacer(Modifier.height(4.dp))
+        store.asks.take(6).reversed().forEach { level -> BookRow(level, Tv.Down, maxQty) { onPricePick(level.price) } }
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            Text(fmtPx(store.lastPrice), color = dirColor, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            Text("Spread ${spread?.let { fmtPx(it) } ?: "—"}", color = Tv.Muted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
         }
-        store.asks.take(7).reversed().forEach { level -> BookRow(level, Tv.Down, maxQty) { onPricePick(level.price) } }
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(fmtPx(store.lastPrice), color = dirColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("Ostatnia cena", color = Tv.Muted, fontSize = 10.sp)
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(spread?.let { fmtPx(it) } ?: "—", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Spread", color = Tv.Muted, fontSize = 10.sp)
-            }
-        }
-        store.bids.take(7).forEach { level -> BookRow(level, Tv.Up, maxQty) { onPricePick(level.price) } }
-        if (store.asks.isEmpty() && store.bids.isEmpty()) Text("Brak aktywnych zleceń w księdze.", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+        store.bids.take(6).forEach { level -> BookRow(level, Tv.Up, maxQty) { onPricePick(level.price) } }
+        if (store.asks.isEmpty() && store.bids.isEmpty()) Text("Brak ofert", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 12.dp))
     }
 }
 
