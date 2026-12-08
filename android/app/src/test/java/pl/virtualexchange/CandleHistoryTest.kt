@@ -83,3 +83,57 @@ class CandleHistoryTest {
         market.engine.checkInvariants()
     }
 }
+
+class ProductionEconomyTest {
+    private fun bd(s: String) = BigDecimal(s)
+
+    private fun operatingCompany(now: () -> Long, advance: () -> Unit): Pair<OfflineMarket, String> {
+        val market = OfflineMarket(seed = 5, wallClock = now)
+        market.engine.grantAsset(market.playerId, "USD", bd("50000"))
+        val id = market.foundPrivateCompany("Agro Test", "Test", "food", "sp_zoo", bd("40000"))
+            .getString("business_id")
+        repeat(24) { advance(); market.step() }   // rejestracja trwa kilka godzin gry
+        return Pair(market, id)
+    }
+
+    @Test fun foodChainProducesSellsAndKeepsMoneyConserved() {
+        var now = 1_699_999_200_000L
+        val (m, id) = operatingCompany({ now }) { now += OfflineMarket.HOUR_MS }
+        m.buildFacility(id, "farm", 40.0, 100.0)
+        m.buildFacility(id, "food_plant", 300.0, 100.0)
+        m.buildFacility(id, "store", 560.0, 100.0)
+        m.linkFacilities(id, 1, 2)
+        m.linkFacilities(id, 2, 3)
+        m.manageCompanyStaff(id, "hire", 20)
+        val before = m.economyTotal()
+        repeat(48) { now += OfflineMarket.HOUR_MS / 4; m.step() }
+        val view = m.productionView(id)
+        val report = view.getJSONObject("network").getJSONObject("report")
+        assertTrue(report.getJSONObject("2").getJSONObject("produced").getDouble("food") > 0.0)
+        assertTrue(view.getString("last_revenue").toBigDecimal().signum() > 0)
+        assertEquals(0, before.compareTo(m.economyTotal()))
+        m.engine.checkInvariants()
+    }
+
+    @Test fun linksRejectIncompatibleAndCyclicConnections() {
+        var now = 1_699_999_200_000L
+        val (m, id) = operatingCompany({ now }) { now += OfflineMarket.HOUR_MS }
+        m.buildFacility(id, "farm", 0.0, 0.0)
+        m.buildFacility(id, "ore_mine", 0.0, 0.0)
+        try { m.linkFacilities(id, 1, 2); org.junit.Assert.fail("rolnictwo nie dostarcza rudy") }
+        catch (_: pl.virtualexchange.local.EngineError) { }
+        try { m.linkFacilities(id, 1, 1); org.junit.Assert.fail("pętla") }
+        catch (_: pl.virtualexchange.local.EngineError) { }
+    }
+
+    @Test fun cryptoFarmMintsCoinsIntoCompanyAccountAndSnapshotRestores() {
+        var now = 1_699_999_200_000L
+        val (m, id) = operatingCompany({ now }) { now += OfflineMarket.HOUR_MS }
+        m.buildFacility(id, "crypto_farm", 0.0, 0.0)
+        repeat(12) { now += OfflineMarket.HOUR_MS / 4; m.step() }
+        assertTrue(m.productionView(id).getString("coins").toBigDecimal().signum() > 0)
+        m.engine.checkInvariants()
+        val restored = OfflineMarket(seed = 9, restoredState = JSONObject(m.snapshot().toString()), wallClock = { now })
+        assertEquals(1, restored.productionView(id).getJSONObject("network").getJSONArray("nodes").length())
+    }
+}

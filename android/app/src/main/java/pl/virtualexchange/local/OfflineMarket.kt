@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.RoundingMode
+import kotlin.math.min
 import java.util.Random
 
 /**
@@ -43,6 +44,8 @@ class OfflineMarket(
     private var householdPool = BigDecimal.ZERO
     /** Skarb państwa: opłaty i podatki nie są popytem klientów. */
     private var governmentTreasury = BigDecimal.ZERO
+    /** Rynek hurtowy towarów (ceny z popytu i podaży). Musi powstać przed blokiem init. */
+    private val commodities = CommodityMarket()
     private var lastEconomyTick = simNow
 
     private class Seed(val symbol: String, val name: String, val supply: String, val price: String)
@@ -58,6 +61,7 @@ class OfflineMarket(
         Seed("META", "Meta Platforms (symulacja)", "100000", "520"),
         Seed("TSLA", "Tesla (symulacja)", "100000", "250"),
         Seed("AMD", "AMD (symulacja)", "100000", "160"),
+        Seed("VXC", "VirtualCoin (kopany)", "21000", "40"),
         Seed("INTC", "Intel (symulacja)", "100000", "30"),
         Seed("JPM", "JPMorgan Chase (symulacja)", "100000", "225"),
         Seed("KO", "Coca-Cola (symulacja)", "100000", "63"),
@@ -154,6 +158,7 @@ class OfflineMarket(
                 }
             }
             privateBusinessSeq = restoredState.optInt("privateBusinessSeq", privateBusinesses.size)
+            commodities.load(restoredState.optJSONObject("commodities"))
             economyPool = restoredState.optString("economyPool", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO
             householdPool = restoredState.optString("householdPool", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO
             governmentTreasury = restoredState.optString("governmentTreasury", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO
@@ -207,6 +212,7 @@ class OfflineMarket(
             .put("companyDevelopment", development)
             .put("privateBusinesses", privateRows)
             .put("privateBusinessSeq", privateBusinessSeq)
+            .put("commodities", commodities.toJson())
             .put("engine", engine.snapshot())
     }
 
@@ -606,6 +612,7 @@ class OfflineMarket(
 
             owned.forEach { (id, state) ->
                 if (state.optString("stage") != "OPERATING") return@forEach
+                botBuildChain(state)
                 val cash = stateDecimal(state, "cash")
                 val chosen = when (state.optString("sector")) {
                     "technology" -> "research_level"
@@ -619,9 +626,11 @@ class OfflineMarket(
                     state.put(chosen, level + 1)
                         .put("cash", cash.subtract(cost).toPlainString())
                         .put("invested", stateDecimal(state, "invested").add(cost).toPlainString())
+                    householdPool = householdPool.add(cost)   // wykonawcy inwestycji
                 } else if (cash > BigDecimal("8000") && state.optInt("employees") < 40 && rnd.nextDouble() < 0.05) {
                     state.put("employees", state.optInt("employees") + 1)
                         .put("cash", cash.subtract(BigDecimal("75")).toPlainString())
+                    householdPool = householdPool.add(BigDecimal("75"))   // koszt rekrutacji
                 }
                 if (privateBusinessEligible(state) && rnd.nextDouble() < 0.05) {
                     val candidate = prefixes[index % prefixes.size] + (privateBusinessSeq + index + 1).toString()
@@ -695,7 +704,7 @@ class OfflineMarket(
             else privateBusinesses[key.substring(2)] ?: JSONObject()
 
         val states = keys.associateWith { stateFor(it) }
-        val capacities = states.mapValues { companyHourlyRates(it.value).first }
+        val capacities = states.mapValues { if (hasProduction(it.value)) BigDecimal.ZERO else companyHourlyRates(it.value).first }
         val totalCapacity = capacities.values.fold(BigDecimal.ZERO) { a, b -> a.add(b) }
         val demand = economyPool.max(BigDecimal.ZERO).min(totalCapacity)
         val revenues = keys.associateWith { key ->
@@ -715,7 +724,7 @@ class OfflineMarket(
                     state.put("ipo_capital_raised", stateDecimal(state, "ipo_capital_raised").add(issuerCash).toPlainString())
                 }
             }
-            val expectedCost = companyHourlyRates(state).second
+            val expectedCost = if (hasProduction(state)) BigDecimal.ZERO else companyHourlyRates(state).second
             val earned = revenues.getValue(key)
             val available = stateDecimal(state, "cash").add(earned)
             val paidCost = expectedCost.min(available.max(BigDecimal.ZERO))
@@ -748,6 +757,7 @@ class OfflineMarket(
                 }
             }
         }
+        productionHour()
         botBusinessDecisions()
     }
 
@@ -1202,6 +1212,535 @@ class OfflineMarket(
         } catch (_: EngineError) {
             // Brak płynności lub środków nie tworzy sztucznego obrotu.
         }
+    }
+
+    // ================================================================ gospodarka produkcyjna
+
+    private fun networkOf(state: JSONObject): ProdNetwork {
+        val json = state.optJSONObject("network") ?: JSONObject().also { state.put("network", it) }
+        return ProdNetwork(json)
+    }
+
+    private fun hasProduction(state: JSONObject): Boolean =
+        (state.optJSONObject("network")?.optJSONArray("nodes")?.length() ?: 0) > 0
+
+    /** Stan firmy gracza: prywatnej (BIZ-…) albo publicznej (ticker). */
+    private fun ownedCompanyState(key: String, requireOperating: Boolean): JSONObject {
+        privateBusinesses[key]?.let { st ->
+            if (st.optInt("owner_id", -1) != playerId) throw EngineError("Nie jesteś właścicielem firmy")
+            if (requireOperating && st.optString("stage") != "OPERATING" && st.optString("stage") != "IPO_REVIEW")
+                throw EngineError("Firma musi zakończyć rejestrację, zanim zbuduje zakłady")
+            return st
+        }
+        val symbol = key.uppercase()
+        val asset = engine.assets[symbol] ?: throw EngineError("Nie znaleziono firmy")
+        if (asset.creatorId != playerId) throw EngineError("Nie jesteś właścicielem tej spółki")
+        return companyState(symbol)
+    }
+
+    /** Rachunek firmy na giełdzie (np. na wydobyte VXC); tworzony przy pierwszym użyciu. */
+    private fun companyAccount(state: JSONObject): Int {
+        val existing = state.optInt("treasury_account_id", -1)
+        if (existing > 0 && engine.accounts.containsKey(existing)) return existing
+        val acc = engine.createAccount("FIRMA-" + state.optString("name", "spółka").take(24), false, BigDecimal.ZERO)
+        state.put("treasury_account_id", acc.id)
+        return acc.id
+    }
+
+    private fun addCash(state: JSONObject, amount: BigDecimal) {
+        state.put("cash", stateDecimal(state, "cash").add(amount).setScale(2, RoundingMode.HALF_UP)
+            .stripTrailingZeros().toPlainString())
+    }
+
+    private fun spendCash(state: JSONObject, amount: BigDecimal, what: String) {
+        val cash = stateDecimal(state, "cash")
+        if (cash < amount) throw EngineError("Firma potrzebuje $amount USD na: $what (kasa: $cash USD)")
+        addCash(state, amount.negate())
+    }
+
+    @Synchronized
+    fun productionView(key: String): JSONObject {
+        val state = ownedCompanyState(key, requireOperating = false)
+        val net = networkOf(state)
+        val coinAcc = state.optInt("treasury_account_id", -1)
+        val coins = engine.accounts[coinAcc]?.bal(ProdCatalog.COIN)?.available ?: BigDecimal.ZERO
+        return JSONObject()
+            .put("key", key)
+            .put("name", state.optString("name", key))
+            .put("stage", state.optString("stage", "PUBLIC"))
+            .put("cash", state.optString("cash", "0"))
+            .put("employees", state.optInt("employees", 1))
+            .put("required_workers", net.requiredWorkers())
+            .put("reputation", state.optDouble("reputation", 50.0))
+            .put("last_revenue", state.optString("last_revenue", "0"))
+            .put("last_expense", state.optString("last_expense", "0"))
+            .put("research_level", state.optInt("research_level"))
+            .put("marketing_level", state.optInt("marketing_level"))
+            .put("logistics_level", state.optInt("logistics_level"))
+            .put("office_level", state.optInt("office_level"))
+            .put("network", JSONObject(net.json.toString()))
+            .put("coins", coins.stripTrailingZeros().toPlainString())
+            .put("coin_price", (engine.assets[ProdCatalog.COIN]?.lastPrice ?: BigDecimal.ZERO).toPlainString())
+            .put("grid_price", ProdCatalog.GRID_PRICE.toPlainString())
+            .put("wage", ProdCatalog.WAGE.toPlainString())
+            .put("market", commodities.toJson())
+            .put("catalog", ProdCatalog.catalogJson())
+    }
+
+    @Synchronized
+    fun commodityMarket(): JSONObject = commodities.toJson()
+
+    @Synchronized
+    fun buildFacility(key: String, type: String, x: Double, y: Double): JSONObject {
+        val state = ownedCompanyState(key, requireOperating = true)
+        val f = ProdCatalog.facility(type) ?: throw EngineError("Nieznany typ zakładu")
+        val net = networkOf(state)
+        if (net.nodes.size >= 24) throw EngineError("Limit 24 zakładów na firmę")
+        spendCash(state, f.buildCost, "budowa: ${f.name}")
+        // Budowę wykonują lokalni wykonawcy: pieniądze trafiają do gospodarstw domowych.
+        householdPool = householdPool.add(f.buildCost)
+        state.put("invested", stateDecimal(state, "invested").add(f.buildCost).toPlainString())
+        net.seq += 1
+        net.nodes.add(ProdNode(net.seq, type, 1, x.coerceIn(0.0, 4000.0), y.coerceIn(0.0, 4000.0), true))
+        net.save()
+        return productionView(key)
+    }
+
+    @Synchronized
+    fun upgradeFacility(key: String, nodeId: Int): JSONObject {
+        val state = ownedCompanyState(key, requireOperating = true)
+        val net = networkOf(state)
+        val node = net.nodes.firstOrNull { it.id == nodeId } ?: throw EngineError("Nie ma takiego zakładu")
+        val f = ProdCatalog.facility(node.type) ?: throw EngineError("Nieznany typ zakładu")
+        if (node.level >= ProdCatalog.MAX_LEVEL) throw EngineError("Zakład ma maksymalny poziom")
+        val cost = ProdCatalog.upgradeCost(f, node.level)
+        spendCash(state, cost, "rozbudowa: ${f.name}")
+        householdPool = householdPool.add(cost)
+        state.put("invested", stateDecimal(state, "invested").add(cost).toPlainString())
+        node.level += 1
+        net.save()
+        return productionView(key)
+    }
+
+    @Synchronized
+    fun removeFacility(key: String, nodeId: Int): JSONObject {
+        val state = ownedCompanyState(key, requireOperating = false)
+        val net = networkOf(state)
+        val node = net.nodes.firstOrNull { it.id == nodeId } ?: throw EngineError("Nie ma takiego zakładu")
+        val f = ProdCatalog.facility(node.type)
+        // Sprzedaż majątku: kupiec płaci 25% wartości budowy, o ile w gospodarce są na to środki.
+        val salvage = (f?.buildCost ?: BigDecimal.ZERO).multiply(BigDecimal("0.25")).setScale(2, RoundingMode.DOWN)
+            .min(householdPool.max(BigDecimal.ZERO))
+        if (salvage.signum() > 0) {
+            householdPool = householdPool.subtract(salvage)
+            addCash(state, salvage)
+        }
+        net.nodes.remove(node)
+        net.links.removeAll { it.from == nodeId || it.to == nodeId }
+        net.save()
+        return productionView(key)
+    }
+
+    @Synchronized
+    fun linkFacilities(key: String, from: Int, to: Int): JSONObject {
+        val state = ownedCompanyState(key, requireOperating = false)
+        val net = networkOf(state)
+        val a = net.nodes.firstOrNull { it.id == from } ?: throw EngineError("Nie ma zakładu źródłowego")
+        val b = net.nodes.firstOrNull { it.id == to } ?: throw EngineError("Nie ma zakładu docelowego")
+        val common = ProdNetwork.outputsOf(a.type).intersect(ProdNetwork.inputsOf(b.type))
+        if (common.isEmpty()) {
+            val fa = ProdCatalog.facility(a.type)?.name ?: a.type
+            val fb = ProdCatalog.facility(b.type)?.name ?: b.type
+            throw EngineError("$fa nie produkuje niczego, czego potrzebuje $fb")
+        }
+        if (net.wouldCycle(from, to)) throw EngineError("To połączenie utworzyłoby pętlę")
+        var added = 0
+        common.forEach { good ->
+            if (net.links.none { it.from == from && it.to == to && it.good == good }) {
+                net.links.add(ProdLink(from, to, good)); added++
+            }
+        }
+        if (added == 0) throw EngineError("Te zakłady są już połączone")
+        net.save()
+        return productionView(key)
+    }
+
+    @Synchronized
+    fun unlinkFacilities(key: String, from: Int, to: Int): JSONObject {
+        val state = ownedCompanyState(key, requireOperating = false)
+        val net = networkOf(state)
+        if (!net.links.removeAll { it.from == from && it.to == to }) throw EngineError("Nie ma takiego połączenia")
+        net.save()
+        return productionView(key)
+    }
+
+    @Synchronized
+    fun moveFacility(key: String, nodeId: Int, x: Double, y: Double): JSONObject {
+        val state = ownedCompanyState(key, requireOperating = false)
+        val net = networkOf(state)
+        val node = net.nodes.firstOrNull { it.id == nodeId } ?: throw EngineError("Nie ma takiego zakładu")
+        node.x = x.coerceIn(0.0, 4000.0); node.y = y.coerceIn(0.0, 4000.0)
+        net.save()
+        return JSONObject().put("ok", true)
+    }
+
+    @Synchronized
+    fun setFacilityAutoBuy(key: String, nodeId: Int, enabled: Boolean): JSONObject {
+        val state = ownedCompanyState(key, requireOperating = false)
+        val net = networkOf(state)
+        val node = net.nodes.firstOrNull { it.id == nodeId } ?: throw EngineError("Nie ma takiego zakładu")
+        node.autoBuy = enabled
+        net.save()
+        return productionView(key)
+    }
+
+    /** Sprzedaż wydobytych VXC na giełdzie (zlecenie rynkowe z rachunku firmy). */
+    @Synchronized
+    fun sellMinedCoins(key: String, rawQty: String): JSONObject {
+        val state = ownedCompanyState(key, requireOperating = false)
+        val qty = rawQty.toBigDecimalOrNull() ?: throw EngineError("Nieprawidłowa ilość")
+        val acc = companyAccount(state)
+        val have = engine.accounts[acc]?.bal(ProdCatalog.COIN)?.available ?: BigDecimal.ZERO
+        if (qty.signum() <= 0 || qty > have) throw EngineError("Firma ma tylko ${have.stripTrailingZeros().toPlainString()} VXC")
+        engine.placeOrder(acc, ProdCatalog.COIN, "sell", "market", qty.setScale(8, RoundingMode.DOWN), null)
+        sweepCompanyAccount(state)
+        return productionView(key)
+    }
+
+    /** USD z rachunku giełdowego firmy trafia do jej kasy. */
+    private fun sweepCompanyAccount(state: JSONObject) {
+        val acc = state.optInt("treasury_account_id", -1)
+        val usd = engine.accounts[acc]?.bal(LocalEngine.USD)?.available ?: return
+        if (usd.signum() > 0) {
+            engine.spendUsd(acc, usd)
+            addCash(state, usd)
+            state.put("revenue_total", stateDecimal(state, "revenue_total").add(usd).stripTrailingZeros().toPlainString())
+        }
+    }
+
+    private class HourBook {
+        var revenue = BigDecimal.ZERO
+        var expense = BigDecimal.ZERO
+        var unitsSold = 0.0
+        var shortage = false
+        var retailCapacity = 0.0
+        var hashrate = 0.0
+    }
+
+    /** Zakup towaru: najpierw z własnego magazynu, potem od innych firm, na końcu import (surowce). */
+    private fun acquire(
+        buyer: JSONObject, buyerNet: ProdNetwork, book: HourBook, good: String, need: Double,
+        sellers: List<Pair<JSONObject, ProdNetwork>>, sellerBooks: Map<JSONObject, HourBook>,
+    ): Double {
+        if (need <= 1e-9) return 0.0
+        var got = 0.0
+        val own = buyerNet.stock[good] ?: 0.0
+        if (own > 0) {
+            val take = min(own, need)
+            buyerNet.stock[good] = own - take
+            got += take
+        }
+        if (got >= need - 1e-9) return got
+        commodities.addDemand(good, need - got)
+        val price = commodities.priceOf(good)
+        for ((sellerState, sellerNet) in sellers) {
+            if (sellerState === buyer) continue
+            val available = sellerNet.stock[good] ?: 0.0
+            if (available <= 1e-9) continue
+            val cash = stateDecimal(buyer, "cash")
+            val affordable = if (price.signum() > 0) cash.divide(price, 6, RoundingMode.DOWN).toDouble() else 0.0
+            val take = minOf(available, need - got, affordable)
+            if (take <= 1e-9) break
+            val cost = price.multiply(BigDecimal.valueOf(take)).setScale(2, RoundingMode.HALF_UP)
+            if (cost.signum() <= 0) continue
+            addCash(buyer, cost.negate()); addCash(sellerState, cost)
+            book.expense = book.expense.add(cost)
+            sellerBooks[sellerState]?.let { it.revenue = it.revenue.add(cost) }
+            sellerNet.stock[good] = available - take
+            commodities.addSold(good, take)
+            got += take
+            if (got >= need - 1e-9) return got
+        }
+        val g = ProdCatalog.good(good)
+        if (g != null && g.importable) {
+            val importPrice = commodities.importPrice(good)
+            val cash = stateDecimal(buyer, "cash")
+            val affordable = if (importPrice.signum() > 0) cash.divide(importPrice, 6, RoundingMode.DOWN).toDouble() else 0.0
+            val take = min(need - got, affordable)
+            if (take > 1e-9) {
+                val cost = importPrice.multiply(BigDecimal.valueOf(take)).setScale(2, RoundingMode.HALF_UP)
+                if (cost.signum() > 0 && cost <= stateDecimal(buyer, "cash")) {
+                    addCash(buyer, cost.negate())
+                    householdPool = householdPool.add(cost)   // dostawcy, przewoźnicy, cło
+                    book.expense = book.expense.add(cost)
+                    got += take
+                }
+            }
+        }
+        return got
+    }
+
+    /** Godzina produkcji wszystkich firm, które mają zakłady. */
+    private fun productionHour() {
+        val active = ArrayList<Pair<JSONObject, ProdNetwork>>()
+        companyDevelopment.values.forEach { if (hasProduction(it)) active.add(Pair(it, networkOf(it))) }
+        privateBusinesses.values.forEach {
+            val stage = it.optString("stage")
+            if ((stage == "OPERATING" || stage == "IPO_REVIEW") && hasProduction(it)) active.add(Pair(it, networkOf(it)))
+        }
+        if (active.isEmpty()) {
+            commodities.closeHour()
+            return
+        }
+        active.shuffle(rnd)
+        val books = active.associate { it.first to HourBook() }
+        val farmShares = ArrayList<Pair<JSONObject, Double>>()
+
+        // Faza 1: produkcja w kolejności łańcucha.
+        for ((state, net) in active) {
+            val book = books.getValue(state)
+            val reports = JSONObject()
+            val employees = state.optInt("employees", 1)
+            val required = net.requiredWorkers().coerceAtLeast(1)
+            val staffing = min(1.0, employees.toDouble() / required)
+            val research = 1.0 + 0.03 * state.optInt("research_level")
+            val logistics = 1.0 + 0.05 * state.optInt("logistics_level")
+            val inbox = HashMap<Int, HashMap<String, Double>>()
+            val byId = net.nodes.associateBy { it.id }
+
+            fun nodeNeed(n: ProdNode, good: String): Double {
+                val f = ProdCatalog.facility(n.type) ?: return 0.0
+                val mult = ProdCatalog.levelMult(n.level) * staffing
+                return when {
+                    good == ProdCatalog.ENERGY -> f.energy * ProdCatalog.levelMult(n.level)
+                    f.storeCapacity > 0 && ProdCatalog.good(good)?.consumer == true ->
+                        f.storeCapacity * mult * logistics
+                    else -> (f.inputs[good] ?: 0.0) * mult * research
+                }
+            }
+
+            for (node in net.processingOrder()) {
+                val f = ProdCatalog.facility(node.type) ?: continue
+                val rep = NodeReport()
+                val box = inbox.getOrPut(node.id) { HashMap() }
+                val mult = ProdCatalog.levelMult(node.level) * staffing
+
+                // Energia: z połączonej elektrowni, a brakująca część z sieci.
+                val energyNeed = f.energy * ProdCatalog.levelMult(node.level)
+                var energyGot = min(box[ProdCatalog.ENERGY] ?: 0.0, energyNeed)
+                box.remove(ProdCatalog.ENERGY)
+                if (energyGot < energyNeed - 1e-9) {
+                    val missing = energyNeed - energyGot
+                    val cash = stateDecimal(state, "cash")
+                    val affordable = cash.divide(ProdCatalog.GRID_PRICE, 6, RoundingMode.DOWN).toDouble()
+                    val buy = min(missing, affordable)
+                    val cost = ProdCatalog.GRID_PRICE.multiply(BigDecimal.valueOf(buy)).setScale(2, RoundingMode.HALF_UP)
+                    if (buy > 1e-9 && cost.signum() > 0 && cost <= cash) {
+                        addCash(state, cost.negate())
+                        householdPool = householdPool.add(cost)
+                        book.expense = book.expense.add(cost)
+                        energyGot += buy
+                    }
+                }
+                val energyRatio = if (energyNeed <= 1e-9) 1.0 else energyGot / energyNeed
+                if (energyGot > 0) rep.consumed[ProdCatalog.ENERGY] = energyGot.r3()
+
+                when {
+                    f.storeCapacity > 0 -> {
+                        // Towary dostarczone do sklepu trafiają na półki (magazyn), sklep określa moc sprzedaży.
+                        box.forEach { (g, q) -> net.stock[g] = (net.stock[g] ?: 0.0) + q }
+                        box.clear()
+                        val cap = f.storeCapacity * mult * logistics * energyRatio
+                        book.retailCapacity += cap
+                        rep.efficiency = min(1.0, staffing * energyRatio)
+                        rep.status = if (cap > 0) "Sprzedaż do ${cap.r3()} szt./h" else "Brak personelu lub prądu"
+                    }
+                    f.hashrate > 0 -> {
+                        val hash = f.hashrate * ProdCatalog.levelMult(node.level) * min(1.0, energyRatio) * min(1.0, staffing)
+                        book.hashrate += hash
+                        rep.efficiency = min(1.0, energyRatio) * min(1.0, staffing)
+                        rep.status = if (hash > 0) "Moc ${hash.r3()} TH/s" else "Brak prądu"
+                    }
+                    else -> {
+                        // Wejścia: z połączeń, potem własny magazyn, rynek hurtowy i import (jeśli autozakup).
+                        var ratio = min(1.0, energyRatio)
+                        val needs = f.inputs.mapValues { it.value * mult * research }
+                        val got = HashMap<String, Double>()
+                        needs.forEach { (g, need) ->
+                            var have = min(box[g] ?: 0.0, need)
+                            if (have < need - 1e-9 && node.autoBuy) {
+                                have += acquire(state, net, book, g, need - have, active, books)
+                            }
+                            got[g] = have
+                            if (need > 1e-9) ratio = min(ratio, have / need)
+                        }
+                        // Niezużyte dostawy wracają do magazynu.
+                        needs.forEach { (g, need) ->
+                            val used = need * ratio
+                            val delivered = box[g] ?: 0.0
+                            val bought = (got[g] ?: 0.0) - min(delivered, need)
+                            val leftover = (delivered + bought) - used
+                            if (leftover > 1e-9) net.stock[g] = (net.stock[g] ?: 0.0) + leftover
+                            if (used > 1e-9) rep.consumed[g] = used.r3()
+                        }
+                        box.keys.filter { it !in needs.keys }.forEach { g ->
+                            net.stock[g] = (net.stock[g] ?: 0.0) + (box[g] ?: 0.0)
+                        }
+                        box.clear()
+                        val scale = mult * research * ratio
+                        val outputs = HashMap<String, Double>()
+                        f.outputs.forEach { (g, q) -> outputs[g] = q * scale }
+                        if (f.makesEnergy > 0) outputs[ProdCatalog.ENERGY] = f.makesEnergy * scale
+                        rep.efficiency = (ratio * min(1.0, staffing)).coerceIn(0.0, 1.0)
+                        val missing = needs.filter { (g, n) -> n > 1e-9 && (got[g] ?: 0.0) < n * 0.999 }.keys
+                        rep.status = when {
+                            staffing < 0.999 && ratio > 0.0 -> "Za mało pracowników"
+                            energyRatio < 0.999 -> "Brak prądu (zbyt mało gotówki)"
+                            missing.isNotEmpty() -> "Brak: " + missing.joinToString { ProdCatalog.good(it)?.name ?: it }
+                            else -> "Pełna produkcja"
+                        }
+                        if (missing.isNotEmpty() || energyRatio < 0.999) book.shortage = true
+                        // Rozdział wyrobów: najpierw połączeni odbiorcy, reszta do magazynu.
+                        outputs.forEach { (g, qty) ->
+                            if (qty <= 1e-9) return@forEach
+                            rep.produced[g] = qty.r3()
+                            var left = qty
+                            net.links.filter { it.from == node.id && it.good == g }.forEach { l ->
+                                val target = byId[l.to] ?: return@forEach
+                                val tbox = inbox.getOrPut(target.id) { HashMap() }
+                                val want = (nodeNeed(target, g) - (tbox[g] ?: 0.0)).coerceAtLeast(0.0)
+                                val give = min(left, want)
+                                if (give > 1e-9) { tbox[g] = (tbox[g] ?: 0.0) + give; left -= give }
+                            }
+                            if (left > 1e-9 && g != ProdCatalog.ENERGY) net.stock[g] = (net.stock[g] ?: 0.0) + left
+                        }
+                    }
+                }
+                reports.put(node.id.toString(), rep.toJson())
+            }
+            net.json.put("report", reports)
+            if (book.hashrate > 0) farmShares.add(Pair(state, book.hashrate))
+            // Magazyn ma ograniczoną pojemność; nadwyżka się marnuje (koszt złego planowania).
+            net.stock.keys.toList().forEach { g -> net.stock[g] = min(net.stock[g] ?: 0.0, 5000.0) }
+        }
+
+        // Podaż hurtowa = zapasy na koniec produkcji.
+        active.forEach { (_, net) -> net.stock.forEach { (g, q) -> commodities.addSupply(g, q) } }
+
+        // Faza 2: wydobycie VXC dzielone proporcjonalnie do mocy (trudność rośnie z liczbą koparek).
+        if (farmShares.isNotEmpty() && engine.assets.containsKey(ProdCatalog.COIN)) {
+            val total = ProdCatalog.BASE_NETWORK_HASHRATE + farmShares.sumOf { it.second }
+            farmShares.forEach { (state, hash) ->
+                val reward = ProdCatalog.BLOCK_REWARD_PER_HOUR.multiply(BigDecimal.valueOf(hash / total))
+                    .setScale(8, RoundingMode.DOWN)
+                if (reward.signum() > 0) {
+                    engine.grantAsset(companyAccount(state), ProdCatalog.COIN, reward)
+                    state.put("mined_total", (state.optString("mined_total", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO)
+                        .add(reward).stripTrailingZeros().toPlainString())
+                }
+            }
+        }
+
+        // Faza 3: sprzedaż detaliczna - gospodarstwa domowe kupują koszyk z puli popytu.
+        val budget = economyPool.max(BigDecimal.ZERO).multiply(BigDecimal("0.5")).setScale(2, RoundingMode.DOWN)
+        val capLeft = HashMap<JSONObject, Double>()
+        active.forEach { (st, _) -> capLeft[st] = books.getValue(st).retailCapacity }
+        ProdCatalog.goods.filter { it.consumer }.forEach { g ->
+            val price = commodities.priceOf(g.id)
+            if (price.signum() <= 0) return@forEach
+            val goodBudget = budget.multiply(BigDecimal.valueOf(g.basket)).setScale(2, RoundingMode.DOWN)
+            val demandUnits = goodBudget.divide(price, 6, RoundingMode.DOWN).toDouble()
+            commodities.addDemand(g.id, demandUnits)
+            val offers = active.mapNotNull { (st, net) ->
+                val q = min(net.stock[g.id] ?: 0.0, capLeft[st] ?: 0.0)
+                if (q > 1e-9) Triple(st, net, q) else null
+            }
+            val offered = offers.sumOf { it.third }
+            if (offered <= 1e-9 || demandUnits <= 1e-9) return@forEach
+            val sold = min(offered, demandUnits)
+            val weights = offers.map { (st, _, q) -> q * (1.0 + 0.04 * st.optInt("marketing_level")) *
+                (0.5 + st.optDouble("reputation", 50.0) / 100.0) }
+            val wSum = weights.sum()
+            offers.forEachIndexed { i, (st, net, q) ->
+                val units = min(q, sold * weights[i] / wSum)
+                val revenue = price.multiply(BigDecimal.valueOf(units)).setScale(2, RoundingMode.DOWN)
+                if (units <= 1e-9 || revenue.signum() <= 0 || revenue > economyPool) return@forEachIndexed
+                economyPool = economyPool.subtract(revenue)
+                addCash(st, revenue)
+                val b = books.getValue(st)
+                b.revenue = b.revenue.add(revenue)
+                b.unitsSold += units
+                net.stock[g.id] = (net.stock[g.id] ?: 0.0) - units
+                capLeft[st] = (capLeft[st] ?: 0.0) - units
+                commodities.addSold(g.id, units)
+            }
+        }
+
+        // Faza 4: płace, księgowość, reputacja.
+        for ((state, net) in active) {
+            val book = books.getValue(state)
+            val officeDiscount = (1.0 - 0.02 * state.optInt("office_level")).coerceAtLeast(0.8)
+            val wages = ProdCatalog.WAGE.multiply(BigDecimal(state.optInt("employees", 1)))
+                .multiply(BigDecimal.valueOf(officeDiscount)).setScale(2, RoundingMode.HALF_UP)
+            val cash = stateDecimal(state, "cash")
+            val paid = wages.min(cash.max(BigDecimal.ZERO))
+            if (paid.signum() > 0) {
+                addCash(state, paid.negate())
+                householdPool = householdPool.add(paid)
+            }
+            book.expense = book.expense.add(paid)
+            sweepCompanyAccount(state)
+            val repDelta = when {
+                paid < wages -> -0.6                      // zaległe pensje
+                book.unitsSold > 0 && !book.shortage -> 0.08
+                book.shortage -> -0.05
+                else -> 0.0
+            }
+            state.put("reputation", (state.optDouble("reputation", 50.0) + repDelta).coerceIn(0.0, 100.0))
+            val prevRevenue = stateDecimal(state, "last_revenue")
+            val prevExpense = stateDecimal(state, "last_expense")
+            state.put("revenue_total", stateDecimal(state, "revenue_total").add(book.revenue).stripTrailingZeros().toPlainString())
+                .put("expense_total", stateDecimal(state, "expense_total").add(book.expense).stripTrailingZeros().toPlainString())
+                .put("last_revenue", prevRevenue.add(book.revenue).stripTrailingZeros().toPlainString())
+                .put("last_expense", prevExpense.add(book.expense).stripTrailingZeros().toPlainString())
+                .put("customers", (state.optInt("customers") * 0.7 + book.unitsSold).toInt())
+            net.save()
+        }
+        commodities.closeHour()
+    }
+
+    /** Plany botów: kompletny łańcuch budowany dopiero, gdy firmę na niego stać. */
+    private fun botProductionPlan(sector: String): List<String> = when (sector) {
+        "food" -> listOf("farm", "food_plant", "store")
+        "industry" -> listOf("ore_mine", "smelter")
+        "technology" -> listOf("silicon_pit", "chip_fab")
+        else -> listOf("oil_well", "refinery", "store")
+    }
+
+    private fun botBuildChain(state: JSONObject) {
+        if (hasProduction(state) || state.optString("stage") != "OPERATING") return
+        val plan = botProductionPlan(state.optString("sector"))
+        val total = plan.fold(BigDecimal.ZERO) { a, t -> a.add(ProdCatalog.facility(t)!!.buildCost) }
+        if (stateDecimal(state, "cash") < total.add(BigDecimal("2500")) || rnd.nextDouble() > 0.15) return
+        val net = networkOf(state)
+        var prev: ProdNode? = null
+        plan.forEachIndexed { i, type ->
+            val f = ProdCatalog.facility(type)!!
+            addCash(state, f.buildCost.negate())
+            householdPool = householdPool.add(f.buildCost)
+            net.seq += 1
+            val node = ProdNode(net.seq, type, 1, 40.0 + i * 260.0, 120.0, true)
+            net.nodes.add(node)
+            prev?.let { p ->
+                ProdNetwork.outputsOf(p.type).intersect(ProdNetwork.inputsOf(type)).forEach { g ->
+                    net.links.add(ProdLink(p.id, node.id, g))
+                }
+            }
+            prev = node
+        }
+        val needed = net.requiredWorkers()
+        if (state.optInt("employees", 1) < needed) state.put("employees", needed)
+        net.save()
     }
 
     companion object {

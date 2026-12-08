@@ -101,6 +101,27 @@ object LocalApi {
                     m.manageCompanyStaff(parts[1], b.optString("action"), b.optInt("count", 1)).toString()
                 }
 
+                method == "GET" && route == "market/commodities" -> m.commodityMarket().toString()
+
+                method == "GET" && parts[0] == "companies" && parts.size == 3 && parts[2] == "production" ->
+                    m.productionView(parts[1]).toString()
+
+                method == "POST" && parts[0] == "companies" && parts.size == 4 && parts[2] == "production" -> {
+                    val b = body ?: JSONObject()
+                    val key = parts[1]
+                    when (parts[3]) {
+                        "build" -> m.buildFacility(key, b.optString("type"), b.optDouble("x", 40.0), b.optDouble("y", 40.0))
+                        "upgrade" -> m.upgradeFacility(key, b.optInt("node"))
+                        "remove" -> m.removeFacility(key, b.optInt("node"))
+                        "link" -> m.linkFacilities(key, b.optInt("from"), b.optInt("to"))
+                        "unlink" -> m.unlinkFacilities(key, b.optInt("from"), b.optInt("to"))
+                        "move" -> m.moveFacility(key, b.optInt("node"), b.optDouble("x", 0.0), b.optDouble("y", 0.0))
+                        "autobuy" -> m.setFacilityAutoBuy(key, b.optInt("node"), b.optBoolean("enabled", true))
+                        "sell-coins" -> m.sellMinedCoins(key, b.optString("quantity"))
+                        else -> bad("Nieznana operacja produkcji", 404)
+                    }.toString()
+                }
+
                 method == "GET" && route == "stats" -> {
                     val cutoff = m.clockMs - 86_400_000L
                     val out = JSONObject()
