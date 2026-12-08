@@ -17,7 +17,16 @@ class OfflineMarket(
     restoredState: JSONObject? = null,
     private val wallClock: () -> Long = { System.currentTimeMillis() },
     private val consumerSpendRatePerHour: BigDecimal = BigDecimal("0.00001"),
+    householdSpendRatePerHour: BigDecimal? = null,
 ) {
+    /**
+     * Gospodarstwa domowe wydają co godzinę część dochodów (pensje, zapłaty od firm) na zakupy.
+     * Dzięki temu pieniądz krąży: firma płaci koszty → gospodarstwa → zakupy → przychód firm.
+     * Gdy wydatki konsumentów są wyłączone (testy), gospodarstwa również nie wydają.
+     */
+    private val householdRatePerHour: BigDecimal = householdSpendRatePerHour
+        ?: if (consumerSpendRatePerHour.signum() > 0) BigDecimal("0.05") else BigDecimal.ZERO
+
     val engine = LocalEngine()
     val rnd = Random(seed)
     val playerId: Int
@@ -672,7 +681,9 @@ class OfflineMarket(
                     economyPool = economyPool.add(spend)
                 }
             }
-            val householdSpend = householdPool.multiply(consumerSpendRatePerHour).setScale(2, RoundingMode.DOWN)
+        }
+        if (householdRatePerHour.signum() > 0) {
+            val householdSpend = householdPool.multiply(householdRatePerHour).setScale(2, RoundingMode.DOWN)
             if (householdSpend.signum() > 0) {
                 householdPool = householdPool.subtract(householdSpend)
                 economyPool = economyPool.add(householdSpend)
@@ -822,6 +833,8 @@ class OfflineMarket(
         shift(eng.optJSONArray("trades"), "ts")
         shift(eng.optJSONArray("orders"), "createdAt")
         shift(eng.optJSONArray("assets"), "createdAt")
+        // Świece zostaną odbudowane z przesuniętych transakcji.
+        eng.remove("candles")
         state.put("simNow", state.getLong("simNow") - delta)
         if (state.has("lastEconomyTick")) state.put("lastEconomyTick", state.getLong("lastEconomyTick") - delta)
         val development = state.optJSONObject("companyDevelopment")

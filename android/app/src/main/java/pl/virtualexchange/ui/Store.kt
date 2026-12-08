@@ -65,7 +65,7 @@ class Store {
         candles = fillCandles(
             parseCandles(Api.getArray("candles/$symbol?limit=2000&interval=$iv")),
             TvIntervals.seconds(iv),
-            continuous = false,
+            continuous = true,
         )
         stats = try {
             Api.getObject("stats")

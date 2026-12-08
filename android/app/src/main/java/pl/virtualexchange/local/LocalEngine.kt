@@ -63,6 +63,16 @@ class BookLevel(val price: BigDecimal, val quantity: BigDecimal)
 class Ohlc(val bucketMs: Long, val open: BigDecimal, val high: BigDecimal, val low: BigDecimal,
            val close: BigDecimal, val volume: BigDecimal)
 
+/** Świeca przechowywana trwale, niezależnie od przycinania listy transakcji. */
+class CandleBar(val bucket: Long, var open: BigDecimal, var high: BigDecimal, var low: BigDecimal,
+                var close: BigDecimal, var volume: BigDecimal)
+
+/** Historia świec jednego aktywa: 1m (ostatnia doba) i 1h (ok. 3 miesiące). */
+class CandleSeries {
+    val minute = ArrayDeque<CandleBar>()
+    val hour = ArrayDeque<CandleBar>()
+}
+
 class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
     companion object {
         const val USD = "USD"
@@ -71,6 +81,11 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         val MAX_QTY = BigDecimal("1e24")
         private const val MAX_TRADES = 20000
         private const val MAX_ORDERS = 4000
+        const val MINUTE_MS = 60_000L
+        const val HOUR_MS = 3_600_000L
+        /** 24 h świec minutowych i 90 dni świec godzinowych na aktywo. */
+        const val MINUTE_BARS = 1440
+        const val HOUR_BARS = 2160
         /** Opłata za utworzenie spółki; trafia do puli gospodarki. */
         val LISTING_FEE = BigDecimal("100")
     }
@@ -81,6 +96,8 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
     val orders = LinkedHashMap<Int, Order>()          // historia + otwarte
     private val open = LinkedHashMap<Int, Order>()    // tylko aktywne (księga)
     val trades = ArrayList<Trade>()
+    /** Świece budowane na bieżąco z każdej transakcji; przetrwają przycinanie [trades]. */
+    private val candleStore = HashMap<String, CandleSeries>()
     private val issued = HashMap<String, BigDecimal>()
     private var accountSeq = 0
     private var orderSeq = 0
@@ -293,7 +310,42 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             maker.status = "PARTIAL"
         }
         asset.lastPrice = price
-        trades.add(Trade(++tradeSeq, asset.symbol, price, qty, buy.id, sell.id, buy.accountId, sell.accountId, clock()))
+        val ts = clock()
+        trades.add(Trade(++tradeSeq, asset.symbol, price, qty, buy.id, sell.id, buy.accountId, sell.accountId, ts))
+        recordCandle(asset.symbol, ts, price, qty)
+    }
+
+    // ---------------------------------------------------------------- świece
+    private fun recordBar(series: ArrayDeque<CandleBar>, stepMs: Long, cap: Int, ts: Long,
+                          price: BigDecimal, qty: BigDecimal) {
+        val bucket = Math.floorDiv(ts, stepMs) * stepMs
+        val last = series.lastOrNull()
+        val bar = when {
+            last == null || bucket > last.bucket -> {
+                series.addLast(CandleBar(bucket, price, price, price, price, BigDecimal.ZERO))
+                while (series.size > cap) series.removeFirst()
+                series.last()
+            }
+            bucket == last.bucket -> last
+            // Transakcja ze starszym znacznikiem (np. po korekcie zegara): dopisz do istniejącej świecy.
+            else -> series.lastOrNull { it.bucket == bucket } ?: return
+        }
+        bar.high = bar.high.max(price)
+        bar.low = bar.low.min(price)
+        if (bar === series.last()) bar.close = price
+        bar.volume = bar.volume.add(qty)
+    }
+
+    private fun recordCandle(symbol: String, ts: Long, price: BigDecimal, qty: BigDecimal) {
+        val s = candleStore.getOrPut(symbol) { CandleSeries() }
+        recordBar(s.minute, MINUTE_MS, MINUTE_BARS, ts, price, qty)
+        recordBar(s.hour, HOUR_MS, HOUR_BARS, ts, price, qty)
+    }
+
+    /** Odbudowa świec z zachowanych transakcji (stare zapisy bez historii świec). */
+    private fun rebuildCandlesFromTrades() {
+        candleStore.clear()
+        trades.sortedBy { it.ts }.forEach { recordCandle(it.symbol, it.ts, it.price, it.quantity) }
     }
 
     // ---------------------------------------------------------------- odczyty
@@ -329,17 +381,23 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         trades.asReversed().filter { it.symbol == symbol }.take(limit)
     }
 
+    /**
+     * Świece z trwałej historii: interwały poniżej godziny liczone są ze świec 1m,
+     * godzinowe i dłuższe ze świec 1h. Ceny są prawdziwe (otwarcie = pierwsza transakcja okna).
+     */
     fun candles(symbol: String, bucketMs: Long = 60_000L, limit: Int = 100): List<Ohlc> = synchronized(lock) {
+        val series = candleStore[symbol] ?: return@synchronized emptyList()
+        val step = bucketMs.coerceAtLeast(MINUTE_MS)
+        val source = if (step >= HOUR_MS && step % HOUR_MS == 0L) series.hour else series.minute
         val out = ArrayList<Ohlc>()
-        for (t in trades) {
-            if (t.symbol != symbol) continue
-            val b = t.ts / bucketMs * bucketMs
+        for (bar in source) {
+            val b = Math.floorDiv(bar.bucket, step) * step
             val last = out.lastOrNull()
             if (last == null || last.bucketMs != b) {
-                out.add(Ohlc(b, t.price, t.price, t.price, t.price, t.quantity))
+                out.add(Ohlc(b, bar.open, bar.high, bar.low, bar.close, bar.volume))
             } else {
-                out[out.size - 1] = Ohlc(b, last.open, last.high.max(t.price), last.low.min(t.price),
-                    t.price, last.volume + t.quantity)
+                out[out.size - 1] = Ohlc(b, last.open, last.high.max(bar.high), last.low.min(bar.low),
+                    bar.close, last.volume.add(bar.volume))
             }
         }
         out.takeLast(limit)
@@ -431,6 +489,17 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             issuedRows.put(symbol, amount.toPlainString())
         }
 
+        val candleRows = JSONObject()
+        candleStore.forEach { (symbol, series) ->
+            fun rows(bars: ArrayDeque<CandleBar>) = JSONArray().also { arr ->
+                bars.forEach { bar ->
+                    arr.put(JSONArray().put(bar.bucket).put(bar.open.toPlainString()).put(bar.high.toPlainString())
+                        .put(bar.low.toPlainString()).put(bar.close.toPlainString()).put(bar.volume.toPlainString()))
+                }
+            }
+            candleRows.put(symbol, JSONObject().put("m", rows(series.minute)).put("h", rows(series.hour)))
+        }
+
         JSONObject()
             .put("version", 1)
             .put("accountSeq", accountSeq)
@@ -441,6 +510,7 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             .put("orders", orderRows)
             .put("trades", tradeRows)
             .put("issued", issuedRows)
+            .put("candles", candleRows)
     }
 
     /** Odtwarza stan, w tym otwarte zlecenia i ich blokady. */
@@ -455,6 +525,7 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         open.clear()
         trades.clear()
         issued.clear()
+        candleStore.clear()
 
         val accountRows = snapshot.getJSONArray("accounts")
 
@@ -549,6 +620,29 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         while (keys.hasNext()) {
             val symbol = keys.next()
             issued[symbol] = BigDecimal(issuedRows.getString(symbol))
+        }
+
+        val savedCandles = snapshot.optJSONObject("candles")
+        if (savedCandles == null) {
+            rebuildCandlesFromTrades()
+        } else {
+            val symbols = savedCandles.keys()
+            while (symbols.hasNext()) {
+                val symbol = symbols.next()
+                val row = savedCandles.getJSONObject(symbol)
+                val series = CandleSeries()
+                fun load(arr: JSONArray?, target: ArrayDeque<CandleBar>) {
+                    if (arr == null) return
+                    for (i in 0 until arr.length()) {
+                        val c = arr.getJSONArray(i)
+                        target.addLast(CandleBar(c.getLong(0), BigDecimal(c.getString(1)), BigDecimal(c.getString(2)),
+                            BigDecimal(c.getString(3)), BigDecimal(c.getString(4)), BigDecimal(c.getString(5))))
+                    }
+                }
+                load(row.optJSONArray("m"), series.minute)
+                load(row.optJSONArray("h"), series.hour)
+                candleStore[symbol] = series
+            }
         }
 
         accountSeq = snapshot.getInt("accountSeq")

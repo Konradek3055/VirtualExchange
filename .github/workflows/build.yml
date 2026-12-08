@@ -3,7 +3,7 @@ name: VirtualExchange Build
 
 on:
   push:
-    branches: [main, "feature/**"]
+    branches: [main, beta, "feature/**"]
   pull_request:
   workflow_dispatch:
 
