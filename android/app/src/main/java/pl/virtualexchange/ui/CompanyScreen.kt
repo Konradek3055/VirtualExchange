@@ -43,6 +43,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
     var developments by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
     var busyCompany by remember { mutableStateOf("") }
     var busyPrivateAction by remember { mutableStateOf("") }
+    var productionKey by remember { mutableStateOf<String?>(null) }
     val companies = store.assets.filter { !it.isNull("creator_id") }
     val mine = companies.filter { it.optInt("creator_id", -1) == store.userId }
     val privateLimitReached = mine.size + privateCompanies.size >= 5
@@ -96,6 +97,11 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                 catch (_: Exception) { }
             }
         }
+    }
+
+    productionKey?.let { key ->
+        ProductionScreen(store, key) { productionKey = null }
+        return
     }
 
     LazyColumn(Modifier.fillMaxSize().background(Tv.Bg),
@@ -255,6 +261,9 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                         }
                     },
                 )
+                if (business.optString("stage") == "OPERATING" || business.optString("stage") == "IPO_REVIEW") {
+                    ProductionEntry { productionKey = businessId }
+                }
                 if (business.optString("stage") == "OPERATING") {
                     CompanyDevelopmentCard(
                         state = business,
@@ -290,6 +299,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
             items(mine, key = { it.optString("symbol") }) { asset ->
                 val ticker = asset.optString("symbol")
                 CompanyListingCard(asset, store, true)
+                if (Api.offline) ProductionEntry { productionKey = ticker }
                 developments[ticker]?.let { development ->
                     CompanyDevelopmentCard(
                         development,
@@ -831,5 +841,24 @@ private fun CompanyStat(label: String, value: String) {
     Column {
         Text(value, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Text(label, color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Wejście do grafu produkcji firmy. */
+@Composable
+private fun ProductionEntry(onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF1A2333)).border(1.dp, Tv.Blue.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpen).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("⚙", fontSize = 22.sp)
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text("PRODUKCJA I ŁAŃCUCH DOSTAW", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("Buduj zakłady, łącz je, kupuj surowce i sprzedawaj w sklepach. Kopanie VXC.",
+                color = Tv.Muted, fontSize = 11.sp)
+        }
+        Text("→", color = Tv.Blue, fontSize = 20.sp)
     }
 }
