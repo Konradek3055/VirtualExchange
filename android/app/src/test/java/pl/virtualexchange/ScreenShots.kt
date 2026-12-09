@@ -2,10 +2,8 @@ package pl.virtualexchange
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.runBlocking
@@ -39,7 +37,7 @@ import java.math.BigDecimal
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w400dp-h860dp-xxhdpi")
 class ScreenShots {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     companion object {
         private var market: OfflineMarket? = null
@@ -95,9 +93,16 @@ class ScreenShots {
         while (waited < settleMs) { tick(); waited += 160 }
         before()
         repeat(12) { tick() }
-        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        // Rysowanie widoku do bitmapy (programowo) – działa w Robolectric z natywną grafiką.
+        var bmp: Bitmap? = null
+        rule.runOnUiThread {
+            val view = rule.activity.window.decorView
+            val b = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(b))
+            bmp = b
+        }
         val dir = File("build/screens").apply { mkdirs() }
-        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, "$name.png").outputStream().use { bmp!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test fun home() { val s = store(); shot("01-start") { TvHomeTab(s, {}, {}, {}, {}, {}) } }
