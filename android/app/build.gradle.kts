@@ -1,9 +1,19 @@
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val ciKeystoreFile = System.getenv("KEYSTORE_FILE")
+val ciKeystorePassword = System.getenv("KEYSTORE_PASSWORD")
+val ciKeyAlias = System.getenv("KEY_ALIAS")
+val ciKeyPassword = System.getenv("KEY_PASSWORD")
+val ciSigningCredentialsAvailable = listOf(
+    ciKeystoreFile,
+    ciKeystorePassword,
+    ciKeyAlias,
+    ciKeyPassword
+).all { !it.isNullOrBlank() }
 
 android {
     namespace = "pl.virtualexchange"
@@ -15,6 +25,25 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+    }
+
+    signingConfigs {
+        create("ciSigning") {
+            if (ciSigningCredentialsAvailable) {
+                storeFile = file(requireNotNull(ciKeystoreFile))
+                storePassword = requireNotNull(ciKeystorePassword)
+                keyAlias = requireNotNull(ciKeyAlias)
+                keyPassword = requireNotNull(ciKeyPassword)
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            if (ciSigningCredentialsAvailable) {
+                signingConfig = signingConfigs.getByName("ciSigning")
+            }
+        }
     }
 
     buildFeatures { compose = true }
