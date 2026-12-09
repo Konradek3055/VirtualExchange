@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Factory
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.foundation.horizontalScroll
@@ -343,6 +344,7 @@ fun TvBottomBar(tab: Int, onTab: (Int) -> Unit) {
         "Start" to Icons.Outlined.Home,
         "Rynki" to Icons.Outlined.BarChart,
         "Handel" to Icons.Outlined.SwapHoriz,
+        "Kopalnia" to Icons.Outlined.Memory,
         "Firmy" to Icons.Outlined.Factory,
         "Portfel" to Icons.Outlined.AccountBalanceWallet,
     )
@@ -356,7 +358,7 @@ fun TvBottomBar(tab: Int, onTab: (Int) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Icon(icon, contentDescription = label, tint = if (sel) Tv.Gold else Tv.Muted, modifier = Modifier.size(23.dp))
-                    Text(label, color = if (sel) Color.White else Tv.Muted, fontSize = 11.sp,
+                    Text(label, color = if (sel) Color.White else Tv.Muted, fontSize = 10.sp, maxLines = 1,
                         fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
                 }
             }

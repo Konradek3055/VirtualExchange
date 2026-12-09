@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pl.virtualexchange.data.Api
 import pl.virtualexchange.ui.InstrumentScreen
+import pl.virtualexchange.ui.MiningScreen
 import pl.virtualexchange.ui.Store
 import pl.virtualexchange.ui.Tv
 import pl.virtualexchange.ui.TvBackHeader
@@ -51,8 +52,9 @@ private object Tab {
     const val HOME = 0
     const val MARKETS = 1
     const val TRADE = 2
-    const val FIRMS = 3
-    const val WALLET = 4
+    const val MINING = 3
+    const val FIRMS = 4
+    const val WALLET = 5
 }
 
 /** Ekrany otwierane nad sekcją (z przyciskiem wstecz). */
@@ -124,9 +126,13 @@ fun ExchangeApp() {
                         onPortfolio = { tab = Tab.WALLET },
                         onCompanies = { tab = Tab.FIRMS },
                         onSettings = { overlay = Overlay.SETTINGS },
+                        onMining = { tab = Tab.MINING },
                     )
                     Tab.MARKETS -> TvMarketTab(store, onOpen = openInstrument)
                     Tab.TRADE -> TvTradeTab(store, scope, onChart = openInstrument)
+                    Tab.MINING -> MiningScreen(store, onTrade = { symbol ->
+                        store.selected = symbol; store.tradeSide = "sell"; tab = Tab.TRADE
+                    })
                     Tab.FIRMS -> TvCompanyTab(store, scope)
                     else -> TvPortfolioTab(
                         store, scope,

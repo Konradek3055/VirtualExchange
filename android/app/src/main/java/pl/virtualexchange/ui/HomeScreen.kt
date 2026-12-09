@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Factory
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Visibility
@@ -42,6 +43,7 @@ fun TvHomeTab(
     onPortfolio: () -> Unit,
     onCompanies: () -> Unit,
     onSettings: () -> Unit = {},
+    onMining: () -> Unit = {},
 ) {
     var showValues by remember { mutableStateOf(true) }
     var list by remember { mutableIntStateOf(0) }
@@ -99,6 +101,7 @@ fun TvHomeTab(
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Shortcut("Rynki", Icons.Outlined.BarChart, Modifier.weight(1f), onMarket)
                 Shortcut("Handel", Icons.Outlined.SwapHoriz, Modifier.weight(1f), onTrade)
+                Shortcut("Kopalnia", Icons.Outlined.Memory, Modifier.weight(1f), onMining)
                 Shortcut("Firmy", Icons.Outlined.Factory, Modifier.weight(1f), onCompanies)
                 Shortcut("Portfel", Icons.Outlined.AccountBalanceWallet, Modifier.weight(1f), onPortfolio)
             }

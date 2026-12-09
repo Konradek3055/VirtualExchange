@@ -71,6 +71,14 @@ object Api {
         applyMode()
     }
 
+    /** Tylko testy (zrzuty ekranu): gotowy rynek offline bez zapisu na dysk i bez pętli botów. */
+    @Synchronized
+    internal fun installMarketForTests(m: OfflineMarket) {
+        market = m
+        offline = true
+        offlinePersistenceBlocked = true
+    }
+
     @Synchronized
     private fun localMarket(): OfflineMarket {
         var m = market

@@ -23,6 +23,19 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -68,8 +81,8 @@ import pl.virtualexchange.data.Api
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val NODE_W = 150.dp
-private val NODE_H = 84.dp
+private val NODE_W = 196.dp
+private val NODE_H = 112.dp
 
 private fun goodColor(good: String): Color = when (good) {
     "energy" -> Color(0xFFF0B90B)
@@ -117,6 +130,7 @@ fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
     var selected by remember { mutableStateOf<Int?>(null) }
     var connectFrom by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
+    val camera = remember(key) { GraphCamera() }
 
     suspend fun reload() {
         try {
@@ -179,20 +193,20 @@ fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
         }
         val data = remember(v.toString()) { GraphData(v) }
         SummaryStrip(v)
-        TvTabs(listOf("Sieć", "Buduj", "Rynek", "Umowy", "Raport"), tab, { tab = it },
+        if (store.message.isNotBlank()) {
+            Text(store.message, color = Tv.Gold, fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        }
+        TvTabs(listOf("Sieć", "Drzewo", "Buduj", "Rynek", "Umowy", "Raport"), tab, { tab = it },
             Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
         HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
         when (tab) {
-            0 -> Column(Modifier.fillMaxSize()) {
-                if (connectFrom != null) {
-                    Text("Wybierz zakład docelowy dla połączenia (dotknij go). Dotknij portu ponownie, aby anulować.",
-                        color = Tv.Gold, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp))
-                }
+            0 -> Box(Modifier.fillMaxSize()) {
                 GraphCanvas(
                     data = data,
                     selected = selected,
                     connectFrom = connectFrom,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    camera = camera,
+                    modifier = Modifier.fillMaxSize(),
                     onSelect = { id ->
                         val from = connectFrom
                         if (from != null && from != id) {
@@ -205,8 +219,20 @@ fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
                     onPort = { id -> connectFrom = if (connectFrom == id) null else id },
                     onMoved = { id, x, y -> act("move", JSONObject().put("node", id).put("x", x).put("y", y)) },
                 )
+                CameraButtons(camera, Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                    Text("Ułóż jako drzewo", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Tv.Gold)
+                            .clickable { camera.pan = Offset(0f, 0f); camera.scale = 0.8f; act("layout", JSONObject(), "Ułożono sieć od surowców do sklepów.") }
+                            .padding(horizontal = 10.dp, vertical = 8.dp))
+                }
+                if (connectFrom != null) {
+                    Text("Dotknij zakładu docelowego, żeby połączyć. Dotknij portu ponownie, aby anulować.",
+                        color = Tv.Gold, fontSize = 12.sp, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                            .clip(RoundedCornerShape(6.dp)).background(Tv.Bg.copy(alpha = 0.9f)).padding(8.dp))
+                }
                 val sel = selected?.let { id -> data.nodes.firstOrNull { it.optInt("id") == id } }
                 if (sel != null) {
+                    Box(Modifier.align(Alignment.BottomCenter).heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                     NodePanel(data, sel, busy,
                         onConnect = { connectFrom = sel.optInt("id") },
                         onUpgrade = { act("upgrade", JSONObject().put("node", sel.optInt("id")), "Rozbudowano zakład.") },
@@ -217,22 +243,24 @@ fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
                         onAutoBuy = { on -> act("autobuy", JSONObject().put("node", sel.optInt("id")).put("enabled", on)) },
                         onUnlink = { from, to -> act("unlink", JSONObject().put("from", from).put("to", to), "Rozłączono.") },
                     )
+                    }
                 } else if (data.nodes.isEmpty()) {
-                    TvCard(Modifier.padding(12.dp)) {
+                    TvCard(Modifier.padding(12.dp).align(Alignment.Center)) {
                         Text("Pusta działka", color = Color.White, fontWeight = FontWeight.Bold)
-                        Text("Przejdź do zakładki Buduj. Zacznij od prostego łańcucha, np. Gospodarstwo → Zakład spożywczy → Sieć sklepów, i zatrudnij ludzi.",
+                        Text("Zbuduj pierwszy zakład w zakładce Buduj (np. Gospodarstwo i Sieć sklepów), a w Drzewie zbadaj kolejne technologie – np. Przetwórstwo żywności. Pamiętaj o zatrudnieniu ludzi.",
                             color = Tv.Muted, fontSize = 12.sp)
                     }
                 }
             }
-            1 -> BuildList(data, v, busy) { type ->
+            1 -> TechTreeView(store, key) { scope.launch { reload() } }
+            2 -> BuildList(data, v, busy, onTree = { tab = 1 }) { type ->
                 val n = data.nodes.size
-                act("build", JSONObject().put("type", type).put("x", 24.0 + (n % 3) * 175.0).put("y", 24.0 + (n / 3) * 110.0),
+                act("build", JSONObject().put("type", type).put("x", 24.0 + (n % 3) * 240.0).put("y", 24.0 + (n / 3) * 150.0),
                     "Zbudowano zakład. Połącz go w zakładce Sieć.")
                 tab = 0
             }
-            2 -> MarketList(data, v)
-            3 -> ContractsPanel(store, key) { data.goodName(it) }
+            3 -> MarketList(data, v)
+            4 -> ContractsPanel(store, key) { data.goodName(it) }
             else -> ReportPanel(data, v, busy) { qty ->
                 act("sell-coins", JSONObject().put("quantity", qty), "Złożono zlecenie sprzedaży VXC.")
             }
@@ -262,70 +290,118 @@ private fun StatChip(label: String, value: String, color: Color, modifier: Modif
     }
 }
 
+/** Wspólne sterowanie widokiem grafu: przesuwanie jednym palcem, przybliżanie dwoma. */
+private class GraphCamera {
+    var pan by mutableStateOf(Offset(0f, 0f))
+    var scale by mutableFloatStateOf(1f)
+}
+
+@Composable
+private fun CameraButtons(camera: GraphCamera, modifier: Modifier, extra: @Composable () -> Unit = {}) {
+    Column(modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        extra()
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("−" to 0.8f, "+" to 1.25f).forEach { (label, k) ->
+                Box(
+                    Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(Tv.Chip.copy(alpha = 0.92f))
+                        .clickable { camera.scale = (camera.scale * k).coerceIn(0.35f, 2.2f) },
+                    contentAlignment = Alignment.Center,
+                ) { Text(label, color = Color.White, fontSize = 18.sp) }
+            }
+        }
+    }
+}
+
+/** Warstwa „świata” grafu: wszystko w dp, przekształcane przez kamerę (przesunięcie i skala). */
+@Composable
+private fun GraphViewport(camera: GraphCamera, modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+    Box(
+        modifier
+            .clipToBounds()
+            .background(Color(0xFF0E1216))
+            .pointerInput(Unit) {
+                detectTransformGestures { centroid, panDelta, zoom, _ ->
+                    val old = camera.scale
+                    val next = (old * zoom).coerceIn(0.35f, 2.2f)
+                    // Przybliżanie wokół punktu między palcami.
+                    camera.pan = (camera.pan - centroid) * (next / old) + centroid + panDelta
+                    camera.scale = next
+                }
+            }
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val step = 28.dp.toPx() * camera.scale
+            val ox = ((camera.pan.x % step) + step) % step
+            val oy = ((camera.pan.y % step) + step) % step
+            var x = ox
+            while (x < size.width) {
+                var y = oy
+                while (y < size.height) { drawCircle(Color(0xFF1E2329), 1.6f, Offset(x, y)); y += step }
+                x += step
+            }
+        }
+        Box(
+            Modifier
+                .wrapContentSize(Alignment.TopStart, unbounded = true)
+                .requiredSize(WORLD_W, WORLD_H)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = camera.scale; scaleY = camera.scale
+                    translationX = camera.pan.x; translationY = camera.pan.y
+                },
+            content = content,
+        )
+    }
+}
+
+private val WORLD_W = 2600.dp
+private val WORLD_H = 2000.dp
+
 @Composable
 private fun GraphCanvas(
     data: GraphData,
     selected: Int?,
     connectFrom: Int?,
+    camera: GraphCamera,
     modifier: Modifier,
     onSelect: (Int) -> Unit,
     onPort: (Int) -> Unit,
     onMoved: (Int, Double, Double) -> Unit,
 ) {
     val density = LocalDensity.current
-    var pan by remember { mutableStateOf(Offset.Zero) }
     val dragPos = remember { mutableStateMapOf<Int, Offset>() }   // pozycje w dp podczas przeciągania
     val flow by rememberInfiniteTransition(label = "flow").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "flowPhase")
     fun posDp(node: JSONObject): Offset =
         dragPos[node.optInt("id")] ?: Offset(node.optDouble("x", 0.0).toFloat(), node.optDouble("y", 0.0).toFloat())
 
-    Box(
-        modifier
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF0E1216))
-            .border(1.dp, Tv.Line, RoundedCornerShape(12.dp))
-            .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); pan += drag } }
-    ) {
-        val nodeWpx = with(density) { NODE_W.toPx() }
-        val nodeHpx = with(density) { NODE_H.toPx() }
+    GraphViewport(camera, modifier) {
         Canvas(Modifier.fillMaxSize()) {
-            // siatka punktów
-            val step = 28.dp.toPx()
-            val ox = ((pan.x % step) + step) % step
-            val oy = ((pan.y % step) + step) % step
-            var x = ox
-            while (x < size.width) {
-                var y = oy
-                while (y < size.height) {
-                    drawCircle(Color(0xFF1E2329), 1.6f, Offset(x, y)); y += step
-                }
-                x += step
-            }
+            val d = density.density
             val byId = data.nodes.associateBy { it.optInt("id") }
             data.links.forEach { link ->
                 val a = byId[link.optInt("from")] ?: return@forEach
                 val b = byId[link.optInt("to")] ?: return@forEach
                 val pa = posDp(a); val pb = posDp(b)
-                val start = Offset(pa.x * density.density + pan.x + nodeWpx, pa.y * density.density + pan.y + nodeHpx / 2)
-                val end = Offset(pb.x * density.density + pan.x, pb.y * density.density + pan.y + nodeHpx / 2)
+                val start = Offset((pa.x + NODE_W.value) * d, (pa.y + NODE_H.value / 2) * d)
+                val end = Offset(pb.x * d, (pb.y + NODE_H.value / 2) * d)
                 val color = goodColor(link.optString("good"))
                 val dx = ((end.x - start.x) / 2f).coerceAtLeast(60f)
                 val path = Path().apply {
                     moveTo(start.x, start.y)
                     cubicTo(start.x + dx, start.y, end.x - dx, end.y, end.x, end.y)
                 }
-                drawPath(path, color.copy(alpha = 0.35f), style = Stroke(width = 6f))
-                drawPath(path, color, style = Stroke(width = 2.5f))
-                // płynące paczki towaru
-                for (k in 0 until 3) {
-                    val t = (flow + k / 3f) % 1f
+                drawPath(path, color.copy(alpha = 0.25f), style = Stroke(width = 9f))
+                drawPath(path, color, style = Stroke(width = 3f))
+                for (k in 0 until 4) {
+                    val t = (flow + k / 4f) % 1f
                     val u = 1 - t
                     val px = u * u * u * start.x + 3 * u * u * t * (start.x + dx) + 3 * u * t * t * (end.x - dx) + t * t * t * end.x
                     val py = u * u * u * start.y + 3 * u * u * t * start.y + 3 * u * t * t * end.y + t * t * t * end.y
-                    drawCircle(color, 4.5f, Offset(px, py))
+                    drawCircle(color, 5.5f, Offset(px, py))
                 }
+                // strzałka przy wejściu odbiorcy
+                drawCircle(color, 6f, end)
             }
         }
         data.nodes.forEach { node ->
@@ -336,70 +412,246 @@ private fun GraphCanvas(
             val eff = rep?.optDouble("efficiency", 0.0) ?: 0.0
             val status = rep?.optString("status") ?: "Czeka na pierwszą godzinę"
             val ok = status.startsWith("Pełna") || status.startsWith("Moc") || status.startsWith("Sprzedaż")
+            val accent = goodColor(f.optJSONObject("outputs")?.keys()?.asSequence()?.firstOrNull() ?: "")
             val borderColor = when {
                 connectFrom == id -> Tv.Gold
-                selected == id -> Tv.Blue
-                ok -> Tv.Up.copy(alpha = 0.6f)
+                selected == id -> Color.White
+                ok -> Tv.Up.copy(alpha = 0.55f)
                 else -> Tv.Down.copy(alpha = 0.6f)
             }
             Box(
                 Modifier
-                    .offset { IntOffset((p.x * density.density + pan.x).roundToInt(), (p.y * density.density + pan.y).roundToInt()) }
+                    .offset(p.x.dp, p.y.dp)
                     .size(NODE_W, NODE_H)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(Tv.Card)
-                    .border(1.5.dp, borderColor, RoundedCornerShape(10.dp))
+                    .border(if (selected == id) 2.dp else 1.5.dp, borderColor, RoundedCornerShape(12.dp))
                     .pointerInput(id) {
                         detectDragGestures(
-                            onDragEnd = {
-                                dragPos[id]?.let { end -> onMoved(id, end.x.toDouble(), end.y.toDouble()) }
-                            },
+                            onDragEnd = { dragPos[id]?.let { end -> onMoved(id, end.x.toDouble(), end.y.toDouble()) } },
                         ) { change, drag ->
                             change.consume()
                             val cur = dragPos[id] ?: Offset(node.optDouble("x", 0.0).toFloat(), node.optDouble("y", 0.0).toFloat())
-                            dragPos[id] = Offset((cur.x + drag.x / density.density).coerceAtLeast(0f),
-                                (cur.y + drag.y / density.density).coerceAtLeast(0f))
+                            dragPos[id] = Offset((cur.x + drag.x / density.density).coerceIn(0f, WORLD_W.value - NODE_W.value),
+                                (cur.y + drag.y / density.density).coerceIn(0f, WORLD_H.value - NODE_H.value))
                         }
                     }
                     .clickable { onSelect(id) }
-                    .padding(8.dp)
             ) {
-                Column {
+                Column(Modifier.padding(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(f.optString("icon", "■"), fontSize = 16.sp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(f.optString("name", node.optString("type")), color = Color.White, fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f))
-                        Text("L" + node.optInt("level", 1), color = Tv.Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center) { Text(f.optString("icon", "■"), fontSize = 18.sp) }
+                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                            Text(f.optString("name", node.optString("type")), color = Color.White, fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("poziom ${node.optInt("level", 1)}/5", color = Tv.Gold, fontSize = 10.sp)
+                        }
                     }
-                    Text(status, color = if (ok) Tv.Muted else Tv.Down, fontSize = 9.sp, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                    Text(status, color = if (ok) Tv.Muted else Tv.Down, fontSize = 11.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                    val produced = rep?.optJSONObject("produced")
+                    if (produced != null && produced.length() > 0) {
+                        Text(produced.keys().asSequence().take(2).joinToString("  ") { g -> "+" + num(produced.optDouble(g)) + " " + data.goodName(g) },
+                            color = Tv.Up, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Spacer(Modifier.weight(1f))
                     LinearProgressIndicator(
                         progress = { eff.toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
                         color = if (ok) Tv.Up else Tv.Down, trackColor = Tv.Line,
                     )
                 }
             }
-            // port wyjściowy (prawa krawędź)
             val hasOutputs = f.optJSONObject("outputs")?.length() ?: 0
             if (hasOutputs > 0 || f.optDouble("makes_energy", 0.0) > 0) {
                 Box(
                     Modifier
-                        .offset {
-                            IntOffset((p.x * density.density + pan.x + with(density) { (NODE_W - 9.dp).toPx() }).roundToInt(),
-                                (p.y * density.density + pan.y + with(density) { (NODE_H / 2 - 9.dp).toPx() }).roundToInt())
-                        }
-                        .size(18.dp)
+                        .offset((p.x + NODE_W.value - 12f).dp, (p.y + NODE_H.value / 2 - 12f).dp)
+                        .size(24.dp)
                         .clip(CircleShape)
-                        .background(if (connectFrom == id) Tv.Gold else Tv.Blue)
-                        .border(2.dp, Tv.Bg, CircleShape)
-                        .clickable { onPort(id) }
-                )
+                        .background(if (connectFrom == id) Tv.Gold else accent)
+                        .border(3.dp, Tv.Bg, CircleShape)
+                        .clickable { onPort(id) },
+                    contentAlignment = Alignment.Center,
+                ) { Text("→", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
             }
         }
+    }
+}
+
+/* ---------------------------------------------------------------- drzewo technologii */
+
+private val TECH_W = 178.dp
+private val TECH_H = 104.dp
+private const val TECH_DX = 214f
+private const val TECH_DY = 128f
+
+private fun techPos(t: JSONObject) = Offset(20f + t.optInt("col") * TECH_DX, 20f + t.optInt("row") * TECH_DY)
+
+/** Drzewo badań firmy: zbadane (zielone), dostępne (złote), zablokowane (szare), w toku (pasek postępu). */
+@Composable
+private fun TechTreeView(store: Store, key: String, onChanged: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var view by remember(key) { mutableStateOf<JSONObject?>(null) }
+    var selected by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val camera = remember { GraphCamera() }
+    LaunchedEffect(key) {
+        while (true) {
+            view = try { Api.getObject("companies/$key/tech", auth = true) } catch (e: Exception) { message = e.message ?: ""; view }
+            delay(3000)
+        }
+    }
+    val v = view ?: run { Text("Wczytywanie drzewa…", color = Tv.Muted, modifier = Modifier.padding(16.dp)); return }
+    val nodes = (0 until (v.optJSONArray("nodes")?.length() ?: 0)).map { v.getJSONArray("nodes").getJSONObject(it) }
+    val byId = nodes.associateBy { it.optString("id") }
+    val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(0.35f, 1f,
+        infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulseA")
+
+    Box(Modifier.fillMaxSize()) {
+        GraphViewport(camera, Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize()) {
+                val d = density
+                nodes.forEach { t ->
+                    val to = techPos(t)
+                    val arr = t.optJSONArray("requires") ?: return@forEach
+                    for (i in 0 until arr.length()) {
+                        val from = byId[arr.getString(i)] ?: continue
+                        val pf = techPos(from)
+                        val start = Offset((pf.x + TECH_W.value) * d, (pf.y + TECH_H.value / 2) * d)
+                        val end = Offset(to.x * d, (to.y + TECH_H.value / 2) * d)
+                        val color = when {
+                            from.optString("status") == "done" && t.optString("status") == "done" -> Tv.Up
+                            from.optString("status") == "done" -> Tv.Gold.copy(alpha = 0.8f)
+                            else -> Color(0xFF3A4049)
+                        }
+                        val dx = ((end.x - start.x) / 2f).coerceAtLeast(40f)
+                        val path = Path().apply { moveTo(start.x, start.y); cubicTo(start.x + dx, start.y, end.x - dx, end.y, end.x, end.y) }
+                        drawPath(path, color, style = Stroke(width = 3f, pathEffect = if (from.optString("status") == "done") null
+                            else PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
+                    }
+                }
+            }
+            nodes.forEach { t ->
+                val p = techPos(t)
+                val status = t.optString("status")
+                val color = when (status) { "done" -> Tv.Up; "active" -> Tv.Blue; "available" -> Tv.Gold; else -> Color(0xFF3A4049) }
+                Box(
+                    Modifier.offset(p.x.dp, p.y.dp).size(TECH_W, TECH_H).clip(RoundedCornerShape(12.dp))
+                        .background(if (status == "locked") Color(0xFF12161C) else Tv.Card)
+                        .border(if (selected == t.optString("id")) 2.5.dp else 1.5.dp,
+                            if (status == "available") color.copy(alpha = pulse) else color, RoundedCornerShape(12.dp))
+                        .clickable { selected = t.optString("id") }
+                        .padding(10.dp)
+                ) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(32.dp).clip(CircleShape).background(color.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                                Text(if (status == "locked") "🔒" else t.optString("icon"), fontSize = 16.sp)
+                            }
+                            Text(t.optString("name"), color = if (status == "locked") Tv.Muted else Color.White, fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 8.dp).weight(1f))
+                        }
+                        Text(t.optString("effect"), color = if (status == "locked") Tv.Muted else Tv.Light, fontSize = 10.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                        Spacer(Modifier.weight(1f))
+                        when (status) {
+                            "done" -> Text("✓ zbadane", color = Tv.Up, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            "active" -> {
+                                LinearProgressIndicator(progress = { t.optDouble("progress").toFloat().coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)), color = Tv.Blue, trackColor = Tv.Line)
+                                Text("zostało ${num(t.optDouble("hours_left"))} h gry", color = Tv.Blue, fontSize = 10.sp)
+                            }
+                            else -> Text(if (t.optInt("cost") > 0) "${fmtUsd(t.optDouble("cost"))} USD · ${t.optInt("hours")} h" else "start",
+                                color = if (status == "available") Tv.Gold else Tv.Muted, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+        CameraButtons(camera, Modifier.align(Alignment.TopEnd).padding(8.dp))
+        val sel = selected?.let { byId[it] }
+        if (sel != null) {
+            TechPanel(sel, v, busy, message, Modifier.align(Alignment.BottomCenter), onClose = { selected = null }) {
+                busy = true
+                scope.launch {
+                    try {
+                        view = Api.post("companies/$key/tech", JSONObject().put("tech", sel.optString("id")))
+                        message = "Badania rozpoczęte: ${sel.optString("name")}"
+                        onChanged()
+                    } catch (e: Exception) {
+                        message = e.message ?: "Nie udało się rozpocząć badań"
+                    } finally { busy = false }
+                }
+            }
+        } else {
+            Text("Dotknij technologii, żeby zobaczyć wymagania. Przesuwaj palcem, przybliżaj dwoma.",
+                color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
+                    .clip(RoundedCornerShape(6.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun TechPanel(t: JSONObject, v: JSONObject, busy: Boolean, message: String, modifier: Modifier, onClose: () -> Unit, onResearch: () -> Unit) {
+    val status = t.optString("status")
+    val checks = t.optJSONArray("checks")
+    val allOk = checks == null || (0 until checks.length()).all { checks.getJSONObject(it).optBoolean("ok") }
+    Column(
+        modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(14.dp)).background(Tv.Card)
+            .border(1.dp, Tv.Line, RoundedCornerShape(14.dp)).heightIn(max = 340.dp).verticalScroll(rememberScrollState()).padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(t.optString("icon"), fontSize = 22.sp)
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(t.optString("name"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(t.optString("effect"), color = Tv.Gold, fontSize = 12.sp)
+            }
+            Text("✕", color = Tv.Muted, fontSize = 18.sp, modifier = Modifier.clickable(onClick = onClose).padding(6.dp))
+        }
+        Text(t.optString("description"), color = Tv.Light, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+        val unlocks = t.optJSONArray("unlocks")
+        if (unlocks != null && unlocks.length() > 0) {
+            Text("Odblokowuje", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+            for (i in 0 until unlocks.length()) {
+                val u = unlocks.getJSONObject(i)
+                Text("${u.optString("icon")}  ${u.optString("name")}" + if (u.optBoolean("built")) "  · masz" else "",
+                    color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+        if (checks != null && checks.length() > 0 && status != "done") {
+            Text("Wymagania", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+            for (i in 0 until checks.length()) {
+                val c = checks.getJSONObject(i)
+                Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (c.optBoolean("ok")) "✓" else "✗", color = if (c.optBoolean("ok")) Tv.Up else Tv.Down, fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.width(20.dp))
+                    Text(c.optString("label"), color = if (c.optBoolean("ok")) Tv.Light else Tv.Muted, fontSize = 13.sp)
+                }
+            }
+        }
+        when (status) {
+            "done" -> Text("Zbadane – efekt działa we wszystkich zakładach firmy.", color = Tv.Up, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            "active" -> Text("Trwają badania: zostało ${num(t.optDouble("hours_left"))} h gry (tempo ×${num(v.optDouble("speed", 1.0))} dzięki działowi R&D).",
+                color = Tv.Blue, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            else -> {
+                val other = v.opt("active")?.let { it as? String }
+                Button(
+                    onClick = onResearch, enabled = !busy && status == "available" && allOk && other == null,
+                    shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(42.dp),
+                ) {
+                    Text(when {
+                        other != null -> "Trwa inne badanie"
+                        status == "locked" -> "Najpierw spełnij wymagania"
+                        else -> "Badaj · ${fmtUsd(t.optDouble("cost"))} USD · ${t.optInt("hours")} h"
+                    }, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
@@ -500,8 +752,9 @@ private fun recipe(data: GraphData, f: JSONObject): String {
 }
 
 @Composable
-private fun BuildList(data: GraphData, v: JSONObject, busy: Boolean, onBuild: (String) -> Unit) {
+private fun BuildList(data: GraphData, v: JSONObject, busy: Boolean, onTree: () -> Unit, onBuild: (String) -> Unit) {
     val cash = v.optString("cash", "0").toDoubleOrNull() ?: 0.0
+    val locked = v.optJSONObject("locked") ?: JSONObject()
     val tiers = listOf("Wydobycie i rolnictwo", "Przetwórstwo", "Fabryki", "Handel i krypto")
     val list = data.facilities.values.sortedWith(compareBy({ it.optInt("tier") }, { it.optString("build_cost").toDoubleOrNull() ?: 0.0 }))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
@@ -517,7 +770,7 @@ private fun BuildList(data: GraphData, v: JSONObject, busy: Boolean, onBuild: (S
             if (tier != lastTier) {
                 lastTier = tier
                 item(key = "tier$tier") {
-                    Text(tiers.getOrElse(tier) { "INNE" }, color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                    Text(tiers.getOrElse(tier) { "Inne" }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
                 }
             }
             item(key = f.optString("id")) {
@@ -531,9 +784,18 @@ private fun BuildList(data: GraphData, v: JSONObject, busy: Boolean, onBuild: (S
                             Text(recipe(data, f), color = Tv.Light, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                             Text("${f.optInt("workers")} pracowników • ${f.optString("description")}", color = Tv.Muted, fontSize = 10.sp)
                         }
-                        Button(onClick = { onBuild(f.optString("id")) }, enabled = !busy && cash >= cost,
-                            colors = ButtonDefaults.buttonColors(containerColor = Tv.Up)) {
-                            Text(fmtUsd(cost), fontSize = 11.sp, color = Color.Black, fontWeight = FontWeight.Bold)
+                        val lockedBy = locked.optString(f.optString("id"))
+                        if (lockedBy.isNotEmpty()) {
+                            Column(horizontalAlignment = Alignment.End, modifier = Modifier.clickable(onClick = onTree)) {
+                                Text("🔒", fontSize = 16.sp)
+                                Text(lockedBy, color = Tv.Gold, fontSize = 10.sp, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                    modifier = Modifier.widthIn(max = 96.dp))
+                            }
+                        } else {
+                            Button(onClick = { onBuild(f.optString("id")) }, enabled = !busy && cash >= cost,
+                                colors = ButtonDefaults.buttonColors(containerColor = Tv.Up)) {
+                                Text(fmtUsd(cost), fontSize = 11.sp, color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

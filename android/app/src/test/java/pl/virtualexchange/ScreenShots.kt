@@ -1,0 +1,127 @@
+package pl.virtualexchange
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assume
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import pl.virtualexchange.data.Api
+import pl.virtualexchange.local.OfflineMarket
+import pl.virtualexchange.ui.InstrumentScreen
+import pl.virtualexchange.ui.MiningScreen
+import pl.virtualexchange.ui.ProductionScreen
+import pl.virtualexchange.ui.Store
+import pl.virtualexchange.ui.TvHomeTab
+import pl.virtualexchange.ui.TvMarketTab
+import pl.virtualexchange.ui.TvTradeTab
+import pl.virtualexchange.ui.VeTheme
+import java.io.File
+import java.math.BigDecimal
+
+/**
+ * Zrzuty ekranów na prawdziwych danych symulacji (uruchamiane tylko z -Dscreens=true w osobnym zadaniu CI).
+ * Pozwalają obejrzeć interfejs bez telefonu.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w400dp-h860dp-xxhdpi")
+class ScreenShots {
+    @get:Rule val rule = createComposeRule()
+
+    companion object {
+        private var market: OfflineMarket? = null
+        private var company = ""
+
+        /** Jeden wspólny rynek: kilka godzin handlu, kopalnia gracza i firma z łańcuchem produkcji. */
+        fun prepared(): OfflineMarket = market ?: run {
+            var now = System.currentTimeMillis() - 3_600_000L
+            val m = OfflineMarket(seed = 77, wallClock = { now })
+            m.engine.grantAsset(m.playerId, "USD", BigDecimal("150000"))
+            m.miningAction("location", JSONObject().put("location", "garage"))
+            m.miningAction("buy", JSONObject().put("model", "rig6p"))
+            m.miningAction("buy", JSONObject().put("model", "nx3070").put("qty", 4))
+            m.miningAction("buy", JSONObject().put("model", "nx4090"))
+            m.miningAction("buy", JSONObject().put("model", "hf_s19"))
+            val id = m.foundPrivateCompany("Zielona Dolina", "Żywność z własnych pól", "food", "sp_zoo", BigDecimal("90000")).getString("business_id")
+            repeat(24) { now += 60_000L; m.step() }
+            m.completeTechForTest(id, "food")
+            m.buildFacility(id, "farm", 24.0, 24.0)
+            m.buildFacility(id, "food_plant", 264.0, 24.0)
+            m.buildFacility(id, "store", 504.0, 24.0)
+            m.linkFacilities(id, 1, 2); m.linkFacilities(id, 2, 3)
+            m.manageCompanyStaff(id, "hire", 15)
+            m.startResearch(id, "energy")
+            repeat(1200) { now += 3000; m.step() }
+            company = id
+            market = m
+            m
+        }
+    }
+
+    @Before fun onlyOnDemand() {
+        Assume.assumeTrue("zrzuty tylko z -Dscreens=true", System.getProperty("screens") == "true")
+        Api.installMarketForTests(prepared())
+    }
+
+    private fun store(symbol: String = "BTC"): Store = Store().also { s ->
+        s.selected = symbol
+        runBlocking { s.refreshAll() }
+    }
+
+    /** Upływ czasu: prawdziwy (wątki IO) i wirtualny (zegar Compose), plus kolejka głównego wątku. */
+    private fun tick() {
+        Thread.sleep(80)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        rule.mainClock.advanceTimeBy(160)
+    }
+
+    private fun shot(name: String, settleMs: Long = 2500, before: () -> Unit = {}, content: @Composable () -> Unit) {
+        rule.mainClock.autoAdvance = false
+        rule.setContent { VeTheme { content() } }
+        var waited = 0L
+        while (waited < settleMs) { tick(); waited += 160 }
+        before()
+        repeat(12) { tick() }
+        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        val dir = File("build/screens").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun home() { val s = store(); shot("01-start") { TvHomeTab(s, {}, {}, {}, {}, {}) } }
+
+    @Test fun markets() { val s = store(); shot("02-rynki") { TvMarketTab(s) {} } }
+
+    @Test fun instrument() { val s = store("BTC"); shot("03-instrument-btc") { InstrumentScreen(s, {}, {}) } }
+
+    @Test fun instrumentCompany() { val s = store("NRVA"); shot("04-instrument-nrva", before = {
+        rule.onNodeWithText("Spółka").performClick()
+    }) { InstrumentScreen(s, {}, {}) } }
+
+    @Test fun trade() { val s = store("AAPL"); shot("05-handel") { TvTradeTab(s, kotlinx.coroutines.MainScope()) } }
+
+    @Test fun mining() { val s = store(); shot("06-kopalnia", settleMs = 3500) { MiningScreen(s) {} } }
+
+    @Test fun miningNetworks() { val s = store(); shot("07-kopalnia-sieci", settleMs = 3500, before = {
+        rule.onNodeWithText("Sieci").performClick()
+    }) { MiningScreen(s) {} } }
+
+    @Test fun production() { val s = store(); shot("08-produkcja", settleMs = 3500) { ProductionScreen(s, company) {} } }
+
+    @Test fun techTree() { val s = store(); shot("09-drzewo", settleMs = 3500, before = {
+        rule.onNodeWithText("Drzewo").performClick()
+        repeat(15) { tick() }
+    }) { ProductionScreen(s, company) {} } }
+}

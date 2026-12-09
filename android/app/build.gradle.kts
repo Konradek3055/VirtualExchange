@@ -23,6 +23,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                // Zrzuty ekranu (Robolectric) tylko na żądanie: gradle ... -Dscreens=true
+                it.systemProperty("screens", System.getProperty("screens") ?: "false")
+                it.maxHeapSize = "3g"
+            }
+        }
+    }
 }
 
 dependencies {
@@ -39,4 +49,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Androidowy org.json używa stubów w testach JVM; ta implementacja zapewnia działające metody.
     testImplementation("org.json:json:20240303")
+    // Zrzuty ekranu interfejsu w testach JVM (Robolectric + natywna grafika).
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(platform("androidx.compose:compose-bom:2024.06.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
