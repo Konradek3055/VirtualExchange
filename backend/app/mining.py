@@ -509,7 +509,7 @@ def _miners_sell() -> None:
 def active_miners(db) -> int:
     """Gracze, których sprzęt faktycznie kopał w ostatnim kroku (nie samo posiadanie rekordu farmy)."""
     n = 0
-    for r in db.execute("SELECT f.state FROM mining_farms f JOIN accounts a ON a.id=f.account_id WHERE a.banned=0"):
+    for r in db.execute("SELECT f.state FROM mining_farms f JOIN accounts a ON a.id=f.account_id WHERE a.banned=0 AND a.deleted=0"):
         st = json.loads(r["state"])
         if any(v > 0 for v in st.get("active_hash", {}).values()) and not st.get("tripped") and not st.get("no_power"):
             n += 1

@@ -223,7 +223,7 @@ fun ProfileScreen(store: Store, username: String?) {
         UiPrefs.set(ctx, "task_profile")
         if (Api.offline) return@LaunchedEffect
         val name = username ?: store.username
-        p = try { Api.getObject("profile/$name") } catch (e: Exception) { error = e.message ?: ""; null }
+        p = try { Api.getObject("profile/$name", auth = Api.loggedIn) } catch (e: Exception) { error = e.message ?: ""; null }
     }
     // W trybie offline profil budujemy z portfela.
     val data = p ?: if (Api.offline) JSONObject().put("username", store.username.ifBlank { "Gracz" }).put("role", "player")
@@ -256,7 +256,8 @@ fun ProfileScreen(store: Store, username: String?) {
         }
         TvCard {
             Text("Wartość portfela", color = Tv.Muted, fontSize = 12.sp)
-            Text(fmtUsd(data.optDouble("equity")) + " USD", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
+            if (data.isNull("equity")) Text("Gracz ukrył portfel", color = Tv.Muted, fontSize = 18.sp)
+            else Text(fmtUsd(data.optDouble("equity")) + " USD", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace)
             if (!Api.offline) Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
                 listOf("Transakcje" to data.optInt("trades"), "Spółki" to data.optInt("companies"), "Wiadomości" to data.optInt("chat_messages"))

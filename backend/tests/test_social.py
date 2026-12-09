@@ -142,3 +142,102 @@ def test_every_admin_route_requires_staff(client):
             assert call(url, headers=hp, **kwargs).status_code == 403, (method, url)
             checked += 1
     assert checked >= 7
+
+
+def _owner(client, name="Wlasc"):
+    _reg(client, name)
+    return client.post("/auth/login", json={"username": name, "password": "sekret123", "owner_code": _owner_code()}).json()
+
+
+def test_password_change_requires_old_and_rotates_key(client):
+    p = _reg(client, "Zmieniacz")
+    h = {"X-API-Key": p["api_key"]}
+    assert client.post("/auth/password", json={"old_password": "zle", "password": "nowe12345"}, headers=h).status_code == 403
+    r = client.post("/auth/password", json={"old_password": "sekret123", "password": "nowe12345"}, headers=h)
+    assert r.status_code == 200
+    assert client.get("/me", headers=h).status_code == 401                 # stary klucz nie działa
+    assert client.get("/me", headers={"X-API-Key": r.json()["api_key"]}).status_code == 200
+    assert client.post("/auth/rotate", headers={"X-API-Key": r.json()["api_key"]}).status_code == 200
+
+
+def test_nobody_sets_someone_elses_password(client):
+    owner = _owner(client)
+    ho = {"X-API-Key": owner["api_key"]}
+    adm = _reg(client, "AdminX")
+    client.post(f"/admin/players/{adm['id']}/role", json={"role": "admin"}, headers=ho)
+    p = _reg(client, "Ofiara")
+    ha = {"X-API-Key": adm["api_key"]}
+    assert client.post(f"/admin/players/{p['id']}/password", json={"password": "przejete123"}, headers=ho).status_code == 400
+    assert client.post(f"/admin/players/{p['id']}/reset_password", json={}, headers=ha).status_code == 403
+    r = client.post(f"/admin/players/{p['id']}/reset_password", json={}, headers=ho).json()
+    code = r["reset_code"]
+    assert client.get("/me", headers={"X-API-Key": p["api_key"]}).status_code == 401
+    login = client.post("/auth/login", json={"username": "Ofiara", "password": code}).json()
+    assert login["must_change_password"] is True
+    hp = {"X-API-Key": login["api_key"]}
+    assert client.get("/portfolio", headers=hp).status_code == 403          # najpierw nowe hasło
+    new = client.post("/auth/password", json={"old_password": code, "password": "mojeNowe99"}, headers=hp).json()
+    assert client.get("/me", headers={"X-API-Key": new["api_key"]}).status_code == 200
+
+
+def test_admin_cannot_grant_to_self(client):
+    owner = _owner(client)
+    ho = {"X-API-Key": owner["api_key"]}
+    assert client.post(f"/admin/players/{owner['id']}/grant", json={"amount": "1000"}, headers=ho).status_code == 403
+
+
+def test_ban_cancels_orders_and_releases_funds(client):
+    from app.db import connect
+    from app.engine import get_balance
+    owner = _owner(client)
+    ho = {"X-API-Key": owner["api_key"]}
+    p = _reg(client, "Handlarz")
+    hp = {"X-API-Key": p["api_key"]}
+    r = client.post("/orders", json={"symbol": "BTC", "side": "buy", "order_type": "limit", "quantity": "0.01", "price": "100"}, headers=hp)
+    assert r.status_code in (200, 201), r.text
+    with connect() as db:
+        assert get_balance(db, p["id"], "USD")[1] > 0
+    client.post(f"/admin/players/{p['id']}/ban", json={"banned": True}, headers=ho)
+    with connect() as db:
+        av, lk = get_balance(db, p["id"], "USD")
+        assert lk == 0 and av == 10000
+        assert db.execute("SELECT COUNT(*) FROM orders WHERE account_id=? AND status IN ('OPEN','PARTIAL')", (p["id"],)).fetchone()[0] == 0
+
+
+def test_delete_own_account_keeps_history(client):
+    p = _reg(client, "Odchodze")
+    hp = {"X-API-Key": p["api_key"]}
+    client.post("/chat", json={"text": "pa pa"}, headers=hp)
+    assert client.post("/auth/delete", json={"password": "sekret123", "confirm": "nie"}, headers=hp).status_code == 400
+    assert client.post("/auth/delete", json={"password": "zle", "confirm": "USUŃ"}, headers=hp).status_code == 403
+    assert client.post("/auth/delete", json={"password": "sekret123", "confirm": "USUŃ"}, headers=hp).status_code == 200
+    assert client.get("/me", headers=hp).status_code == 401
+    assert client.post("/auth/login", json={"username": "Odchodze", "password": "sekret123"}).status_code == 401
+    assert client.get("/profile/Odchodze").status_code == 404
+    msgs = client.get("/chat", headers=_reg(client, "Inny")["api_key"] and {"X-API-Key": _reg(client, "Inny2")["api_key"]}).json()
+    assert any(m["username"] == "Usunięty gracz" and m["text"] == "pa pa" for m in msgs)
+    # Nazwa jest wolna dla nowego gracza.
+    assert client.post("/auth/register", json={"username": "Odchodze", "password": "sekret123"}).status_code == 200
+
+
+def test_owner_deletes_player_but_not_owner(client):
+    owner = _owner(client)
+    ho = {"X-API-Key": owner["api_key"]}
+    adm = _reg(client, "AdminY")
+    client.post(f"/admin/players/{adm['id']}/role", json={"role": "admin"}, headers=ho)
+    p = _reg(client, "DoUsuniecia")
+    assert client.post(f"/admin/players/{p['id']}/delete", json={}, headers={"X-API-Key": adm["api_key"]}).status_code == 403
+    assert client.post(f"/admin/players/{owner['id']}/delete", json={}, headers=ho).status_code in (400, 403)
+    assert client.post(f"/admin/players/{p['id']}/delete", json={}, headers=ho).status_code == 200
+    assert client.get("/profile/DoUsuniecia").status_code == 404
+
+
+def test_hidden_portfolio(client):
+    p = _reg(client, "Skryty")
+    hp = {"X-API-Key": p["api_key"]}
+    client.post("/auth/privacy", json={"hide_portfolio": True}, headers=hp)
+    pub = client.get("/profile/Skryty").json()
+    assert pub["equity"] is None and pub["holdings"] == []
+    mine = client.get("/profile/Skryty", headers=hp).json()
+    assert mine["equity"] is not None
+    assert all(e["username"] != "Skryty" for e in client.get("/leaderboard").json())

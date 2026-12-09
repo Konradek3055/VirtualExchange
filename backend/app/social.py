@@ -59,6 +59,9 @@ def init_tables(db) -> None:
         "muted_until": "INTEGER NOT NULL DEFAULT 0",
         "created_at": "INTEGER NOT NULL DEFAULT 0",
         "last_seen": "INTEGER NOT NULL DEFAULT 0",
+        "must_change_password": "INTEGER NOT NULL DEFAULT 0",
+        "deleted": "INTEGER NOT NULL DEFAULT 0",
+        "hide_portfolio": "INTEGER NOT NULL DEFAULT 0",
     }.items():
         if column not in cols:
             db.execute(f"ALTER TABLE accounts ADD COLUMN {column} {decl}")
@@ -242,14 +245,15 @@ def register(username: str, password: str, owner_code: str = "") -> dict:
 
 def login(username: str, password: str, owner_code: str = "") -> dict:
     with transaction() as db:
-        row = db.execute("SELECT id,username,api_key,password_hash,role,banned FROM accounts WHERE lower(username)=lower(?)",
+        row = db.execute("SELECT id,username,api_key,password_hash,role,banned,must_change_password FROM accounts WHERE lower(username)=lower(?)",
                          (username or "",)).fetchone()
         if row is None or is_system_key(row["api_key"]) or not check_password(password or "", row["password_hash"]):
             raise HTTPException(401, "Zła nazwa albo hasło")
         if row["banned"]:
             raise HTTPException(403, "Konto zablokowane przez administratora")
         role = "owner" if _claim_owner(db, row["id"], row["username"], owner_code, allow_env_name=True) else row["role"]
-    return {"id": row["id"], "username": row["username"], "api_key": row["api_key"], "role": role}
+    return {"id": row["id"], "username": row["username"], "api_key": row["api_key"], "role": role,
+            "must_change_password": bool(row["must_change_password"])}
 
 
 def rotate_key(account_id: int) -> dict:
@@ -268,7 +272,8 @@ def change_password(account_id: int, old_password: str, password: str) -> dict:
         row = db.execute("SELECT password_hash FROM accounts WHERE id=?", (account_id,)).fetchone()
         if row is None or (row["password_hash"] and not check_password(old_password, row["password_hash"])):
             raise HTTPException(403, "Nieprawidłowe obecne hasło")
-        db.execute("UPDATE accounts SET password_hash=?, api_key=? WHERE id=?", (make_password(password), key, account_id))
+        db.execute("UPDATE accounts SET password_hash=?, api_key=?, must_change_password=0 WHERE id=?",
+                   (make_password(password), key, account_id))
     return {"ok": True, "api_key": key}
 
 
@@ -377,7 +382,7 @@ def equities(db) -> dict[int, Decimal]:
     rows = db.execute(
         "SELECT a.id, b.symbol, b.available, b.locked, s.last_price FROM accounts a "
         "JOIN balances b ON b.account_id=a.id LEFT JOIN assets s ON s.symbol=b.symbol "
-        "WHERE a.api_key NOT LIKE 'bot-%' AND a.api_key NOT LIKE 'sys-%'").fetchall()
+        "WHERE a.api_key NOT LIKE 'bot-%' AND a.api_key NOT LIKE 'sys-%' AND a.deleted=0").fetchall()
     out: dict[int, Decimal] = defaultdict(Decimal)
     for r in rows:
         qty = Decimal(r["available"] or "0") + Decimal(r["locked"] or "0")
@@ -385,11 +390,11 @@ def equities(db) -> dict[int, Decimal]:
     return out
 
 
-def profile(username: str) -> dict:
+def profile(username: str, viewer_id: int | None = None) -> dict:
     with connect() as db:
-        acc = db.execute("SELECT id,username,role,created_at,last_seen,api_key FROM accounts WHERE lower(username)=lower(?)",
+        acc = db.execute("SELECT id,username,role,created_at,last_seen,api_key,hide_portfolio,deleted FROM accounts WHERE lower(username)=lower(?)",
                          (username,)).fetchone()
-        if acc is None or is_system_key(acc["api_key"]):
+        if acc is None or is_system_key(acc["api_key"]) or acc["deleted"]:
             raise HTTPException(404, "Nie ma takiego gracza")
         eq = equities(db)
         ranked = sorted(eq.items(), key=lambda kv: kv[1], reverse=True)
@@ -408,14 +413,69 @@ def profile(username: str) -> dict:
         farm = db.execute("SELECT state FROM mining_farms WHERE account_id=?", (acc["id"],)).fetchone()
         messages = db.execute("SELECT COUNT(*) FROM chat_messages WHERE account_id=?", (acc["id"],)).fetchone()[0]
     mining = json.loads(farm["state"]) if farm else None
+    if acc["hide_portfolio"] and viewer_id != acc["id"]:
+        holdings, mining = [], None
     return {
         "id": acc["id"], "username": acc["username"], "role": acc["role"], "created_at": acc["created_at"],
-        "last_seen": acc["last_seen"], "equity": float(eq.get(acc["id"], Decimal(0))), "rank": rank, "players": len(ranked),
+        "last_seen": acc["last_seen"], "hide_portfolio": bool(acc["hide_portfolio"]),
+        "equity": None if acc["hide_portfolio"] and viewer_id != acc["id"] else float(eq.get(acc["id"], Decimal(0))), "rank": rank, "players": len(ranked),
         "holdings": holdings[:8], "trades": trades, "companies": created, "chat_messages": messages,
         "mining": None if mining is None else {
             "devices": len(mining.get("devices", [])), "mined_usd_total": mining.get("mined_usd_total", 0.0),
             "location": mining.get("location", "room")},
     }
+
+
+# ---------------------------------------------------------------- blokady i usuwanie kont
+
+def cancel_open_orders(db, account_id: int) -> int:
+    """Anuluje otwarte zlecenia gracza i zwalnia zablokowane środki (w bieżącej transakcji)."""
+    n = 0
+    for o in db.execute("SELECT id,side,symbol,remaining,price FROM orders WHERE account_id=? AND status IN ('OPEN','PARTIAL')",
+                        (account_id,)).fetchall():
+        remaining = D(o["remaining"])
+        if o["side"] == "buy":
+            av, lk = get_balance(db, account_id, "USD")
+            release = min(lk, remaining * D(o["price"] or "0"))
+            set_balance(db, account_id, "USD", av + release, lk - release)
+        else:
+            av, lk = get_balance(db, account_id, o["symbol"])
+            release = min(lk, remaining)
+            set_balance(db, account_id, o["symbol"], av + release, lk - release)
+        db.execute("UPDATE orders SET status='CANCELLED' WHERE id=?", (o["id"],))
+        n += 1
+    return n
+
+
+def anonymize_account(db, account_id: int) -> None:
+    """Miękkie usunięcie: konto nie loguje się, dane osobowe znikają, historia giełdy zostaje (wykresy i rozliczenia)."""
+    cancel_open_orders(db, account_id)
+    name = f"usuniety_{account_id}"
+    db.execute("UPDATE accounts SET username=?, api_key=?, password_hash=NULL, role='player', banned=1, deleted=1, "
+               "hide_portfolio=1 WHERE id=?", (name, f"sys-deleted-{secrets.token_hex(12)}", account_id))
+    db.execute("UPDATE chat_messages SET username='Usunięty gracz' WHERE account_id=?", (account_id,))
+    db.execute("DELETE FROM notifications WHERE account_id=?", (account_id,))
+    db.execute("DELETE FROM notification_reads WHERE account_id=?", (account_id,))
+    db.execute("DELETE FROM mining_farms WHERE account_id=?", (account_id,))
+
+
+def delete_own_account(account: dict, password: str, confirm: str) -> dict:
+    if confirm != "USUŃ":
+        raise HTTPException(400, "Wpisz USUŃ, żeby potwierdzić usunięcie konta")
+    if account.get("role") == "owner":
+        raise HTTPException(400, "Właściciel serwera nie może usunąć konta – najpierw przekaż własność z konsoli")
+    with transaction() as db:
+        row = db.execute("SELECT password_hash FROM accounts WHERE id=?", (account["id"],)).fetchone()
+        if row is None or not check_password(password or "", row["password_hash"]):
+            raise HTTPException(403, "Nieprawidłowe hasło")
+        anonymize_account(db, account["id"])
+    return {"ok": True}
+
+
+def set_privacy(account_id: int, hide: bool) -> dict:
+    with transaction() as db:
+        db.execute("UPDATE accounts SET hide_portfolio=? WHERE id=?", (1 if hide else 0, account_id))
+    return {"ok": True, "hide_portfolio": hide}
 
 
 # ---------------------------------------------------------------- administracja
@@ -437,10 +497,15 @@ def _log(db, admin: dict, action: str, details: str = "") -> None:
 
 def admin_overview() -> dict:
     with connect() as db:
+        return admin_overview_db(db)
+
+
+def admin_overview_db(db) -> dict:
+    if True:
         eq = equities(db)
         players = []
-        for r in db.execute("SELECT id,username,role,banned,muted_until,created_at,last_seen,api_key,password_hash FROM accounts ORDER BY id"):
-            if is_system_key(r["api_key"]):
+        for r in db.execute("SELECT id,username,role,banned,muted_until,created_at,last_seen,api_key,password_hash,deleted FROM accounts ORDER BY id"):
+            if is_system_key(r["api_key"]) or r["deleted"]:
                 continue
             usd = get_balance(db, r["id"], "USD")[0]
             players.append({"id": r["id"], "username": r["username"], "role": r["role"], "banned": bool(r["banned"]),
@@ -476,6 +541,8 @@ def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
                 raise HTTPException(403, "Konta właściciela nie można zmieniać przez panel")
             if row["role"] in ADMINS and admin.get("role") != "owner":
                 raise HTTPException(403, "Administratora może zmieniać tylko właściciel")
+        if op in ("grant",) and row["id"] == admin["id"]:
+            raise HTTPException(403, "Nie możesz przyznawać środków samemu sobie")
         if op == "grant":
             symbol = str(body.get("symbol", "USD")).upper()
             amount = _admin_decimal(body.get("amount", "0"), D("1000000000000"))
@@ -494,6 +561,10 @@ def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
             if row["role"] in ADMINS and admin.get("role") != "owner":
                 raise HTTPException(403, "Administratora blokuje tylko właściciel")
             db.execute("UPDATE accounts SET banned=? WHERE id=?", (banned, player_id))
+            if banned:
+                cancelled = cancel_open_orders(db, player_id)
+                if cancelled:
+                    _log(db, admin, "ban-cancel-orders", f"{name}: {cancelled}")
             _log(db, admin, "ban" if banned else "unban", name)
         elif op == "mute":
             try:
@@ -514,13 +585,28 @@ def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
                 raise HTTPException(400, "Właściciela zmienia się tylko z konsoli serwera")
             db.execute("UPDATE accounts SET role=? WHERE id=?", (role, player_id))
             _log(db, admin, "role", f"{name}: {role}")
-        elif op == "password":
-            pw = str(body.get("password", ""))
-            check_strength(pw)
-            if row["role"] in STAFF and admin.get("role") != "owner":
-                raise HTTPException(403, "Hasło zespołu zmienia tylko właściciel")
-            db.execute("UPDATE accounts SET password_hash=?, api_key=? WHERE id=?", (make_password(pw), secrets.token_urlsafe(32), player_id))
-            _log(db, admin, "password", name)
+        elif op == "reset_password":
+            # Nikt nie ustawia cudzego hasła. Właściciel może tylko wymusić reset: jednorazowy kod,
+            # który gracz musi zmienić przy pierwszym logowaniu. Stare klucze przestają działać.
+            if admin.get("role") != "owner":
+                raise HTTPException(403, "Reset hasła może wymusić tylko właściciel serwera")
+            if row["id"] == admin["id"]:
+                raise HTTPException(400, "Własne hasło zmień w Ustawieniach (wymaga obecnego hasła)")
+            code = secrets.token_urlsafe(9)
+            db.execute("UPDATE accounts SET password_hash=?, api_key=?, must_change_password=1 WHERE id=?",
+                       (make_password(code), secrets.token_urlsafe(32), player_id))
+            _log(db, admin, "reset-password", name)
+            out = admin_overview_db(db)
+            out["reset_code"] = code
+            out["reset_for"] = name
+            return out
+        elif op == "delete":
+            if admin.get("role") != "owner":
+                raise HTTPException(403, "Konta usuwa tylko właściciel serwera")
+            if row["role"] == "owner" or row["id"] == admin["id"]:
+                raise HTTPException(400, "Nie można usunąć konta właściciela")
+            anonymize_account(db, player_id)
+            _log(db, admin, "delete", name)
         else:
             raise HTTPException(400, "Nieznana operacja")
     return admin_overview()

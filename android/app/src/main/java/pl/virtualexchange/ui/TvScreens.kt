@@ -851,10 +851,15 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                     Text("Wyloguj ze wszystkich urządzeń (nowy klucz)", color = Tv.Down, fontSize = 12.sp,
                         modifier = Modifier.clickable {
                             scope.launch {
-                                Api.logoutEverywhere(); key = ""; store.username = ""; store.role = "player"
-                                store.message = "Wylogowano na wszystkich urządzeniach"
+                                try {
+                                    Api.logoutEverywhere(); key = ""; store.username = ""; store.role = "player"
+                                    store.message = "Wylogowano na wszystkich urządzeniach"
+                                } catch (error: Exception) {
+                                    store.message = "Nie udało się unieważnić klucza – nadal jesteś zalogowany. ${error.message ?: ""}"
+                                }
                             }
                         }.padding(vertical = 4.dp))
+                    AccountSecurity(store, scope, onLoggedOut = { key = "" })
                     if (store.accountError.isNotBlank()) Text(store.accountError, color = Tv.Down, fontSize = 12.sp)
                     if (Api.keyNotPersisted) Text("Telefon nie pozwala bezpiecznie zapisać klucza – po zamknięciu aplikacji zaloguj się ponownie.",
                         color = Tv.Gold, fontSize = 12.sp)
@@ -868,7 +873,9 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                                 try {
                                     val r = Api.login(username, password, ownerCode)
                                     key = Api.apiKey; password = ""
-                                    store.message = "Witaj ponownie, ${r.optString("username")}!"
+                                    store.message = if (r.optBoolean("must_change_password"))
+                                        "Zalogowano kodem resetu – ustaw teraz własne hasło poniżej (Bezpieczeństwo konta)"
+                                    else "Witaj ponownie, ${r.optString("username")}!"
                                     Api.connect(store.selected); store.refreshAll()
                                 } catch (error: Exception) { store.message = error.message ?: "Logowanie nie powiodło się" }
                             }
@@ -913,5 +920,84 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                 if (devTaps >= 7 && !devMode) { UiPrefs.set(ctx, "dev_mode"); devMode = true; store.message = "Włączono panel diagnostyczny" }
             }.padding(vertical = 6.dp))
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+
+/** Zmiana hasła, prywatność portfela i usunięcie konta – każda operacja sprawdzana przez serwer. */
+@Composable
+private fun AccountSecurity(store: Store, scope: CoroutineScope, onLoggedOut: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var oldPw by remember { mutableStateOf("") }
+    var newPw by remember { mutableStateOf("") }
+    var hide by remember { mutableStateOf(false) }
+    var deletePw by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(store.username) {
+        if (store.username.isNotBlank()) hide = runCatching {
+            Api.getObject("profile/${store.username}", auth = true).optBoolean("hide_portfolio")
+        }.getOrDefault(false)
+    }
+    Text(if (open) "Bezpieczeństwo konta ▲" else "Bezpieczeństwo konta ▼", color = Tv.Blue, fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { open = !open }.padding(vertical = 4.dp))
+    if (!open) return
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Tv.Card).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Zmiana hasła", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        TvInput("Obecne hasło (albo kod resetu)", oldPw, { oldPw = it }, secret = true)
+        TvInput("Nowe hasło", newPw, { newPw = it }, secret = true, placeholder = "min. 8 znaków, litery i cyfry")
+        Button(enabled = !busy && oldPw.isNotBlank() && newPw.isNotBlank(), onClick = {
+            busy = true
+            scope.launch {
+                info = try {
+                    Api.changePassword(oldPw, newPw); oldPw = ""; newPw = ""
+                    "Hasło zmienione. Inne urządzenia zostały wylogowane."
+                } catch (error: Exception) { error.message ?: "Nie udało się zmienić hasła" }
+                busy = false
+            }
+        }, shape = RoundedCornerShape(6.dp)) { Text("Zmień hasło") }
+
+        HorizontalDivider(color = Tv.Line)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Ukryj mój portfel", color = Color.White, fontSize = 14.sp)
+                Text("Inni nie zobaczą twoich aktywów, majątku ani kopalni; znikasz z rankingu.", color = Tv.Muted, fontSize = 12.sp)
+            }
+            Switch(checked = hide, enabled = !busy, onCheckedChange = { v ->
+                busy = true
+                scope.launch {
+                    info = try { Api.setPrivacy(v); hide = v; if (v) "Portfel ukryty" else "Portfel znów publiczny" }
+                    catch (error: Exception) { error.message ?: "Nie udało się zapisać prywatności" }
+                    busy = false
+                }
+            })
+        }
+
+        HorizontalDivider(color = Tv.Line)
+        Text("Usuń konto", color = Tv.Down, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text("Nieodwracalne: zlecenia zostaną anulowane, kopalnia zamknięta, nazwa zwolniona. Historia transakcji zostaje na wykresach bez twojej nazwy.",
+            color = Tv.Muted, fontSize = 12.sp)
+        if (!confirmDelete) {
+            OutlinedButton(onClick = { confirmDelete = true }, shape = RoundedCornerShape(6.dp)) { Text("Usuń konto…", color = Tv.Down) }
+        } else {
+            TvInput("Potwierdź hasłem", deletePw, { deletePw = it }, secret = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = !busy && deletePw.isNotBlank(), colors = ButtonDefaults.buttonColors(containerColor = Tv.Down), onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            Api.deleteAccount(deletePw)
+                            store.username = ""; store.role = "player"; onLoggedOut()
+                            store.message = "Konto usunięte"
+                        } catch (error: Exception) { info = error.message ?: "Nie udało się usunąć konta" }
+                        deletePw = ""; busy = false
+                    }
+                }, shape = RoundedCornerShape(6.dp)) { Text("Usuń na zawsze") }
+                OutlinedButton(onClick = { confirmDelete = false; deletePw = "" }, shape = RoundedCornerShape(6.dp)) { Text("Anuluj") }
+            }
+        }
+        if (info.isNotBlank()) Text(info, color = Tv.Gold, fontSize = 12.sp)
     }
 }

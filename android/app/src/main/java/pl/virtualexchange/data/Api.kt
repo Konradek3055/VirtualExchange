@@ -261,15 +261,38 @@ object Api {
     suspend fun login(username: String, password: String, ownerCode: String = ""): JSONObject {
         val r = post("auth/login", JSONObject().put("username", username.trim()).put("password", password)
             .put("owner_code", ownerCode.trim()), auth = false)
-        save(baseUrl, r.optString("api_key"))
+        saveReturnedKey(r)
         return r
+    }
+
+    /** Serwer zawsze zwraca klucz – pusty oznacza niezgodną wersję serwera, a nie „zalogowano”. */
+    private fun saveReturnedKey(r: JSONObject) {
+        val key = r.optString("api_key")
+        if (key.isBlank()) throw IllegalStateException("Serwer nie zwrócił klucza – zaktualizuj serwer")
+        save(baseUrl, key)
+        rememberRole(r.optString("role", "player"))
+    }
+
+    /** Zmiana hasła wymaga obecnego hasła; serwer wydaje nowy klucz, a stare logowania przestają działać. */
+    suspend fun changePassword(oldPassword: String, newPassword: String) {
+        val r = post("auth/password", JSONObject().put("old_password", oldPassword).put("password", newPassword))
+        saveReturnedKey(r.put("role", knownRole))
+    }
+
+    /** Ukrywa portfel i majątek w publicznym profilu i rankingu. */
+    suspend fun setPrivacy(hide: Boolean) = post("auth/privacy", JSONObject().put("hide_portfolio", hide))
+
+    /** Trwałe usunięcie konta (anonimizacja); historia transakcji zostaje bez nazwy gracza. */
+    suspend fun deleteAccount(password: String) {
+        post("auth/delete", JSONObject().put("password", password).put("confirm", "USUŃ"))
+        logout()
     }
 
     /** Nowe konto z hasłem. Role nadaje wyłącznie właściciel serwera. */
     suspend fun registerAccount(username: String, password: String, ownerCode: String = ""): JSONObject {
         val r = post("auth/register", JSONObject().put("username", username.trim()).put("password", password)
             .put("owner_code", ownerCode.trim()), auth = false)
-        save(baseUrl, r.optString("api_key"))
+        saveReturnedKey(r)
         return r
     }
 
@@ -284,9 +307,13 @@ object Api {
     fun rememberRole(role: String) { prefs?.edit()?.putString("serverRole", role)?.apply() }
     val isStaff: Boolean get() = knownRole in setOf("owner", "admin", "developer")
 
-    /** Unieważnia klucz na serwerze (wszystkie urządzenia) i wylogowuje. */
+    /**
+     * Unieważnia klucz na serwerze (wszystkie urządzenia) i dopiero wtedy wylogowuje.
+     * Gdy serwer nie odpowie, wyjątek idzie do UI – lokalne wylogowanie dałoby fałszywe poczucie,
+     * że skradziony klucz przestał działać.
+     */
     suspend fun logoutEverywhere() {
-        try { post("auth/rotate", JSONObject()) } catch (_: Exception) { }
+        post("auth/rotate", JSONObject())
         logout()
     }
 

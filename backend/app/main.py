@@ -14,6 +14,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
+import json
 from contextlib import asynccontextmanager
 import calendar
 import secrets
@@ -58,16 +59,18 @@ async def rate_limit(request: Request, call_next):
 
 _seen: dict[int, float] = {}
 
-def account_from_key(key):
+def account_from_key(key, allow_password_change: bool = False):
     if not key:
         raise HTTPException(401,"Zaloguj się (brak klucza API)")
     with connect() as db:
-        row = db.execute("SELECT id,username,role,banned,muted_until FROM accounts WHERE api_key=?",(key,)).fetchone()
+        row = db.execute("SELECT id,username,role,banned,muted_until,must_change_password FROM accounts WHERE api_key=?",(key,)).fetchone()
     if row is None:
         raise HTTPException(401,"Nieprawidłowy klucz API – zaloguj się ponownie")
     account = dict(row)
     if account["banned"]:
         raise HTTPException(403,"Konto zablokowane przez administratora")
+    if account.get("must_change_password") and not allow_password_change:
+        raise HTTPException(403,"Musisz ustawić nowe hasło (Ustawienia → Zmień hasło)")
     if account["role"] not in social.STAFF and social.setting("maintenance") == "1":
         raise HTTPException(503,"Przerwa techniczna – serwer wróci za chwilę")
     now = time.time()
@@ -134,9 +137,10 @@ def stats():
         holders = {
             r["symbol"]: r["n"]
             for r in db.execute("""
-                SELECT symbol,COUNT(*) AS n FROM balances
-                WHERE CAST(available AS REAL) + CAST(locked AS REAL) > 0
-                GROUP BY symbol
+                SELECT b.symbol,COUNT(*) AS n FROM balances b JOIN accounts a ON a.id=b.account_id
+                WHERE CAST(b.available AS REAL) + CAST(b.locked AS REAL) > 0
+                  AND a.api_key NOT LIKE 'bot-%' AND a.api_key NOT LIKE 'sys-%' AND a.deleted=0
+                GROUP BY b.symbol
             """)
         }
 
@@ -263,8 +267,18 @@ def auth_rotate(x_api_key:str|None=Header(default=None)):
 
 @app.post("/auth/password")
 def auth_password(body:dict, x_api_key:str|None=Header(default=None)):
-    account = account_from_key(x_api_key)
+    account = account_from_key(x_api_key, allow_password_change=True)
     return social.change_password(account["id"], str(body.get("old_password","")), str(body.get("password","")))
+
+@app.post("/auth/delete")
+def auth_delete(body:dict, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return social.delete_own_account(account, str(body.get("password","")), str(body.get("confirm","")))
+
+@app.post("/auth/privacy")
+def auth_privacy(body:dict, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return social.set_privacy(account["id"], bool(body.get("hide_portfolio", True)))
 
 @app.get("/app/version")
 def app_version():
@@ -297,8 +311,14 @@ def notifications_read(x_api_key:str|None=Header(default=None)):
     return social.mark_read(account["id"])
 
 @app.get("/profile/{username}")
-def profile(username:str):
-    return social.profile(username)
+def profile(username:str, x_api_key:str|None=Header(default=None)):
+    viewer = None
+    if x_api_key:
+        try:
+            viewer = account_from_key(x_api_key)["id"]
+        except HTTPException:
+            viewer = None
+    return social.profile(username, viewer)
 
 def _admin(x_api_key):
     account = account_from_key(x_api_key)
@@ -373,9 +393,10 @@ def leaderboard(limit:int=20):
         rows = db.execute(
             "SELECT a.id, a.username, b.symbol, b.available, b.locked, s.last_price FROM accounts a "
             "JOIN balances b ON b.account_id=a.id LEFT JOIN assets s ON s.symbol=b.symbol "
-            "WHERE a.api_key NOT LIKE 'bot-%' AND a.api_key NOT LIKE 'sys-%' AND a.banned=0"
+            "WHERE a.api_key NOT LIKE 'bot-%' AND a.api_key NOT LIKE 'sys-%' AND a.banned=0 AND a.deleted=0 AND a.hide_portfolio=0"
         ).fetchall()
-        farms = {r["account_id"] for r in db.execute("SELECT account_id FROM mining_farms")}
+        farms = {r["account_id"] for r in db.execute("SELECT account_id,state FROM mining_farms")
+                 if any(v > 0 for v in json.loads(r["state"]).get("active_hash", {}).values())}
     totals = {}
     for r in rows:
         qty = Decimal(r["available"] or "0") + Decimal(r["locked"] or "0")
@@ -390,7 +411,7 @@ def leaderboard(limit:int=20):
 def server_info():
     with connect() as db:
         players = db.execute("SELECT COUNT(*) FROM accounts WHERE api_key NOT LIKE 'bot-%' AND api_key NOT LIKE 'sys-%'").fetchone()[0]
-        miners = db.execute("SELECT COUNT(*) FROM mining_farms").fetchone()[0]
+        miners = mining.active_miners(db)
         trades = db.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
         assets = db.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
     return {"version": "1.1", "players": players, "miners": miners, "trades": trades, "assets": assets,

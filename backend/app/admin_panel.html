@@ -102,7 +102,7 @@ async function load() {
         <button onclick="act(${p.id},'mute',{minutes:0})">Odcisz</button>
         <button class="red" onclick="act(${p.id},'ban',{banned:${!p.banned}})">${p.banned ? "Odblokuj" : "Zablokuj"}</button>
         ${myRole === "owner" && p.role !== "owner" ? `<select onchange="act(${p.id},'role',{role:this.value})"><option value="">rola…</option><option value="player">gracz</option><option value="developer">developer</option><option value="admin">admin</option></select>` : ""}
-        <button onclick="resetpw(${p.id})">Hasło</button></div></td></tr>`).join("");
+        ${myRole === "owner" && p.role !== "owner" ? `<button onclick="resetpw(${p.id})">Wymuś reset hasła</button><button class="red" onclick="delacc(${p.id},'${p.username}')">Usuń konto</button>` : ""}</div></td></tr>`).join("");
   $("settings").innerHTML = Object.entries(d.settings).map(([k, v]) => `<div class="row"><label style="width:170px" class="muted">${k}</label><input data-k="${k}" value="${String(v).replace(/"/g, "&quot;")}" style="flex:1"></div>`).join("");
   $("asset").innerHTML = d.assets.map((a) => `<option value="${a.symbol}">${a.symbol} · ${a.last_price}</option>`).join("");
   $("scale").textContent = "Czas kopalni: " + d.mining_time_scale + "× (minuta = " + (d.mining_time_scale / 60).toFixed(1) + " h gry)";
@@ -112,7 +112,11 @@ async function load() {
 }
 async function act(id, op, body) { try { await api("POST", `admin/players/${id}/${op}`, body); toast("Zrobione"); load(); } catch (e) { toast(e.message); } }
 function grant(id) { const a = prompt("Kwota (ujemna odejmuje), np. 5000 albo 2 BTC:", "5000"); if (!a) return; const [amount, symbol] = a.trim().split(/\s+/); act(id, "grant", { amount, symbol: symbol || "USD" }); }
-function resetpw(id) { const p = prompt("Nowe hasło (min. 8 znaków, litery i cyfry):"); if (p) act(id, "password", { password: p }); }
+async function resetpw(id) {
+  if (!confirm("Wygenerować jednorazowy kod? Gracz zostanie wylogowany i przy logowaniu musi ustawić własne hasło.")) return;
+  try { const r = await api("POST", `admin/players/${id}/reset_password`, {}); prompt("Przekaż graczowi " + r.reset_for + " ten kod (pokazany tylko raz):", r.reset_code); load(); } catch (e) { toast(e.message); }
+}
+function delacc(id, name) { if (prompt(`Usunięcie konta ${name} jest nieodwracalne (historia giełdy zostaje anonimowo). Wpisz nazwę gracza:`) === name) act(id, "delete", {}); }
 async function delmsg(id) { try { await api("DELETE", "admin/chat/" + id); load(); } catch (e) { toast(e.message); } }
 $("go").onclick = async () => {
   try { const r = await api("POST", "auth/login", { username: $("u").value, password: $("p").value }); key = r.api_key; myRole = r.role; $("who").textContent = r.username + " · " + r.role; $("p").value = ""; await load(); }
