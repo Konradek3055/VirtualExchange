@@ -81,8 +81,12 @@ fun rememberSeconds(): Float {
     return t
 }
 
-/** Puls w rytm muzyki intro (120 BPM): 1 tuż po uderzeniu, potem szybko gaśnie. */
-private fun beat(t: Float): Float = kotlin.math.exp(-((t * 2f) % 1f) * 6f)
+/** Tempo muzyki wprowadzenia (92 BPM); każda scena to 10 uderzeń, więc przejścia wypadają na bęben. */
+private const val INTRO_BEAT = 60f / 92f
+private const val SCENE_SEC = 10 * INTRO_BEAT
+
+/** Puls w rytm muzyki: 1 tuż po uderzeniu, potem szybko gaśnie. */
+private fun beat(t: Float): Float = kotlin.math.exp(-((t / INTRO_BEAT) % 1f) * 6f)
 
 private fun phase(t: Float, from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
 private fun easeOut(x: Float) = 1f - (1f - x) * (1f - x) * (1f - x)
@@ -184,10 +188,12 @@ fun FirstLaunchIntro(onDone: () -> Unit) {
     val ctx = LocalContext.current
     val preview = LocalInspectionMode.current
     var track by remember { mutableStateOf<IntroSound.Track?>(null) }
+    // Ścieżka zgrana ze scenami (uderzenia przy wejściach), a na ekranie startu spokojna pętla.
+    fun startMusic() = IntroSound.play(ctx, R.raw.intro_music, volume = 0.6f, fadeInMs = 300, loopResId = R.raw.intro_loop)
     var muted by remember { mutableStateOf(false) }
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
-        if (!preview && track == null) track = IntroSound.play(ctx, R.raw.intro_music, loop = true, volume = 0.6f, fadeInMs = 1500)
+        if (!preview && track == null) track = startMusic()
         // Ekran domowy, połączenie, blokada: muzyka staje i wraca dopiero z aplikacją.
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
@@ -203,7 +209,16 @@ fun FirstLaunchIntro(onDone: () -> Unit) {
         }
     }
     val count = 6
-    val durations = listOf(5.5f, 6f, 6f, 6.5f, 6f, 99f)
+    val durations = listOf(SCENE_SEC, SCENE_SEC, SCENE_SEC, SCENE_SEC, SCENE_SEC, 9999f)
+    // Przewinięcie dotknięciem: muzyka przeskakuje na początek sceny, a ekran błyska w takt uderzenia.
+    val flash = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(scene) {
+        track?.syncTo((scene * SCENE_SEC * 1000).toInt())
+        if (scene > 0) {
+            flash.snapTo(1f)
+            flash.animateTo(0f, tween(380))
+        }
+    }
     Box(
         Modifier.fillMaxSize().background(Tv.Bg)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
@@ -232,6 +247,7 @@ fun FirstLaunchIntro(onDone: () -> Unit) {
                 else -> StartScene(t, onDone)
             }
         }
+        if (flash.value > 0.01f) Box(Modifier.fillMaxSize().alpha(flash.value * 0.12f).background(Tv.Gold))
         // Kropki postępu i przyciski
         Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (i in 0 until count) {
@@ -246,7 +262,11 @@ fun FirstLaunchIntro(onDone: () -> Unit) {
                 .clickable {
                     val t = track
                     when {
-                        t == null -> { IntroSound.setEnabled(ctx, true); track = IntroSound.play(ctx, R.raw.intro_music, true, 0.6f); muted = false }
+                        t == null -> {
+                            IntroSound.setEnabled(ctx, true)
+                            track = startMusic()?.also { it.syncTo((scene * SCENE_SEC * 1000).toInt()) }
+                            muted = false
+                        }
                         muted -> { t.mute(false); muted = false; IntroSound.setEnabled(ctx, true) }
                         else -> { t.mute(true); muted = true; IntroSound.setEnabled(ctx, false) }
                     }
@@ -267,8 +287,11 @@ private fun SceneText(t: Float, kicker: String, title: String, body: String, mod
     Column(modifier.padding(horizontal = 28.dp)) {
         Text(kicker, color = Tv.Gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.alpha(phase(t, 0.1f, 0.5f)))
+        // Tytuł „wchodzi” na uderzeniu bębna (początek sceny), jak napisy w filmie: szybkie powiększenie i osiadanie.
+        val slam = phase(t, 0.02f, 0.32f)
         Text(title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp,
-            modifier = Modifier.padding(top = 6.dp).alpha(phase(t, 0.2f, 0.7f)).offset(y = (12 * (1 - easeOut(phase(t, 0.2f, 0.7f)))).dp))
+            modifier = Modifier.padding(top = 6.dp).alpha(slam).scale(1.12f - 0.12f * backOut(slam))
+                .offset(y = (6 * (1 - easeOut(slam))).dp))
         Text(body, color = Tv.Light.copy(alpha = 0.8f), fontSize = 15.sp, lineHeight = 21.sp,
             modifier = Modifier.padding(top = 10.dp).alpha(phase(t, 0.5f, 1.1f)))
     }
@@ -547,7 +570,7 @@ fun QuickSplash(holdForPreview: Boolean = false, onDone: () -> Unit) {
     val preview = holdForPreview || LocalInspectionMode.current
     // Krótki dźwięk startu (ok. 1,9 s); kończy się sam, przy szybkim zamknięciu wycisza się.
     DisposableEffect(Unit) {
-        val jingle = if (preview) null else IntroSound.play(ctx, R.raw.splash_jingle, loop = false, volume = 0.45f, fadeInMs = 0)
+        val jingle = if (preview) null else IntroSound.play(ctx, R.raw.splash_jingle, volume = 0.45f, fadeInMs = 0)
         onDispose { jingle?.stop(400) }
     }
     val t = if (holdForPreview) 0.9f else rememberSeconds()

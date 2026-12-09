@@ -25,6 +25,8 @@ android {
         targetSdk = 35
         versionCode = 9
         versionName = "0.9"
+        // Aplikacja jest po polsku – tłumaczenia bibliotek na inne języki tylko zwiększałyby APK.
+        resourceConfigurations += listOf("pl", "en")
     }
 
     signingConfigs {
@@ -44,6 +46,26 @@ android {
                 signingConfig = signingConfigs.getByName("ciSigning")
             }
         }
+        // Wersja dla graczy: R8 usuwa nieużywany kod i ikony, kompaktuje resztę, Compose działa bez narzutu debugowania.
+        // Ten sam klucz co dotąd, więc wydanie instaluje się jako aktualizacja bez utraty danych.
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = if (ciSigningCredentialsAvailable) signingConfigs.getByName("ciSigning")
+                else signingConfigs.getByName("debug")
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.version", "/META-INF/*.kotlin_module",
+                "DebugProbesKt.bin", "kotlin/**.kotlin_builtins", "/*.properties")
+        }
+    }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     buildFeatures { compose = true }

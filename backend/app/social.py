@@ -41,7 +41,7 @@ CHANGELOG = [
         "Umowy dostaw między firmami graczy z karami za braki",
         "Firmy usuniętych kont: prywatne likwidowane, spółki giełdowe działają dalej dla akcjonariuszy",
         "Kod resetu hasła ważny 24 h; stabilniejszy serwer po zamknięciu aplikacji",
-        "Muzyka w intro, płynniejsze przejścia między ekranami",
+        "Wprowadzenie z muzyką zgraną ze scenami, płynniejsze przejścia; lżejsza i szybsza wersja release",
     ]},
 ]
 DEFAULT_SETTINGS = {

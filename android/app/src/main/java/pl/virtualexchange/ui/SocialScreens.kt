@@ -71,7 +71,8 @@ private val LOCAL_CHANGELOG = listOf(
         "Prywatność portfela, zmiana hasła i usuwanie konta",
         "Czytelniejsze listy, zakładki i formularze",
         "Umowy dostaw między firmami graczy",
-        "Muzyka w intro (wyłączysz w Ustawieniach), płynniejsze przejścia między ekranami",
+        "Wprowadzenie z muzyką zgraną ze scenami (powtórzysz je w Ustawieniach), płynniejsze przejścia",
+        "Lżejsza i szybsza aplikacja: wydanie zoptymalizowane zamiast wersji debug",
         "Kopalnia online pokazuje tylko dane z serwera – bez szacunków telefonu",
     ),
     "0.8" to listOf(

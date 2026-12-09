@@ -915,11 +915,12 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
         SettingsRow("Czat graczy", "Kanały: ogólny, handel, kopalnie") { onOpen("chat") }
         SettingsRow("Powiadomienia", if (store.unread > 0) "${store.unread} nowych" else "Ogłoszenia i zdarzenia") { onOpen("notifications") }
         SettingsRow("Co nowego", "Wersja $APP_VERSION i lista zmian") { onOpen("changelog") }
+        SettingsRow("Obejrzyj wprowadzenie", "Animacja powitalna z muzyką") { onOpen("intro") }
         var startSound by remember { mutableStateOf(IntroSound.enabled(ctx)) }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Dźwięk przy starcie", color = Color.White, fontSize = 14.sp)
-                Text("Muzyka intro i krótki dźwięk otwarcia (milczy, gdy telefon jest wyciszony)", color = Tv.Muted, fontSize = 12.sp)
+                Text("Muzyka i dźwięk startu", color = Color.White, fontSize = 14.sp)
+                Text("Muzyka we wprowadzeniu i krótki dźwięk otwarcia (milczą, gdy telefon jest wyciszony)", color = Tv.Muted, fontSize = 12.sp)
             }
             Switch(checked = startSound, onCheckedChange = { IntroSound.setEnabled(ctx, it); startSound = it })
         }

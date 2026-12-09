@@ -30,7 +30,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pl.virtualexchange.data.Api
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import pl.virtualexchange.ui.FirstLaunchIntro
@@ -67,10 +66,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             VeTheme {
                 var intro by remember { mutableStateOf(if (firstLaunch) 2 else 1) }
+                // Który ekran pokazujemy (także podczas znikania): pełne wprowadzenie czy krótki start.
+                var full by remember { mutableStateOf(firstLaunch) }
                 Box(Modifier.fillMaxSize().background(Tv.Bg)) {
-                    ExchangeApp()
-                    AnimatedVisibility(intro != 0, enter = EnterTransition.None, exit = fadeOut(tween(350))) {
-                        if (intro == 2 || (intro == 0 && firstLaunch)) FirstLaunchIntro {
+                    ExchangeApp(onReplayIntro = { full = true; intro = 2 })
+                    AnimatedVisibility(intro != 0, enter = fadeIn(tween(250)), exit = fadeOut(tween(350))) {
+                        if (full) FirstLaunchIntro {
                             IntroPrefs.markSeen(applicationContext); intro = 0
                         } else QuickSplash { intro = 0 }
                     }
@@ -94,7 +95,7 @@ private object Tab {
 private enum class Overlay { INSTRUMENT, SETTINGS, ECONOMY, CHAT, NOTIFICATIONS, PROFILE, CHANGELOG, ADMIN, DEV, ARCADE }
 
 @Composable
-fun ExchangeApp() {
+fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
     val store = remember { Store() }
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(Tab.HOME) }
@@ -103,7 +104,9 @@ fun ExchangeApp() {
     fun open(name: String) {
         overlay = when (name) {
             "chat" -> Overlay.CHAT; "notifications" -> Overlay.NOTIFICATIONS; "profile" -> { profileOf = null; Overlay.PROFILE }
-            "changelog" -> Overlay.CHANGELOG; "admin" -> Overlay.ADMIN; "dev" -> Overlay.DEV; else -> null
+            "changelog" -> Overlay.CHANGELOG; "admin" -> Overlay.ADMIN; "dev" -> Overlay.DEV
+            "intro" -> { onReplayIntro(); overlay }
+            else -> null
         }
     }
 
