@@ -1,0 +1,1111 @@
+"""Firmy graczy na serwerze: rejestracja, zakłady i łańcuchy produkcji, drzewa rozwoju, rynek towarów, IPO.
+
+Port ekonomii z trybu offline aplikacji (local/OfflineMarket.kt + Production.kt). Katalog towarów,
+zakładów i drzew rozwoju jest wspólny: app/data/catalog.json (wygenerowany z kodu Kotlin).
+
+Pieniądze nie powstają z niczego:
+  - gracz → kasa firmy (kapitał), firma → "Gospodarstwa domowe" (płace, prąd, import, budowy, badania),
+  - gospodarstwa domowe kupują towary konsumpcyjne w sklepach firm (sprzedaż detaliczna),
+  - firmy kupują półprodukty od siebie nawzajem po cenie hurtowej.
+Czas gry płynie razem z kopalnią (VE_MINING_TIME_SCALE): godzina gry = jedna godzina produkcji.
+"""
+from __future__ import annotations
+
+import json
+import math
+import random
+import re
+import secrets
+import time
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from .db import connect, transaction
+from .engine import D, get_balance, set_balance
+
+CATALOG = json.loads((Path(__file__).parent / "data" / "catalog.json").read_text(encoding="utf-8"))
+GOODS = {g["id"]: g for g in CATALOG["goods"]}
+FACILITIES = {f["id"]: f for f in CATALOG["facilities"]}
+TREES = CATALOG["research"]
+SECTOR_NAMES = CATALOG["sector_names"]
+GRID_PRICE = D(CATALOG["constants"]["grid_price"])
+IMPORT_PREMIUM = D(CATALOG["constants"]["import_premium"])
+WAGE = D(CATALOG["constants"]["wage"])
+MAX_LEVEL = int(CATALOG["constants"]["max_level"])
+ENERGY = "energy"
+
+REGISTRATION_HOURS = 4
+CONVERSION_HOURS = 6
+IPO_MIN_OPERATING_HOURS = 72
+IPO_REVIEW_HOURS = 12
+IPO_FEE = D("500")
+CONVERSION_FEE = D("1200")
+HOUSEHOLDS = "Gospodarstwa domowe"
+HOUSEHOLD_START = D("2000000")
+MAX_COMPANIES = 5
+_rnd = random.Random()
+
+
+def _money(v) -> Decimal:
+    return D(str(v)).quantize(D("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _dec(state: dict, key: str) -> Decimal:
+    try:
+        return D(str(state.get(key, "0") or "0"))
+    except Exception:
+        return D("0")
+
+
+def _add(state: dict, key: str, amount: Decimal) -> None:
+    state[key] = str((_dec(state, key) + amount).quantize(D("0.01"), rounding=ROUND_HALF_UP))
+
+
+# ---------------------------------------------------------------- baza
+
+def init_tables(db) -> None:
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS player_companies(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_id INTEGER NOT NULL REFERENCES accounts(id),
+        name TEXT NOT NULL,
+        state TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_player_companies_owner ON player_companies(owner_id);
+    CREATE TABLE IF NOT EXISTS production_meta(
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    """)
+
+
+def _meta(db, key: str, default: str = "") -> str:
+    row = db.execute("SELECT value FROM production_meta WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def _set_meta(db, key: str, value: str) -> None:
+    db.execute("INSERT INTO production_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
+
+def households(db) -> int:
+    """Konto gospodarstw domowych: odbiorca płac i wydatków firm, kupujący w sklepach."""
+    row = db.execute("SELECT id FROM accounts WHERE username=?", (HOUSEHOLDS,)).fetchone()
+    if row:
+        return row["id"]
+    cur = db.execute("INSERT INTO accounts(username,api_key) VALUES(?,?)", (HOUSEHOLDS, f"sys-{secrets.token_hex(12)}"))
+    # Jednorazowa emisja: siła nabywcza ludności na start gospodarki serwera.
+    set_balance(db, cur.lastrowid, "USD", HOUSEHOLD_START, D("0"))
+    return cur.lastrowid
+
+
+def _pay_households(db, amount: Decimal) -> None:
+    if amount <= 0:
+        return
+    hid = households(db)
+    av, lk = get_balance(db, hid, "USD")
+    set_balance(db, hid, "USD", av + amount, lk)
+
+
+def _from_households(db, amount: Decimal) -> bool:
+    hid = households(db)
+    av, lk = get_balance(db, hid, "USD")
+    if av < amount:
+        return False
+    set_balance(db, hid, "USD", av - amount, lk)
+    return True
+
+
+def _load(db, key: str) -> tuple[int, dict]:
+    m = re.fullmatch(r"BIZ-(\d+)", key or "")
+    if not m:
+        raise HTTPException(404, "Nie znaleziono firmy")
+    row = db.execute("SELECT id,owner_id,state FROM player_companies WHERE id=?", (int(m.group(1)),)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Nie znaleziono firmy")
+    st = json.loads(row["state"])
+    st["owner_id"] = row["owner_id"]
+    return row["id"], st
+
+
+def _owned(db, key: str, account_id: int, operating: bool = False) -> tuple[int, dict]:
+    cid, st = _load(db, key)
+    if st["owner_id"] != account_id:
+        raise HTTPException(403, "Nie jesteś właścicielem firmy")
+    if operating and st.get("stage") not in ("OPERATING", "IPO_REVIEW", "PUBLIC"):
+        raise HTTPException(400, "Firma musi zakończyć rejestrację, zanim zbuduje zakłady")
+    return cid, st
+
+
+def _save(db, cid: int, st: dict) -> None:
+    db.execute("UPDATE player_companies SET state=?, name=? WHERE id=?", (json.dumps(st), st.get("name", ""), cid))
+
+
+# ---------------------------------------------------------------- rynek towarów
+
+def _market(db) -> dict:
+    raw = _meta(db, "commodities")
+    m = json.loads(raw) if raw else {}
+    for gid, g in GOODS.items():
+        m.setdefault(gid, {"price": g["base_price"], "supply": 0.0, "demand": 0.0, "sold": 0.0, "history": []})
+    m.setdefault("_hour", {"supply": {}, "demand": {}, "sold": {}})
+    return m
+
+
+def _price(m: dict, good: str) -> Decimal:
+    return D(str(m.get(good, {}).get("price") or GOODS.get(good, {}).get("base_price", "1")))
+
+
+def _track(m: dict, kind: str, good: str, qty: float) -> None:
+    if qty > 0:
+        h = m["_hour"][kind]
+        h[good] = h.get(good, 0.0) + qty
+
+
+def _close_market_hour(m: dict) -> None:
+    hour = m["_hour"]
+    for gid, g in GOODS.items():
+        s, d = hour["supply"].get(gid, 0.0), hour["demand"].get(gid, 0.0)
+        p = _price(m, gid)
+        if s > 0 or d > 0:
+            imbalance = (d - s) / max(d, s, 1.0)
+            factor = min(1.12, max(0.88, 1.0 + 0.10 * imbalance))
+            base = D(g["base_price"])
+            cap = base * (D("1.5") if g["consumer"] else D("3"))
+            p = max(base * D("0.3"), min(cap, (p * D(str(factor))).quantize(D("0.01"), rounding=ROUND_HALF_UP)))
+        row = m[gid]
+        row["price"] = str(p)
+        row["supply"], row["demand"], row["sold"] = s, d, hour["sold"].get(gid, 0.0)
+        row["history"] = (row.get("history", []) + [float(p)])[-168:]
+    m["_hour"] = {"supply": {}, "demand": {}, "sold": {}}
+
+
+def _market_view(m: dict) -> dict:
+    return {gid: {k: v for k, v in row.items()} for gid, row in m.items() if not gid.startswith("_")}
+
+
+# ---------------------------------------------------------------- drzewa rozwoju
+
+def _all_nodes():
+    for tree in TREES.values():
+        for n in tree["nodes"]:
+            yield n
+
+
+def _node(nid: str, sector: str | None = None):
+    trees = [TREES.get(sector, TREES["industry"]), TREES["management"]] if sector else list(TREES.values())
+    for t in trees:
+        for n in t["nodes"]:
+            if n["id"] == nid:
+                return n
+    return None
+
+
+def _cost(n: dict, level: int) -> float:
+    if n.get("field"):
+        return 500.0 * (level + 1) * (level + 1)
+    return n["base_cost"] * (n.get("cost_growth", 1.7) ** level)
+
+
+def _hours(n: dict, level: int) -> float:
+    return n["hours"] * (1.0 + 0.6 * level)
+
+
+def _effect_text(n: dict, level: int) -> str:
+    v = n["per_level"] * level
+    pct = lambda x: f"{round(x * 100)}%"
+    e = n["effect"]
+    if e == "unlock":
+        return "Podstawa drzewa" if not n["unlocks"] else "Odblokowuje: " + ", ".join(FACILITIES.get(u, {}).get("name", u) for u in n["unlocks"])
+    return {
+        "output": f"+{pct(v)} produkcji zakładów", "raw": f"+{pct(v)} wydobycia i upraw", "energy": f"−{pct(v)} zużycia energii",
+        "workers": f"−{pct(v)} potrzebnych pracowników", "storage": f"+{pct(v)} pojemności magazynu",
+        "retail": f"+{pct(v)} sprzedaży w sklepach", "penalty": f"−{pct(v)} kar umownych", "speed": f"+{pct(v)} tempa badań",
+        "costs": f"−{pct(v)} kosztów płac", "valuation": f"+{pct(v)} wyceny giełdowej",
+        "diversify": "Zakłady podstawowe z innych branż", "office": "Większe biuro: więcej klientów i zarządzanie",
+    }.get(e, "")
+
+
+def _levels(st: dict) -> dict:
+    r = st.setdefault("research", {"levels": {"base": 1}})
+    lv = dict(r.get("levels", {}))
+    for n in TREES["management"]["nodes"]:
+        if n.get("field"):
+            lv[n["id"]] = int(st.get(n["field"], 0))
+    return lv
+
+
+def _set_level(st: dict, n: dict, level: int) -> None:
+    if n.get("field"):
+        st[n["field"]] = level
+    else:
+        st.setdefault("research", {"levels": {"base": 1}}).setdefault("levels", {})[n["id"]] = level
+
+
+def effects(st: dict) -> dict:
+    lv = _levels(st)
+    fx = dict(output=1.0, raw=1.0, energy=1.0, workers=1.0, storage=1.0, retail=1.0, penalty=1.0, speed=1.0, costs=1.0,
+              valuation=1.0, diversify=False)
+    seen = set()
+    sector = st.get("sector", "industry")
+    for n in list(TREES.get(sector, TREES["industry"])["nodes"]) + list(TREES["management"]["nodes"]):
+        if n["id"] in seen:
+            continue
+        seen.add(n["id"])
+        l = min(lv.get(n["id"], 0), n["max"])
+        if l <= 0:
+            continue
+        v = n["per_level"] * l
+        e = n["effect"]
+        if e in ("output", "raw", "storage", "retail", "speed", "valuation"):
+            fx[e] *= 1 + v
+        elif e in ("energy", "workers"):
+            fx[e] *= max(0.4, 1 - v)
+        elif e == "penalty":
+            fx[e] *= max(0.1, 1 - v)
+        elif e == "costs":
+            fx[e] *= max(0.5, 1 - v)
+        elif e == "diversify":
+            fx["diversify"] = True
+    return fx
+
+
+def _unlockers(ftype: str) -> list:
+    return [n for n in _all_nodes() if ftype in n.get("unlocks", [])]
+
+
+def facility_lock(st: dict, ftype: str) -> str | None:
+    lv = _levels(st)
+    unlockers = _unlockers(ftype)
+    if not unlockers or any(lv.get(n["id"], 0) >= 1 for n in unlockers):
+        return None
+    if FACILITIES.get(ftype, {}).get("tier", 9) <= 1 and effects(st)["diversify"]:
+        return None
+    own = next((n for n in TREES.get(st.get("sector", "industry"), TREES["industry"])["nodes"] if ftype in n.get("unlocks", [])), None)
+    return own["name"] if own else "Dywersyfikacja (spoza branży)"
+
+
+def tech_view(key: str, account_id: int) -> dict:
+    with transaction() as db:
+        cid, st = _owned(db, key, account_id)
+        return _tech_payload(key, st)
+
+
+def _tech_payload(key: str, st: dict) -> dict:
+    lv = _levels(st)
+    active = st.get("research", {}).get("active")
+    employees = int(st.get("employees", 1))
+    reputation = float(st.get("reputation", 50.0))
+    cash = _dec(st, "cash")
+    built = {n["type"] for n in st.get("network", {}).get("nodes", [])}
+    fx = effects(st)
+    sector = st.get("sector", "industry")
+    trees = []
+    for tree in (TREES.get(sector, TREES["industry"]), TREES["management"]):
+        nodes = []
+        for n in tree["nodes"]:
+            level = lv.get(n["id"], 0)
+            checks = [{"label": f"{(_node(r) or {}).get('name', r)} poz. {l}", "ok": lv.get(r, 0) >= l} for r, l in n["requires"]]
+            if n["min_employees"] > 0:
+                checks.append({"label": f"{n['min_employees']} pracowników (masz {employees})", "ok": employees >= n["min_employees"]})
+            if n["min_reputation"] > 0:
+                checks.append({"label": f"Reputacja {int(n['min_reputation'])} (masz {int(reputation)})", "ok": reputation >= n["min_reputation"]})
+            cost = _cost(n, level)
+            if level < n["max"] and cost > 0:
+                checks.append({"label": f"{cost:,.0f} USD w kasie".replace(",", " "), "ok": float(cash) >= cost})
+            is_active = bool(active) and active.get("id") == n["id"]
+            prereq = all(lv.get(r, 0) >= l for r, l in n["requires"]) and employees >= n["min_employees"] and reputation >= n["min_reputation"]
+            status = "active" if is_active else "done" if level >= n["max"] else "available" if prereq else "done" if level > 0 else "locked"
+            total = (active or {}).get("total", 1.0) or 1.0
+            left = (active or {}).get("left", 0.0)
+            nodes.append(dict(
+                id=n["id"], name=n["name"], icon=n["icon"], level=level, max=n["max"], cost=cost, hours=_hours(n, level) / fx["speed"],
+                effect=_effect_text(n, max(1, level)), next_effect=_effect_text(n, level + 1) if level < n["max"] else "",
+                description=n["description"], col=n["col"], row=n["row"], requires=[r for r, _ in n["requires"]],
+                unlocks=[{"id": u, "name": FACILITIES.get(u, {}).get("name", u), "icon": FACILITIES.get(u, {}).get("icon", ""), "built": u in built}
+                         for u in n.get("unlocks", [])],
+                checks=checks, status=status, can_upgrade=prereq and level < n["max"],
+                progress=(1.0 - left / total) if is_active else (1.0 if level >= n["max"] else level / n["max"]),
+                hours_left=(left / fx["speed"]) if is_active else _hours(n, level) / fx["speed"],
+                speedup_cost=float(_speedup_cost(n, active)) if is_active else 0.0,
+            ))
+        trees.append({"id": tree["id"], "name": tree["name"], "icon": tree["icon"], "nodes": nodes})
+    return {"key": key, "name": st.get("name", key), "cash": str(cash), "sector": SECTOR_NAMES.get(sector, sector),
+            "employees": employees, "reputation": reputation, "speed": fx["speed"],
+            "active": active["id"] if active else None, "trees": trees, "nodes": trees[0]["nodes"]}
+
+
+def _speedup_cost(n: dict, active: dict) -> Decimal:
+    share = active.get("left", 0.0) / max(1e-9, active.get("total", 1.0))
+    base = max(_cost(n, int(active.get("to", 1)) - 1), 200.0)
+    return _money(base * 0.5 * share)
+
+
+def start_research(key: str, account_id: int, node_id: str, speedup: bool = False) -> dict:
+    with transaction() as db:
+        cid, st = _owned(db, key, account_id, operating=True)
+        sector = st.get("sector", "industry")
+        n = _node(node_id, sector)
+        if n is None:
+            raise HTTPException(400, "Nieznany węzeł drzewa")
+        lv = _levels(st)
+        r = st.setdefault("research", {"levels": {"base": 1}})
+        active = r.get("active")
+        if active:
+            if speedup and active.get("id") == node_id:
+                cost = _speedup_cost(n, active)
+                _spend(st, cost, "przyspieszenie badań")
+                _pay_households(db, cost)
+                _set_level(st, n, int(active["to"]))
+                r.pop("active", None)
+                _save(db, cid, st)
+                return _tech_payload(key, st)
+            raise HTTPException(400, f"Trwa już badanie: {(_node(active.get('id')) or {}).get('name', '')}")
+        level = lv.get(node_id, 0)
+        if level >= n["max"]:
+            raise HTTPException(400, "Maksymalny poziom")
+        missing = [f"{(_node(q) or {}).get('name', q)} poz. {l}" for q, l in n["requires"] if lv.get(q, 0) < l]
+        if missing:
+            raise HTTPException(400, "Najpierw: " + ", ".join(missing))
+        if int(st.get("employees", 1)) < n["min_employees"]:
+            raise HTTPException(400, f"Potrzeba {n['min_employees']} pracowników")
+        if float(st.get("reputation", 50.0)) < n["min_reputation"]:
+            raise HTTPException(400, f"Potrzeba reputacji {int(n['min_reputation'])}")
+        cost = _money(_cost(n, level))
+        if cost > 0:
+            _spend(st, cost, f"badania: {n['name']}")
+            _pay_households(db, cost)
+            _add(st, "invested", cost)
+        hours = _hours(n, level)
+        r["active"] = {"id": node_id, "to": level + 1, "left": hours, "total": hours}
+        if hours <= 0:
+            _set_level(st, n, level + 1)
+            r.pop("active", None)
+        _save(db, cid, st)
+        return _tech_payload(key, st)
+
+
+def _research_hour(st: dict) -> None:
+    r = st.get("research") or {}
+    active = r.get("active")
+    if not active:
+        return
+    active["left"] = active.get("left", 0.0) - effects(st)["speed"]
+    if active["left"] <= 0:
+        n = _node(active["id"])
+        if n:
+            _set_level(st, n, int(active["to"]))
+        r.pop("active", None)
+        st.setdefault("events", []).insert(0, f"Ukończono badanie: {n['name'] if n else active['id']}")
+
+
+def _spend(st: dict, amount: Decimal, what: str) -> None:
+    cash = _dec(st, "cash")
+    if cash < amount:
+        raise HTTPException(400, f"Firma potrzebuje {amount} USD na: {what} (kasa: {cash} USD)")
+    _add(st, "cash", -amount)
+
+
+# ---------------------------------------------------------------- firmy prywatne
+
+def _hourly_rates(st: dict) -> tuple[Decimal, Decimal]:
+    """Uproszczony model firmy bez zakładów (usługi): przychód z pracy ludzi i działów, koszty stałe."""
+    o, r, m, p, l = (int(st.get(k, 0)) for k in ("office_level", "research_level", "marketing_level", "production_level", "logistics_level"))
+    employees = max(1, int(st.get("employees", 3)))
+    reputation = min(100.0, max(0.0, float(st.get("reputation", 50.0))))
+    productivity = 1 + o * 0.035 + r * 0.09 + p * 0.16 + l * 0.06
+    demand = (1 + m * 0.11) * (0.5 + reputation / 100.0)
+    revenue = (10 + employees * 1.4 + p * 5 + r * 1.8) * productivity * demand
+    sector = {"technology": 1.16, "industry": 1.04, "consumer": 1.08, "food": 0.98, "services": 1.10}.get(st.get("sector"), 1.0)
+    costs = (employees * 1.1 + o * 1.3 + r * 2.2 + m * 1.5 + p * 2.5 + l * 1.4 + 2) * (1.08 if st.get("sector") == "industry" else 1.0)
+    return _money(revenue * sector), _money(costs)
+
+
+def _required_workers(st: dict) -> int:
+    total = 0
+    for n in st.get("network", {}).get("nodes", []):
+        f = FACILITIES.get(n["type"])
+        if f:
+            total += math.ceil(f["workers"] * (1.0 + 0.5 * (n.get("level", 1) - 1)))
+    return math.ceil(total * effects(st)["workers"])
+
+
+def _eligible(st: dict) -> bool:
+    return (st.get("legal_form") == "sp_zoo" and _dec(st, "revenue_total") >= 500
+            and _dec(st, "revenue_total") - _dec(st, "expense_total") >= 200 and _dec(st, "cash") >= 1000
+            and float(st.get("reputation", 0)) >= 45 and st.get("stage") == "OPERATING"
+            and int(st.get("operating_hours", 0)) >= IPO_MIN_OPERATING_HOURS and st.get("ipo_status") not in ("REVIEW", "PUBLIC"))
+
+
+def _payload(cid: int, st: dict) -> dict:
+    revenue, costs = _hourly_rates(st)
+    o, r, m, p, l = (int(st.get(k, 0)) for k in ("office_level", "research_level", "marketing_level", "production_level", "logistics_level"))
+    nxt = lambda lvl: 0 if lvl >= 10 else 500 * (lvl + 1) * (lvl + 1)
+    out = {k: v for k, v in st.items() if k not in ("network", "research")}
+    key = f"BIZ-{cid}"
+    out.update(business_id=key, symbol=st.get("ipo_symbol") or key, company_level=1 + o + r + m + p + l,
+               development_index=100 + o * 18 + r * 28 + m * 22 + p * 32 + l * 16,
+               hourly_revenue=str(revenue), hourly_expenses=str(costs), hourly_profit=str(revenue - costs),
+               product_quality=min(100, 40 + r * 4 + p * 6), registration_hours_left=int(st.get("registration_hours", 0)),
+               operating_hours=int(st.get("operating_hours", 0)), ipo_hours_left=int(st.get("ipo_review_hours", 0)),
+               ipo_eligible=_eligible(st), can_convert_to_sp_zoo=st.get("legal_form") == "jdg",
+               next_costs={"office": nxt(o), "research": nxt(r), "marketing": nxt(m), "production": nxt(p), "logistics": nxt(l)},
+               max_level=10, max_employees=200, facilities=len(st.get("network", {}).get("nodes", [])))
+    return out
+
+
+def list_companies(account_id: int) -> list:
+    with connect() as db:
+        rows = db.execute("SELECT id,state FROM player_companies WHERE owner_id=? ORDER BY id", (account_id,)).fetchall()
+    return [_payload(r["id"], json.loads(r["state"])) for r in rows]
+
+
+def found_company(account_id: int, owner_name: str, body: dict) -> dict:
+    name = str(body.get("name", "")).strip()
+    description = str(body.get("description", "")).strip()
+    sector = str(body.get("sector", "services"))
+    legal = str(body.get("legal_form", "jdg"))
+    if not 3 <= len(name) <= 60:
+        raise HTTPException(400, "Nazwa firmy musi mieć 3–60 znaków")
+    if len(description) > 500:
+        raise HTTPException(400, "Opis może mieć maksymalnie 500 znaków")
+    if sector not in SECTOR_NAMES:
+        raise HTTPException(400, "Nieznana branża firmy")
+    if legal not in ("jdg", "sp_zoo"):
+        raise HTTPException(400, "Wybierz JDG albo spółkę z o.o.")
+    try:
+        capital = D(str(body.get("capital", "0")))
+    except Exception:
+        raise HTTPException(400, "Nieprawidłowy kapitał")
+    if not capital.is_finite() or capital <= 0 or capital > D("1000000000") or capital != capital.quantize(D("0.01")):
+        raise HTTPException(400, "Kapitał startowy: od 0,01 do 1 000 000 000 USD, maks. 2 miejsca po przecinku")
+    minimum, fee = (D("5000"), D("400")) if legal == "sp_zoo" else (D("1500"), D("150"))
+    if capital < minimum:
+        raise HTTPException(400, f"Minimalny kapitał dla tej formy działalności to {minimum} USD")
+    with transaction() as db:
+        owned = db.execute("SELECT COUNT(*) FROM player_companies WHERE owner_id=?", (account_id,)).fetchone()[0]
+        if owned >= MAX_COMPANIES:
+            raise HTTPException(400, f"Limit {MAX_COMPANIES} firm na gracza")
+        av, lk = get_balance(db, account_id, "USD")
+        if av < capital + fee:
+            raise HTTPException(400, f"Potrzebujesz {capital + fee} USD na kapitał startowy i rejestrację")
+        set_balance(db, account_id, "USD", av - capital - fee, lk)
+        _pay_households(db, fee)
+        st = {
+            "name": name, "description": description, "owner_name": owner_name, "sector": sector, "legal_form": legal,
+            "stage": "REGISTERING", "ipo_status": "PRIVATE", "registered_at": int(time.time()),
+            "registration_hours": REGISTRATION_HOURS, "operating_hours": 0, "ipo_review_hours": 0, "ipo_symbol": "", "ipo_supply": "",
+            "employees": 2 if legal == "sp_zoo" else 1, "office_level": 0, "research_level": 0, "marketing_level": 0,
+            "production_level": 0, "logistics_level": 0, "invested": str(capital), "cash": str(capital), "revenue_total": "0",
+            "expense_total": "0", "dividends_total": "0", "last_revenue": "0", "last_expense": "0", "reputation": 50.0,
+            "customers": 0, "network": {"seq": 0, "nodes": [], "links": [], "stock": {}}, "research": {"levels": {"base": 1}},
+        }
+        cur = db.execute("INSERT INTO player_companies(owner_id,name,state,created_at) VALUES(?,?,?,?)",
+                         (account_id, name, json.dumps(st), int(time.time())))
+        return _payload(cur.lastrowid, st)
+
+
+def company_action(key: str, account_id: int, op: str, body: dict) -> dict:
+    """Kapitał, kadry, dawne działy (upgrade), przekształcenie w sp. z o.o. i wniosek IPO."""
+    with transaction() as db:
+        cid, st = _owned(db, key, account_id)
+        if op == "capital":
+            try:
+                amount = D(str(body.get("amount", "0")))
+            except Exception:
+                raise HTTPException(400, "Nieprawidłowa kwota")
+            if not amount.is_finite() or amount <= 0 or amount > D("1000000000") or amount != amount.quantize(D("0.01")):
+                raise HTTPException(400, "Kwota: od 0,01 do 1 000 000 000 USD, maks. 2 miejsca po przecinku")
+            av, lk = get_balance(db, account_id, "USD")
+            if av < amount:
+                raise HTTPException(400, "Za mało USD na koncie")
+            set_balance(db, account_id, "USD", av - amount, lk)
+            _add(st, "cash", amount)
+            _add(st, "invested", amount)
+        elif op == "staff":
+            if st.get("stage") not in ("OPERATING", "IPO_REVIEW", "PUBLIC"):
+                raise HTTPException(400, "Firma musi zakończyć rejestrację")
+            action, count = str(body.get("action", "")), int(body.get("count", 1) or 1)
+            if action not in ("hire", "fire") or not 1 <= count <= 20:
+                raise HTTPException(400, "Nieprawidłowa operacja kadrowa")
+            emp = int(st.get("employees", 1))
+            if action == "hire":
+                if emp + count > 200:
+                    raise HTTPException(400, "Limit zatrudnienia to 200 osób")
+                fee = D(count * 75)
+                _spend(st, fee, "rekrutacja")
+                st["employees"] = emp + count
+            else:
+                if emp - count < 1:
+                    raise HTTPException(400, "Firma musi mieć co najmniej jednego pracownika")
+                fee = D(count * 35)
+                _spend(st, fee, "odprawy")
+                st["employees"] = emp - count
+            _pay_households(db, fee)
+        elif op == "upgrade":
+            branch = str(body.get("branch", ""))
+            if branch not in ("office", "research", "marketing", "production", "logistics"):
+                raise HTTPException(400, "Nieznany dział rozwoju")
+            if st.get("stage") != "OPERATING":
+                raise HTTPException(400, "Firma musi działać, żeby rozwijać działy")
+            k = branch + "_level"
+            lvl = int(st.get(k, 0))
+            if lvl >= 10:
+                raise HTTPException(400, "Ten dział osiągnął maksymalny poziom")
+            cost = D(500 * (lvl + 1) * (lvl + 1))
+            _spend(st, cost, "rozwój działu")
+            _pay_households(db, cost)
+            _add(st, "invested", cost)
+            st[k] = lvl + 1
+        elif op == "convert":
+            if st.get("legal_form") != "jdg" or st.get("stage") != "OPERATING":
+                raise HTTPException(400, "Przekształcić można tylko działającą JDG")
+            _spend(st, CONVERSION_FEE, "przekształcenie")
+            _pay_households(db, CONVERSION_FEE)
+            st["stage"], st["registration_hours"] = "CONVERTING", CONVERSION_HOURS
+        elif op == "ipo":
+            if not _eligible(st):
+                raise HTTPException(400, "Firma nie spełnia jeszcze warunków IPO: historia, przychody, kapitał i reputacja")
+            ticker = str(body.get("symbol", "")).strip().upper()
+            if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", ticker) or ticker == "USD":
+                raise HTTPException(400, "Ticker musi mieć 2–10 znaków A-Z/0-9")
+            if db.execute("SELECT 1 FROM assets WHERE symbol=?", (ticker,)).fetchone():
+                raise HTTPException(409, "Ticker jest już zajęty")
+            try:
+                supply = D(str(body.get("total_supply", "0")))
+            except Exception:
+                raise HTTPException(400, "Nieprawidłowa podaż akcji")
+            if not supply.is_finite() or supply <= 0 or supply > D("1000000000000") or (supply * D("0.25")).quantize(D("0.0001"), rounding=ROUND_DOWN) <= 0:
+                raise HTTPException(400, "Podaż akcji jest zbyt mała")
+            _spend(st, IPO_FEE, "przygotowanie debiutu")
+            _pay_households(db, IPO_FEE)
+            st.update(ipo_symbol=ticker, ipo_supply=str(supply), ipo_status="REVIEW", stage="IPO_REVIEW", ipo_review_hours=IPO_REVIEW_HOURS)
+        else:
+            raise HTTPException(404, "Nieznana operacja")
+        _save(db, cid, st)
+        return _payload(cid, st)
+
+
+def _complete_ipo(db, cid: int, st: dict) -> None:
+    ticker, supply = st.get("ipo_symbol", ""), D(str(st.get("ipo_supply") or "0"))
+    owner = st["owner_id"]
+    if supply <= 0 or db.execute("SELECT 1 FROM assets WHERE symbol=?", (ticker,)).fetchone():
+        st.update(stage="OPERATING", ipo_status="REJECTED", ipo_review_hours=0)
+        return
+    value = max(D("1000"), _dec(st, "cash") + _dec(st, "invested") + _dec(st, "revenue_total") * 2)
+    price = max(D("0.01"), (value / supply).quantize(D("0.01") if value / supply >= 1 else D("0.000001"), rounding=ROUND_HALF_UP))
+    db.execute("INSERT INTO assets(symbol,name,last_price,description,creator_id,total_supply) VALUES(?,?,?,?,?,?)",
+               (ticker, st.get("name", ticker), str(price), st.get("description", ""), owner, str(supply)))
+    float_qty = (supply * D("0.25")).quantize(D("0.0001"), rounding=ROUND_DOWN)
+    set_balance(db, owner, ticker, supply - float_qty, D("0"))
+    # Akcje oferty publicznej na koncie emitenta; wpływy z ich sprzedaży trafiają do kasy firmy.
+    cur = db.execute("INSERT INTO accounts(username,api_key) VALUES(?,?)", (f"IPO-{ticker}", f"sys-ipo-{secrets.token_hex(10)}"))
+    st.update(stage="PUBLIC", ipo_status="PUBLIC", ipo_review_hours=0, ipo_escrow_account=cur.lastrowid, ipo_price=str(price),
+              ipo_float=str(float_qty))
+    st.setdefault("events", []).insert(0, f"Debiut giełdowy {ticker} po {price} USD")
+    st["_pending_float"] = str(float_qty)
+    set_balance(db, cur.lastrowid, ticker, float_qty, D("0"))
+
+
+def _sweep_escrow(db, st: dict) -> None:
+    acc = st.get("ipo_escrow_account")
+    if not acc:
+        return
+    av, lk = get_balance(db, acc, "USD")
+    usd = av.quantize(D("0.01"), rounding=ROUND_DOWN)
+    if usd > 0:
+        set_balance(db, acc, "USD", av - usd, lk)
+        _add(st, "cash", usd)
+        _add(st, "ipo_capital_raised", usd)
+
+
+# ---------------------------------------------------------------- sieć produkcji
+
+def _outputs_of(ftype: str) -> set:
+    f = FACILITIES.get(ftype, {})
+    out = set(f.get("outputs", {}).keys())
+    if f.get("makes_energy", 0) > 0:
+        out.add(ENERGY)
+    return out
+
+
+def _inputs_of(ftype: str) -> set:
+    f = FACILITIES.get(ftype, {})
+    inp = set(f.get("inputs", {}).keys())
+    if f.get("energy", 0) > 0:
+        inp.add(ENERGY)
+    if f.get("store_capacity", 0) > 0:
+        inp |= {g for g, v in GOODS.items() if v["consumer"]}
+    return inp
+
+
+def _would_cycle(net: dict, a: int, b: int) -> bool:
+    if a == b:
+        return True
+    stack, seen = [b], set()
+    while stack:
+        cur = stack.pop()
+        if cur == a:
+            return True
+        if cur in seen:
+            continue
+        seen.add(cur)
+        stack.extend(l["to"] for l in net["links"] if l["from"] == cur)
+    return False
+
+
+def _order(net: dict) -> list:
+    nodes = {n["id"]: n for n in net["nodes"]}
+    indeg = {i: 0 for i in nodes}
+    for l in net["links"]:
+        if l["from"] in nodes and l["to"] in nodes:
+            indeg[l["to"]] += 1
+    queue = sorted([n for n in net["nodes"] if indeg[n["id"]] == 0], key=lambda n: FACILITIES.get(n["type"], {}).get("tier", 9))
+    out = []
+    while queue:
+        n = queue.pop(0)
+        out.append(n)
+        for l in net["links"]:
+            if l["from"] == n["id"] and l["to"] in indeg:
+                indeg[l["to"]] -= 1
+                if indeg[l["to"]] == 0:
+                    queue.append(nodes[l["to"]])
+    out += [n for n in net["nodes"] if n not in out]
+    return out
+
+
+def production_view(key: str, account_id: int) -> dict:
+    with transaction() as db:
+        cid, st = _owned(db, key, account_id)
+        return _production_payload(db, key, st)
+
+
+def _production_payload(db, key: str, st: dict) -> dict:
+    m = _market(db)
+    net = st.setdefault("network", {"seq": 0, "nodes": [], "links": [], "stock": {}})
+    return {
+        "key": key, "name": st.get("name", key), "stage": st.get("stage"), "cash": st.get("cash", "0"),
+        "employees": int(st.get("employees", 1)), "required_workers": _required_workers(st),
+        "locked": {fid: lock for fid in FACILITIES if (lock := facility_lock(st, fid))},
+        "reputation": float(st.get("reputation", 50.0)), "last_revenue": st.get("last_revenue", "0"),
+        "last_expense": st.get("last_expense", "0"),
+        **{k: int(st.get(k, 0)) for k in ("research_level", "marketing_level", "logistics_level", "office_level")},
+        "network": net, "coins": "0", "coin_price": "0", "grid_price": str(GRID_PRICE), "wage": str(WAGE),
+        "market": _market_view(m),
+        "catalog": {"goods": [{k: v for k, v in g.items() if k != "basket"} for g in CATALOG["goods"]], "facilities": CATALOG["facilities"]},
+    }
+
+
+def production_action(key: str, account_id: int, op: str, body: dict) -> dict:
+    with transaction() as db:
+        cid, st = _owned(db, key, account_id, operating=op in ("build", "upgrade"))
+        net = st.setdefault("network", {"seq": 0, "nodes": [], "links": [], "stock": {}})
+        nodes = {n["id"]: n for n in net["nodes"]}
+
+        def node(field="node") -> dict:
+            n = nodes.get(int(body.get(field, -1) or -1))
+            if n is None:
+                raise HTTPException(404, "Nie ma takiego zakładu")
+            return n
+
+        clamp = lambda v: max(0.0, min(4000.0, float(v or 0)))
+        if op == "build":
+            ftype = str(body.get("type", ""))
+            f = FACILITIES.get(ftype)
+            if f is None:
+                raise HTTPException(400, "Nieznany typ zakładu")
+            if f.get("hashrate", 0) > 0:
+                raise HTTPException(400, "Koparki firmowe działają w trybie offline; online użyj zakładki Kopalnia")
+            if len(net["nodes"]) >= 24:
+                raise HTTPException(400, "Limit 24 zakładów na firmę")
+            lock = facility_lock(st, ftype)
+            if lock:
+                raise HTTPException(400, f"Ten zakład wymaga badania: {lock} (zakładka Drzewo)")
+            cost = D(f["build_cost"])
+            _spend(st, cost, f"budowa: {f['name']}")
+            _pay_households(db, cost)
+            _add(st, "invested", cost)
+            net["seq"] = int(net.get("seq", 0)) + 1
+            net["nodes"].append({"id": net["seq"], "type": ftype, "level": 1, "x": clamp(body.get("x", 40)), "y": clamp(body.get("y", 40)), "auto_buy": True})
+        elif op == "upgrade":
+            n = node()
+            f = FACILITIES[n["type"]]
+            if n["level"] >= MAX_LEVEL:
+                raise HTTPException(400, "Zakład ma maksymalny poziom")
+            cost = _money(D(f["build_cost"]) * D("0.8") * n["level"])
+            _spend(st, cost, f"rozbudowa: {f['name']}")
+            _pay_households(db, cost)
+            _add(st, "invested", cost)
+            n["level"] += 1
+        elif op == "remove":
+            n = node()
+            salvage = _money(D(FACILITIES.get(n["type"], {}).get("build_cost", "0")) * D("0.25"))
+            if salvage > 0 and _from_households(db, salvage):
+                _add(st, "cash", salvage)
+            net["nodes"] = [x for x in net["nodes"] if x["id"] != n["id"]]
+            net["links"] = [l for l in net["links"] if n["id"] not in (l["from"], l["to"])]
+        elif op == "link":
+            a, b = node("from"), node("to")
+            common = _outputs_of(a["type"]) & _inputs_of(b["type"])
+            if not common:
+                raise HTTPException(400, f"{FACILITIES[a['type']]['name']} nie produkuje niczego, czego potrzebuje {FACILITIES[b['type']]['name']}")
+            if _would_cycle(net, a["id"], b["id"]):
+                raise HTTPException(400, "To połączenie utworzyłoby pętlę")
+            added = 0
+            for g in sorted(common):
+                if not any(l["from"] == a["id"] and l["to"] == b["id"] and l["good"] == g for l in net["links"]):
+                    net["links"].append({"from": a["id"], "to": b["id"], "good": g})
+                    added += 1
+            if not added:
+                raise HTTPException(400, "Te zakłady są już połączone")
+        elif op == "unlink":
+            fr, to = int(body.get("from", -1)), int(body.get("to", -1))
+            before = len(net["links"])
+            net["links"] = [l for l in net["links"] if not (l["from"] == fr and l["to"] == to)]
+            if len(net["links"]) == before:
+                raise HTTPException(400, "Nie ma takiego połączenia")
+        elif op == "move":
+            n = node()
+            n["x"], n["y"] = clamp(body.get("x")), clamp(body.get("y"))
+            _save(db, cid, st)
+            return {"ok": True}
+        elif op == "autobuy":
+            node()["auto_buy"] = bool(body.get("enabled", True))
+        elif op == "layout":
+            depth = {}
+            for n in _order(net):
+                parents = [depth[l["from"]] for l in net["links"] if l["to"] == n["id"] and l["from"] in depth]
+                depth[n["id"]] = max(parents) + 1 if parents else 0
+            cols: dict[int, list] = {}
+            for n in net["nodes"]:
+                cols.setdefault(depth.get(n["id"], 0), []).append(n)
+            for c, ns in cols.items():
+                for i, n in enumerate(sorted(ns, key=lambda x: x["y"])):
+                    n["x"], n["y"] = 24.0 + c * 240.0, 24.0 + i * 150.0
+        else:
+            raise HTTPException(404, "Nieznana operacja produkcji")
+        _save(db, cid, st)
+        return _production_payload(db, key, st)
+
+
+def commodity_market() -> dict:
+    with connect() as db:
+        return _market_view(_market(db))
+
+
+# ---------------------------------------------------------------- godzina gospodarki
+
+def _acquire(db, m, buyer, book, good, need, active, books) -> float:
+    """Najpierw własny magazyn, potem inne firmy po cenie hurtowej, na końcu import (surowce)."""
+    if need <= 1e-9:
+        return 0.0
+    got = 0.0
+    stock = buyer["network"].setdefault("stock", {})
+    own = stock.get(good, 0.0)
+    if own > 0:
+        take = min(own, need)
+        stock[good] = own - take
+        got += take
+    if got >= need - 1e-9:
+        return got
+    _track(m, "demand", good, need - got)
+    price = _price(m, good)
+    for seller in active:
+        if seller is buyer:
+            continue
+        sstock = seller["network"].setdefault("stock", {})
+        avail = sstock.get(good, 0.0)
+        if avail <= 1e-9 or price <= 0:
+            continue
+        affordable = float(_dec(buyer, "cash") / price)
+        take = min(avail, need - got, affordable)
+        if take <= 1e-9:
+            break
+        cost = _money(price * D(str(take)))
+        if cost <= 0:
+            continue
+        _add(buyer, "cash", -cost)
+        _add(seller, "cash", cost)
+        book[id(buyer)]["expense"] += cost
+        books[id(seller)]["revenue"] += cost
+        sstock[good] = avail - take
+        _track(m, "sold", good, take)
+        got += take
+        if got >= need - 1e-9:
+            return got
+    if GOODS.get(good, {}).get("importable"):
+        ip = (price * IMPORT_PREMIUM).quantize(D("0.01"))
+        affordable = float(_dec(buyer, "cash") / ip) if ip > 0 else 0.0
+        take = min(need - got, affordable)
+        if take > 1e-9:
+            cost = _money(ip * D(str(take)))
+            if 0 < cost <= _dec(buyer, "cash"):
+                _add(buyer, "cash", -cost)
+                _pay_households(db, cost)
+                book[id(buyer)]["expense"] += cost
+                got += take
+    return got
+
+
+def economy_hour() -> None:
+    """Godzina gry dla wszystkich firm graczy: rejestracje, produkcja, sprzedaż, płace, IPO."""
+    with transaction() as db:
+        init_tables(db)
+        m = _market(db)
+        rows = db.execute("SELECT id,owner_id,state FROM player_companies").fetchall()
+        comps = []
+        for r in rows:
+            st = json.loads(r["state"])
+            st["owner_id"] = r["owner_id"]
+            st["_id"] = r["id"]
+            comps.append(st)
+        for st in comps:
+            if st.get("stage") in ("REGISTERING", "CONVERTING"):
+                left = max(0, int(st.get("registration_hours", REGISTRATION_HOURS)) - 1)
+                st["registration_hours"] = left
+                if left == 0:
+                    if st["stage"] == "CONVERTING":
+                        st["legal_form"] = "sp_zoo"
+                    st["stage"] = "OPERATING"
+        active = [st for st in comps if st.get("stage") in ("OPERATING", "IPO_REVIEW", "PUBLIC")]
+        _rnd.shuffle(active)
+        books = {id(st): {"revenue": D("0"), "expense": D("0"), "sold": 0.0, "shortage": False, "retail": 0.0} for st in active}
+        hid = households(db)
+
+        # Firmy bez zakładów: uproszczony model usług (przychód z budżetu ludności).
+        service = [st for st in active if not st.get("network", {}).get("nodes")]
+        hh_usd = get_balance(db, hid, "USD")[0]
+        service_budget = (hh_usd * D("0.002")).quantize(D("0.01"), rounding=ROUND_DOWN)
+        capacity = {id(st): _hourly_rates(st)[0] for st in service}
+        total_cap = sum(capacity.values(), D("0"))
+        demand = min(service_budget, total_cap)
+        for st in service:
+            earned = (demand * capacity[id(st)] / total_cap).quantize(D("0.01"), rounding=ROUND_DOWN) if total_cap > 0 else D("0")
+            if earned > 0 and _from_households(db, earned):
+                _add(st, "cash", earned)
+                books[id(st)]["revenue"] += earned
+            cost = min(_hourly_rates(st)[1], max(D("0"), _dec(st, "cash")))
+            _add(st, "cash", -cost)
+            _pay_households(db, cost)
+            books[id(st)]["expense"] += cost
+
+        # Produkcja w kolejności łańcucha.
+        for st in [s for s in active if s.get("network", {}).get("nodes")]:
+            _research_hour(st)
+            net = st["network"]
+            stock = net.setdefault("stock", {})
+            book = books[id(st)]
+            fx = effects(st)
+            staffing = min(1.0, int(st.get("employees", 1)) / max(1, _required_workers(st)))
+            research = 1.0 + 0.03 * int(st.get("research_level", 0))
+            logistics = 1.0 + 0.05 * int(st.get("logistics_level", 0))
+            inbox: dict[int, dict] = {}
+            by_id = {n["id"]: n for n in net["nodes"]}
+            reports = {}
+
+            def node_need(n, good):
+                f = FACILITIES.get(n["type"], {})
+                mult = (1.0 + 0.6 * (n["level"] - 1)) * staffing
+                if good == ENERGY:
+                    return f.get("energy", 0) * (1.0 + 0.6 * (n["level"] - 1)) * fx["energy"]
+                if f.get("store_capacity", 0) > 0 and GOODS.get(good, {}).get("consumer"):
+                    return f["store_capacity"] * mult * logistics * fx["retail"]
+                return f.get("inputs", {}).get(good, 0.0) * mult * research
+
+            for n in _order(net):
+                f = FACILITIES.get(n["type"])
+                if not f:
+                    continue
+                rep = {"efficiency": 0.0, "status": "Bezczynny", "produced": {}, "consumed": {}}
+                box = inbox.setdefault(n["id"], {})
+                lvl_mult = 1.0 + 0.6 * (n["level"] - 1)
+                mult = lvl_mult * staffing
+                e_need = f.get("energy", 0) * lvl_mult * fx["energy"]
+                e_got = min(box.pop(ENERGY, 0.0), e_need)
+                if e_got < e_need - 1e-9:
+                    cash = _dec(st, "cash")
+                    buy = min(e_need - e_got, float(cash / GRID_PRICE))
+                    cost = _money(GRID_PRICE * D(str(buy)))
+                    if buy > 1e-9 and 0 < cost <= cash:
+                        _add(st, "cash", -cost)
+                        _pay_households(db, cost)
+                        book["expense"] += cost
+                        e_got += buy
+                e_ratio = 1.0 if e_need <= 1e-9 else e_got / e_need
+                if e_got > 0:
+                    rep["consumed"][ENERGY] = round(e_got, 3)
+                if f.get("store_capacity", 0) > 0:
+                    for g, q in box.items():
+                        stock[g] = stock.get(g, 0.0) + q
+                    box.clear()
+                    cap = f["store_capacity"] * mult * logistics * e_ratio * fx["retail"]
+                    book["retail"] += cap
+                    rep["efficiency"] = min(1.0, staffing * e_ratio)
+                    rep["status"] = f"Sprzedaż do {round(cap, 1)} szt./h" if cap > 0 else "Brak personelu lub prądu"
+                elif f.get("hashrate", 0) > 0:
+                    rep["status"] = "Koparki firmowe tylko offline"
+                else:
+                    ratio = min(1.0, e_ratio)
+                    needs = {g: q * mult * research for g, q in f.get("inputs", {}).items()}
+                    got = {}
+                    for g, need in needs.items():
+                        have = min(box.get(g, 0.0), need)
+                        if have < need - 1e-9 and n.get("auto_buy", True):
+                            have += _acquire(db, m, st, books, g, need - have, active, books)
+                        got[g] = have
+                        if need > 1e-9:
+                            ratio = min(ratio, have / need)
+                    for g, need in needs.items():
+                        used = need * ratio
+                        delivered = box.get(g, 0.0)
+                        bought = got[g] - min(delivered, need)
+                        leftover = delivered + bought - used
+                        if leftover > 1e-9:
+                            stock[g] = stock.get(g, 0.0) + leftover
+                        if used > 1e-9:
+                            rep["consumed"][g] = round(used, 3)
+                    for g in [g for g in box if g not in needs]:
+                        stock[g] = stock.get(g, 0.0) + box[g]
+                    box.clear()
+                    scale = mult * research * ratio
+                    boost = fx["output"] * (fx["raw"] if not f.get("inputs") else 1.0)
+                    outputs = {g: q * scale * boost for g, q in f.get("outputs", {}).items()}
+                    if f.get("makes_energy", 0) > 0:
+                        outputs[ENERGY] = f["makes_energy"] * scale
+                    rep["efficiency"] = max(0.0, min(1.0, ratio * min(1.0, staffing)))
+                    missing = [g for g, need in needs.items() if need > 1e-9 and got[g] < need * 0.999]
+                    rep["status"] = ("Za mało pracowników" if staffing < 0.999 and ratio > 0 else
+                                     "Brak prądu (zbyt mało gotówki)" if e_ratio < 0.999 else
+                                     "Brak: " + ", ".join(GOODS.get(g, {}).get("name", g) for g in missing) if missing else "Pełna produkcja")
+                    if missing or e_ratio < 0.999:
+                        book["shortage"] = True
+                    for g, qty in outputs.items():
+                        if qty <= 1e-9:
+                            continue
+                        rep["produced"][g] = round(qty, 3)
+                        if g != ENERGY:
+                            _track(m, "supply", g, qty)
+                        left = qty
+                        for l in [l for l in net["links"] if l["from"] == n["id"] and l["good"] == g]:
+                            target = by_id.get(l["to"])
+                            if not target:
+                                continue
+                            tbox = inbox.setdefault(target["id"], {})
+                            give = min(left, max(0.0, node_need(target, g) - tbox.get(g, 0.0)))
+                            if give > 1e-9:
+                                tbox[g] = tbox.get(g, 0.0) + give
+                                left -= give
+                        if left > 1e-9 and g != ENERGY:
+                            stock[g] = stock.get(g, 0.0) + left
+                reports[str(n["id"])] = rep
+            net["report"] = reports
+            for g in list(stock):
+                stock[g] = min(stock[g], 5000.0 * fx["storage"])
+
+        # Sprzedaż detaliczna: ludność kupuje koszyk w sklepach firm.
+        budget = (get_balance(db, hid, "USD")[0] * D("0.01")).quantize(D("0.01"), rounding=ROUND_DOWN)
+        cap_left = {id(st): books[id(st)]["retail"] for st in active}
+        for gid, g in GOODS.items():
+            if not g["consumer"]:
+                continue
+            price = _price(m, gid)
+            goods_budget = (budget * D(str(g["basket"]))).quantize(D("0.01"), rounding=ROUND_DOWN)
+            demand_units = float(goods_budget / price) if price > 0 else 0.0
+            _track(m, "demand", gid, demand_units)
+            offers = [(st, min(st["network"].get("stock", {}).get(gid, 0.0), cap_left[id(st)])) for st in active]
+            offers = [(st, q) for st, q in offers if q > 1e-9]
+            offered = sum(q for _, q in offers)
+            if offered <= 1e-9 or demand_units <= 1e-9:
+                continue
+            sold = min(offered, demand_units)
+            weights = [q * (1 + 0.04 * int(st.get("marketing_level", 0))) * (0.5 + float(st.get("reputation", 50)) / 100) for st, q in offers]
+            wsum = sum(weights)
+            for (st, q), w in zip(offers, weights):
+                units = min(q, sold * w / wsum)
+                revenue = (price * D(str(units))).quantize(D("0.01"), rounding=ROUND_DOWN)
+                if units <= 1e-9 or revenue <= 0 or not _from_households(db, revenue):
+                    continue
+                _add(st, "cash", revenue)
+                b = books[id(st)]
+                b["revenue"] += revenue
+                b["sold"] += units
+                st["network"]["stock"][gid] -= units
+                cap_left[id(st)] -= units
+                _track(m, "sold", gid, units)
+
+        # Płace, reputacja, księgowość, IPO.
+        for st in active:
+            b = books[id(st)]
+            if st.get("network", {}).get("nodes"):
+                office_discount = max(0.8, 1.0 - 0.02 * int(st.get("office_level", 0)))
+                wages = _money(WAGE * int(st.get("employees", 1)) * D(str(office_discount * effects(st)["costs"])))
+                paid = min(wages, max(D("0"), _dec(st, "cash")))
+                _add(st, "cash", -paid)
+                _pay_households(db, paid)
+                b["expense"] += paid
+                delta = -0.6 if paid < wages else 0.08 if b["sold"] > 0 and not b["shortage"] else -0.05 if b["shortage"] else 0.0
+            else:
+                delta = 0.04 if b["revenue"] >= b["expense"] else -0.04
+            st["reputation"] = min(100.0, max(0.0, float(st.get("reputation", 50.0)) + delta))
+            _add(st, "revenue_total", b["revenue"])
+            _add(st, "expense_total", b["expense"])
+            st["last_revenue"], st["last_expense"] = str(b["revenue"]), str(b["expense"])
+            st["customers"] = int(int(st.get("customers", 0)) * 0.7 + b["sold"])
+            st["operating_hours"] = int(st.get("operating_hours", 0)) + 1
+            _sweep_escrow(db, st)
+            if st.get("stage") == "IPO_REVIEW":
+                st["ipo_review_hours"] = max(0, int(st.get("ipo_review_hours", 0)) - 1)
+                if st["ipo_review_hours"] == 0:
+                    _complete_ipo(db, st["_id"], st)
+        _close_market_hour(m)
+        _set_meta(db, "commodities", json.dumps(m))
+        for st in comps:
+            cid = st.pop("_id")
+            st.pop("owner_id", None)
+            pending = st.pop("_pending_float", None)
+            st.setdefault("events", [])
+            del st["events"][20:]
+            db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), cid))
+            if pending:
+                st["_float_for"] = cid
+
+
+def ipo_float_orders() -> None:
+    """Po debiucie: konto emitenta wystawia 25% akcji po cenie emisyjnej (prawdziwa księga zleceń)."""
+    from .engine import place_order
+    from .schemas import OrderIn
+    with connect() as db:
+        rows = db.execute("SELECT id,state FROM player_companies").fetchall()
+    for r in rows:
+        st = json.loads(r["state"])
+        acc, ticker = st.get("ipo_escrow_account"), st.get("ipo_symbol")
+        if not acc or st.get("ipo_float_listed"):
+            continue
+        with connect() as db:
+            qty = get_balance(db, acc, ticker)[0]
+        if qty > 0:
+            try:
+                place_order(acc, OrderIn(symbol=ticker, side="sell", order_type="limit", quantity=str(qty), price=st.get("ipo_price", "1")))
+            except Exception:
+                continue
+        with transaction() as db:
+            row = db.execute("SELECT state FROM player_companies WHERE id=?", (r["id"],)).fetchone()
+            cur = json.loads(row["state"])
+            cur["ipo_float_listed"] = True
+            db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(cur), r["id"]))
+
+
+def tick(game_minutes: float) -> None:
+    """Wołane z pętli serwera: co pełną godzinę gry jedna godzina gospodarki firm."""
+    with transaction() as db:
+        init_tables(db)
+        acc = float(_meta(db, "minutes", "0")) + game_minutes
+        hours = int(acc // 60)
+        _set_meta(db, "minutes", str(acc - hours * 60))
+    for _ in range(min(hours, 48)):
+        economy_hour()
+    if hours:
+        ipo_float_orders()

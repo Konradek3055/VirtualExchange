@@ -99,13 +99,13 @@ def test_privilege_escalation_is_blocked(client, monkeypatch):
     assert client.post(f"/admin/players/{adm['id']}/role", json={"role": "owner"}, headers=ha).status_code == 403
     assert client.post(f"/admin/players/{p['id']}/role", json={"role": "admin"}, headers=ha).status_code == 403
     assert client.post(f"/admin/players/{p['id']}/role", json={"role": "developer"}, headers=ha).status_code == 403
-    assert client.post(f"/admin/players/{owner['id']}/ban", json={"banned": True}, headers=ha).status_code == 400
+    assert client.post(f"/admin/players/{owner['id']}/ban", json={"banned": True}, headers=ha).status_code == 403
     assert client.post(f"/admin/players/{owner['id']}/password", json={"password": "przejete123"}, headers=ha).status_code == 403
     # Właściciel też nie zrobi drugiego właściciela przez API.
     assert client.post(f"/admin/players/{p['id']}/role", json={"role": "owner"}, headers=ho).status_code == 400
     # Developer: narzędzia testowe tak, administracja graczami nie.
     assert client.post(f"/admin/players/{p['id']}/role", json={"role": "developer"}, headers=ho).status_code == 200
-    assert client.post("/admin/mining/step", json={"hours": 0.1}, headers=hp).status_code == 200
+    assert client.post("/admin/mining/step", json={"hours": 0.1}, headers=hp).status_code == 403
     assert client.get("/admin/overview", headers=hp).status_code == 403
     assert client.post("/admin/settings", json={"bots_paused": "1"}, headers=hp).status_code == 403
     # Admin może zarządzać graczami (np. przyznać USD), to jego zakres.

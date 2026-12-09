@@ -112,7 +112,7 @@ async function load() {
 }
 async function act(id, op, body) { try { await api("POST", `admin/players/${id}/${op}`, body); toast("Zrobione"); load(); } catch (e) { toast(e.message); } }
 function grant(id) { const a = prompt("Kwota (ujemna odejmuje), np. 5000 albo 2 BTC:", "5000"); if (!a) return; const [amount, symbol] = a.trim().split(/\s+/); act(id, "grant", { amount, symbol: symbol || "USD" }); }
-function resetpw(id) { const p = prompt("Nowe hasło (min. 6 znaków):"); if (p) act(id, "password", { password: p }); }
+function resetpw(id) { const p = prompt("Nowe hasło (min. 8 znaków, litery i cyfry):"); if (p) act(id, "password", { password: p }); }
 async function delmsg(id) { try { await api("DELETE", "admin/chat/" + id); load(); } catch (e) { toast(e.message); } }
 $("go").onclick = async () => {
   try { const r = await api("POST", "auth/login", { username: $("u").value, password: $("p").value }); key = r.api_key; myRole = r.role; $("who").textContent = r.username + " · " + r.role; $("p").value = ""; await load(); }

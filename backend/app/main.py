@@ -50,7 +50,8 @@ sockets = {}
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
     if request.url.path not in ("/health", "/admin/panel") and social.rate_limit_enabled():
-        who = request.headers.get("x-api-key") or (request.client.host if request.client else "?")
+        # Klucz limitu = adres klienta (nagłówek X-API-Key jest dowolny, więc nie może wyznaczać kubełka).
+        who = request.client.host if request.client else "?"
         if not social.api_limiter.allow(who):
             return JSONResponse({"detail": "Za dużo zapytań – zwolnij na chwilę"}, status_code=429)
     return await call_next(request)
@@ -245,13 +246,15 @@ def bots():
 
 @app.post("/auth/register")
 def auth_register(body:dict, request:Request):
-    social.guard_login(request.client.host if request.client else "?")
-    return social.register(str(body.get("username","")).strip(), str(body.get("password","")), str(body.get("owner_code","")))
+    username = str(body.get("username","")).strip()
+    social.guard_login(request.client.host if request.client else "?", username)
+    return social.register(username, str(body.get("password","")), str(body.get("owner_code","")))
 
 @app.post("/auth/login")
 def auth_login(body:dict, request:Request):
-    social.guard_login(request.client.host if request.client else "?", str(body.get("username","")))
-    return social.login(str(body.get("username","")).strip(), str(body.get("password","")), str(body.get("owner_code","")))
+    username = str(body.get("username","")).strip()
+    social.guard_login(request.client.host if request.client else "?", username)
+    return social.login(username, str(body.get("password","")), str(body.get("owner_code","")))
 
 @app.post("/auth/rotate")
 def auth_rotate(x_api_key:str|None=Header(default=None)):
@@ -261,7 +264,7 @@ def auth_rotate(x_api_key:str|None=Header(default=None)):
 @app.post("/auth/password")
 def auth_password(body:dict, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
-    return social.set_password(account["id"], str(body.get("password","")))
+    return social.change_password(account["id"], str(body.get("old_password","")), str(body.get("password","")))
 
 @app.get("/app/version")
 def app_version():
@@ -332,8 +335,11 @@ def admin_asset_price(symbol:str, body:dict, x_api_key:str|None=Header(default=N
 
 @app.post("/admin/mining/step")
 def admin_mining_step(body:dict, x_api_key:str|None=Header(default=None)):
-    _dev(x_api_key)
-    hours = max(0.0, min(48.0, float(body.get("hours", 1))))
+    _admin(x_api_key)
+    try:
+        hours = max(0.0, min(24.0, float(body.get("hours", 1))))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Nieprawidłowa liczba godzin")
     for _ in range(int(hours * 12)):
         mining.step(5.0)
     return {"ok": True, "hours": hours}
@@ -465,7 +471,7 @@ def candles(symbol:str,limit:int=100,interval:str="1m"):
     if interval not in INTERVALS:
         raise HTTPException(400,"interval must be one of 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1d")
     sec=INTERVALS[interval]
-    limit = max(1,min(limit,2000))
+    limit = max(1,min(limit,1000))
     with connect() as db:
         rows = db.execute(
             "SELECT price,quantity,created_at FROM trades WHERE symbol=? ORDER BY id DESC LIMIT ?",

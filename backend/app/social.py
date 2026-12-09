@@ -193,16 +193,18 @@ def announce_owner_setup() -> None:
     print("=" * 60 + "\n", flush=True)
 
 
-def _claim_owner(db, account_id: int, username: str, code: str) -> bool:
+def _claim_owner(db, account_id: int, username: str, code: str, allow_env_name: bool = False) -> bool:
     """Nadaje rolę właściciela przez kod z konsoli albo VE_OWNER. Zwraca True, gdy nadano."""
     if db.execute("SELECT 1 FROM accounts WHERE role='owner'").fetchone():
         return False
     expected = _internal(db, "owner_setup_code")
     secret = os.environ.get("VE_OWNER_SETUP_SECRET", "")
     code = (code or "").strip()
-    by_code = bool(code) and ((bool(expected) and hmac.compare_digest(code.upper(), expected)) or
-                              (len(secret) >= 12 and hmac.compare_digest(code, secret)))
-    if not by_code and username.lower() not in _owner_names():
+    raw = code.encode("utf-8")
+    by_code = bool(code) and ((bool(expected) and hmac.compare_digest(code.upper().encode("utf-8"), expected.encode("utf-8"))) or
+                              (len(secret) >= 12 and hmac.compare_digest(raw, secret.encode("utf-8"))))
+    # VE_OWNER działa tylko przy logowaniu na istniejące konto (nie przy rejestracji – ktoś obcy mógłby zająć nazwę).
+    if not by_code and not (allow_env_name and username.lower() in _owner_names()):
         return False
     db.execute("UPDATE accounts SET role='owner' WHERE id=?", (account_id,))
     db.execute("DELETE FROM server_settings WHERE key='owner_setup_code'")
@@ -216,7 +218,8 @@ def guard_login(ip: str, username: str = "") -> None:
     """Ochrona przed zgadywaniem haseł: ok. 10 prób na minutę na adres i na nazwę."""
     if not rate_limit_enabled():
         return
-    for key in (f"ip:{ip}", f"user:{username.lower()}" if username else None):
+    name = (username or "").strip().lower()
+    for key in (f"ip:{ip}", f"user:{name}" if name else None):
         if key and not login_limiter.allow(key):
             raise HTTPException(429, "Za dużo prób logowania – odczekaj minutę")
 
@@ -245,7 +248,7 @@ def login(username: str, password: str, owner_code: str = "") -> dict:
             raise HTTPException(401, "Zła nazwa albo hasło")
         if row["banned"]:
             raise HTTPException(403, "Konto zablokowane przez administratora")
-        role = "owner" if _claim_owner(db, row["id"], row["username"], owner_code) else row["role"]
+        role = "owner" if _claim_owner(db, row["id"], row["username"], owner_code, allow_env_name=True) else row["role"]
     return {"id": row["id"], "username": row["username"], "api_key": row["api_key"], "role": role}
 
 
@@ -257,11 +260,16 @@ def rotate_key(account_id: int) -> dict:
     return {"api_key": key}
 
 
-def set_password(account_id: int, password: str) -> dict:
+def change_password(account_id: int, old_password: str, password: str) -> dict:
+    """Zmiana hasła wymaga starego hasła i unieważnia stare klucze (nowy klucz wraca do wywołującego)."""
     check_strength(password)
+    key = secrets.token_urlsafe(32)
     with transaction() as db:
-        db.execute("UPDATE accounts SET password_hash=? WHERE id=?", (make_password(password), account_id))
-    return {"ok": True}
+        row = db.execute("SELECT password_hash FROM accounts WHERE id=?", (account_id,)).fetchone()
+        if row is None or (row["password_hash"] and not check_password(old_password, row["password_hash"])):
+            raise HTTPException(403, "Nieprawidłowe obecne hasło")
+        db.execute("UPDATE accounts SET password_hash=?, api_key=? WHERE id=?", (make_password(password), key, account_id))
+    return {"ok": True, "api_key": key}
 
 
 def touch(account_id: int) -> None:
@@ -288,7 +296,10 @@ class RateLimiter:
             return False
         self.state[key] = (tokens - 1, now)
         if len(self.state) > 20_000:
-            self.state.clear()
+            # Usuń tylko kubełki już pełne (nieaktywni klienci) – nie zerujemy limitu aktywnym.
+            for k, (tok, last) in list(self.state.items()):
+                if tok + (now - last) * self.rate >= self.burst:
+                    del self.state[k]
         return True
 
 
@@ -456,12 +467,18 @@ def admin_overview() -> dict:
 def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
     with transaction() as db:
         row = db.execute("SELECT id,username,api_key,role FROM accounts WHERE id=?", (player_id,)).fetchone()
-        if row is None:
+        if row is None or is_system_key(row["api_key"]):
             raise HTTPException(404, "Nie ma takiego gracza")
         name = row["username"]
+        # Hierarchia: właściciela nie rusza nikt przez API, członków zespołu tylko właściciel.
+        if op in ("grant", "mute", "ban", "password") and row["id"] != admin["id"]:
+            if row["role"] == "owner":
+                raise HTTPException(403, "Konta właściciela nie można zmieniać przez panel")
+            if row["role"] in ADMINS and admin.get("role") != "owner":
+                raise HTTPException(403, "Administratora może zmieniać tylko właściciel")
         if op == "grant":
             symbol = str(body.get("symbol", "USD")).upper()
-            amount = D(str(body.get("amount", "0")))
+            amount = _admin_decimal(body.get("amount", "0"), D("1000000000000"))
             if not db.execute("SELECT 1 FROM assets WHERE symbol=?", (symbol,)).fetchone() and symbol != "USD":
                 raise HTTPException(404, "Nie ma takiego aktywa")
             av, lk = get_balance(db, player_id, symbol)
@@ -479,7 +496,10 @@ def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
             db.execute("UPDATE accounts SET banned=? WHERE id=?", (banned, player_id))
             _log(db, admin, "ban" if banned else "unban", name)
         elif op == "mute":
-            minutes = max(0, int(body.get("minutes", 60)))
+            try:
+                minutes = max(0, min(525_600, int(body.get("minutes", 60))))
+            except (TypeError, ValueError):
+                raise HTTPException(400, "Nieprawidłowa liczba minut")
             db.execute("UPDATE accounts SET muted_until=? WHERE id=?", (int(time.time()) + minutes * 60 if minutes else 0, player_id))
             if minutes:
                 notify(db, player_id, f"Administrator wyciszył Cię na czacie na {minutes} min.", "admin")
@@ -499,7 +519,7 @@ def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
             check_strength(pw)
             if row["role"] in STAFF and admin.get("role") != "owner":
                 raise HTTPException(403, "Hasło zespołu zmienia tylko właściciel")
-            db.execute("UPDATE accounts SET password_hash=? WHERE id=?", (make_password(pw), player_id))
+            db.execute("UPDATE accounts SET password_hash=?, api_key=? WHERE id=?", (make_password(pw), secrets.token_urlsafe(32), player_id))
             _log(db, admin, "password", name)
         else:
             raise HTTPException(400, "Nieznana operacja")
@@ -523,13 +543,36 @@ def admin_settings(admin: dict, values: dict) -> dict:
         for key, value in values.items():
             if key not in DEFAULT_SETTINGS:
                 raise HTTPException(400, f"Nieznane ustawienie: {key}")
-            set_setting(db, key, str(value))
+            value = str(value).strip()
+            if not SETTING_RULES[key](value):
+                raise HTTPException(400, f"Nieprawidłowa wartość ustawienia {key}")
+            set_setting(db, key, value)
             _log(db, admin, "setting", f"{key}={value}")
     return all_settings()
 
 
+def _admin_decimal(raw, limit: Decimal) -> Decimal:
+    """Kwota z panelu: skończona, w limicie, maks. 8 miejsc po przecinku (bez Infinity/NaN)."""
+    try:
+        v = D(str(raw))
+    except Exception:
+        raise HTTPException(400, "Nieprawidłowa liczba")
+    if not v.is_finite() or abs(v) > limit or v != v.quantize(D("0.00000001")):
+        raise HTTPException(400, f"Liczba musi być skończona, do {limit}, maks. 8 miejsc po przecinku")
+    return v
+
+
+SETTING_RULES = {
+    "maintenance": lambda v: v in ("0", "1"), "bots_paused": lambda v: v in ("0", "1"), "chat_enabled": lambda v: v in ("0", "1"),
+    "announcement": lambda v: len(v) <= 300,
+    "mining_time_scale": lambda v: v == "" or (v.replace(".", "", 1).isdigit() and 1 <= float(v) <= 1440),
+    "latest_app_version": lambda v: bool(__import__("re").fullmatch(r"\d{1,3}(\.\d{1,3}){0,2}", v)),
+    "starting_usd": lambda v: v.isdigit() and 0 <= int(v) <= 10_000_000,
+}
+
+
 def admin_asset_price(admin: dict, symbol: str, price: str) -> dict:
-    p = D(str(price))
+    p = _admin_decimal(price, D("1000000000"))
     if p <= 0:
         raise HTTPException(400, "Cena musi być dodatnia")
     with transaction() as db:

@@ -16,9 +16,14 @@ def _require_account(key):
     if not key:
         raise HTTPException(401, "API key required")
     with connect() as db:
-        row = db.execute("SELECT id FROM accounts WHERE api_key=?", (key,)).fetchone()
+        row = db.execute("SELECT id, role, banned FROM accounts WHERE api_key=?", (key,)).fetchone()
         if row is None:
             raise HTTPException(401, "Invalid API key")
+    from ..social import STAFF, setting
+    if row["banned"]:
+        raise HTTPException(403, "Konto zablokowane przez administratora")
+    if row["role"] not in STAFF and setting("maintenance") == "1":
+        raise HTTPException(503, "Przerwa techniczna – serwer wróci za chwilę")
     return row["id"]
 
 
