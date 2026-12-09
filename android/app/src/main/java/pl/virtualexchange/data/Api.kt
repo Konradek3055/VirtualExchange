@@ -66,8 +66,14 @@ object Api {
         val p = context.getSharedPreferences("virtualexchange", Context.MODE_PRIVATE)
         prefs = p
         baseUrl = p.getString("baseUrl", baseUrl) ?: baseUrl
-        apiKey = p.getString("apiKeyEnc", null)?.let { KeyVault.decrypt(it) }
-            ?: p.getString("apiKey", apiKey) ?: apiKey
+        val enc = p.getString("apiKeyEnc", null)
+        val decrypted = enc?.let { KeyVault.decrypt(it) }
+        if (enc != null && decrypted == null) {
+            // Np. po przywróceniu kopii na nowy telefon klucz z Keystore już nie istnieje – mówimy to graczowi wprost.
+            android.util.Log.w("VirtualExchange", "Nie można odszyfrować zapisanego klucza API; wymagane ponowne logowanie")
+            sessionLost = true
+        }
+        apiKey = decrypted ?: p.getString("apiKey", apiKey) ?: apiKey
         // Migracja: jawny klucz z dawnych wersji przenosimy do zaszyfrowanego pola.
         if (p.contains("apiKey") && apiKey.isNotBlank()) storeKey()
         offline = p.getBoolean("offline", true)
@@ -91,6 +97,8 @@ object Api {
                 context?.let { OfflinePersistence.load(it) }
             } catch (error: Exception) {
                 offlinePersistenceBlocked = true
+                offlineSaveProblem = "Nie udało się wczytać zapisu gry offline. Grasz na tymczasowej sesji, a stary plik jest zachowany " +
+                    "(nic nie zostanie na nim nadpisane). „Zacznij od nowa” usunie go na stałe."
                 android.util.Log.e("VirtualExchange", "Nie można odczytać zapisu offline; oryginalny plik pozostaje zachowany.", error)
                 null
             }
@@ -101,6 +109,8 @@ object Api {
             } catch (error: Exception) {
                 // Nie czyścimy pliku i nie zapisujemy na niego nowej sesji. Użytkownik może odzyskać zapis.
                 offlinePersistenceBlocked = true
+                offlineSaveProblem = "Zapis gry offline jest z innej wersji albo uszkodzony. Grasz na tymczasowej sesji, a stary plik " +
+                    "jest zachowany. „Zacznij od nowa” usunie go na stałe."
                 android.util.Log.e("VirtualExchange", "Nie można odtworzyć zapisu offline; oryginalny plik pozostaje zachowany.", error)
                 OfflineMarket()
             }
@@ -117,7 +127,9 @@ object Api {
 
         try {
             OfflinePersistence.save(context, m.snapshot())
+            if (offlineSaveProblem.startsWith("Nie udało się zapisać")) offlineSaveProblem = ""
         } catch (error: Exception) {
+            offlineSaveProblem = "Nie udało się zapisać gry offline (${error.message ?: "brak miejsca?"}). Postęp od ostatniego zapisu może przepaść."
             android.util.Log.e(
                 "VirtualExchange",
                 "Nie udało się zapisać rynku offline",
@@ -154,6 +166,7 @@ object Api {
         synchronized(this) {
             market = null
             offlinePersistenceBlocked = false
+            offlineSaveProblem = ""
             appContext?.let { OfflinePersistence.clear(it) }
         }
 
@@ -191,6 +204,7 @@ object Api {
     }
 
     fun save(url: String, key: String) {
+        if (key.isNotBlank()) sessionLost = false
         var u = url.trim()
         if (!u.startsWith("http")) u = "http://$u"
         if (!u.endsWith("/")) u += "/"
@@ -202,6 +216,12 @@ object Api {
 
     /** true, gdy klucza nie udało się bezpiecznie zapisać – działa tylko do zamknięcia aplikacji. */
     var keyNotPersisted = false
+
+    /** Zapisany klucz istniał, ale nie dało się go odszyfrować – gracz musi zalogować się ponownie. */
+    var sessionLost = false
+
+    /** Problem z plikiem gry offline (opis dla gracza) – pusty, gdy wszystko w porządku. */
+    var offlineSaveProblem = ""
         private set
 
     /** Robolectric (zrzuty ekranu w CI) nie ma Android Keystore – tylko tam wolno zapisać klucz jawnie. */

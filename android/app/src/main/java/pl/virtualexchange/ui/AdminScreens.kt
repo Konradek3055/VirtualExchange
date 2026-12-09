@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -66,16 +67,22 @@ fun AdminScreen(store: Store) {
     var grantAmount by remember { mutableStateOf("5000") }
     var tab by remember { mutableIntStateOf(0) }
 
+    var loadError by remember { mutableStateOf("") }
+    var resetCode by remember { mutableStateOf("") }
+    var deleteFor by remember { mutableStateOf<Int?>(null) }
+    // Błąd odświeżania i wynik akcji to dwie różne wiadomości – odświeżenie nie może zamazać informacji o porażce akcji.
     suspend fun load() {
-        try { data = Api.getObject("admin/overview", auth = true); message = "" } catch (e: Exception) { message = e.message ?: "Błąd" }
+        try { data = Api.getObject("admin/overview", auth = true); loadError = "" }
+        catch (e: Exception) { loadError = "Nie udało się odświeżyć panelu: ${e.message ?: "błąd"}" }
     }
-    fun act(path: String, body: JSONObject, ok: String) {
+    fun act(path: String, body: JSONObject, ok: String, onSuccess: (JSONObject) -> Unit = {}) {
         scope.launch {
-            try { Api.post(path, body); message = ok; load() } catch (e: Exception) { message = e.message ?: "Błąd" }
+            try { val r = Api.post(path, body); message = ok; onSuccess(r); load() }
+            catch (e: Exception) { message = "Nie wykonano: ${e.message ?: "błąd"}" }
         }
     }
     LaunchedEffect(Unit) { while (true) { load(); delay(10_000) } }
-    val d = data ?: run { Text(message.ifBlank { "Wczytywanie panelu…" }, color = Tv.Muted, modifier = Modifier.padding(16.dp)); return }
+    val d = data ?: run { Text(loadError.ifBlank { "Wczytywanie panelu…" }, color = Tv.Muted, modifier = Modifier.padding(16.dp)); return }
     val stats = d.optJSONObject("stats") ?: JSONObject()
     val settings = d.optJSONObject("settings") ?: JSONObject()
     if (announcement == null) announcement = settings.optString("announcement")
@@ -84,6 +91,11 @@ fun AdminScreen(store: Store) {
     Column(Modifier.fillMaxSize().background(Tv.Bg)) {
         TvTabs(listOf("Serwer", "Gracze", "Ustawienia", "Dziennik"), tab, { tab = it }, Modifier.padding(horizontal = 16.dp), big = true)
         if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        if (loadError.isNotBlank()) Text(loadError, color = Tv.Down, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+        if (resetCode.isNotBlank()) SelectionContainer {
+            Text(resetCode, color = Tv.Up, fontSize = 13.sp, fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).clickable { resetCode = "" })
+        }
         when (tab) {
             0 -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val tiles = listOf(
@@ -105,7 +117,7 @@ fun AdminScreen(store: Store) {
                 SectionTitle("Ogłoszenie do wszystkich")
                 TvInput("", broadcast, { broadcast = it }, placeholder = "np. Restart serwera o 20:00")
                 SmallButton("Wyślij powiadomienie i wiadomość na czat", filled = true) {
-                    if (broadcast.isNotBlank()) act("admin/broadcast", JSONObject().put("text", broadcast), "Wysłano").also { broadcast = "" }
+                    if (broadcast.isNotBlank()) act("admin/broadcast", JSONObject().put("text", broadcast), "Wysłano") { broadcast = "" }
                 }
                 SectionTitle("Kopalnia")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -133,7 +145,7 @@ fun AdminScreen(store: Store) {
                             (if (!p.optBoolean("has_password")) " · bez hasła" else ""),
                             color = Tv.Muted, fontSize = 11.sp)
                         Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SmallButton("USD ±") { grantFor = if (grantFor == id) null else id }
+                            if (id != store.userId) SmallButton("USD ±") { grantFor = if (grantFor == id) null else id }
                             SmallButton("Wycisz 1 h") { act("admin/players/$id/mute", JSONObject().put("minutes", 60), "Wyciszono") }
                             SmallButton("Odcisz") { act("admin/players/$id/mute", JSONObject().put("minutes", 0), "Odciszono") }
                             SmallButton(if (banned) "Odblokuj" else "Zablokuj", Tv.Down) {
@@ -142,6 +154,17 @@ fun AdminScreen(store: Store) {
                         }
                         // Role nadaje wyłącznie właściciel (serwer i tak to sprawdza przy każdym wywołaniu).
                         if (store.isOwner && p.optString("role") != "owner") {
+                            Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SmallButton("Wymuś reset hasła") {
+                                    act("admin/players/$id/reset_password", JSONObject(), "Wygenerowano kod resetu") { r ->
+                                        resetCode = "Kod dla ${r.optString("reset_for")}: ${r.optString("reset_code")} (pokazany raz – dotknij, by ukryć)"
+                                    }
+                                }
+                                SmallButton(if (deleteFor == id) "Na pewno usunąć?" else "Usuń konto", Tv.Down, filled = deleteFor == id) {
+                                    if (deleteFor == id) { act("admin/players/$id/delete", JSONObject(), "Konto usunięte"); deleteFor = null }
+                                    else deleteFor = id
+                                }
+                            }
                             Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Rola:", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
                                 listOf("player" to "Gracz", "developer" to "Developer", "admin" to "Admin").forEach { (r, label) ->

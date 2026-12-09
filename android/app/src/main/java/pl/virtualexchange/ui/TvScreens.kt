@@ -826,6 +826,9 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                 color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
             )
         }
+        if (offline && Api.offlineSaveProblem.isNotBlank()) Text(Api.offlineSaveProblem, color = Tv.Gold, fontSize = 12.sp)
+        if (!offline && Api.sessionLost && !Api.loggedIn)
+            Text("Zapisane logowanie wygasło na tym telefonie – zaloguj się ponownie.", color = Tv.Gold, fontSize = 12.sp)
         if (offline) {
             OutlinedButton(onClick = {
                 Api.resetOffline()

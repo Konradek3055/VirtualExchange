@@ -594,19 +594,25 @@ class OfflineMarket(
         val ticker = state.optString("ipo_symbol")
         val supply = state.optString("ipo_supply").toBigDecimalOrNull() ?: return
         if (!privateBusinessFinancialsEligible(state)) {
+            // Wyniki pogorszyły się w trakcie przeglądu: opłata pokryła pracę audytora, więc nie wraca.
             state.put("stage", "OPERATING")
                 .put("ipo_status", "REJECTED")
+                .put("ipo_reject_reason", "Wyniki firmy spadły poniżej progów IPO w trakcie przeglądu. Opłata za przegląd nie podlega zwrotowi.")
                 .put("ipo_review_hours", 0)
                 .put("ipo_due_at", 0L)
             return
         }
         try {
             engine.createAsset(ownerId, ticker, state.optString("name"), state.optString("description"), supply)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // Debiut nie doszedł do skutku z przyczyn technicznych (np. zajęty symbol) – firma odzyskuje opłatę.
             state.put("stage", "OPERATING")
                 .put("ipo_status", "REJECTED")
+                .put("ipo_reject_reason", "Giełda odrzuciła debiut: ${error.message ?: "błąd rejestracji"}. Opłata wróciła do kasy firmy.")
                 .put("ipo_review_hours", 0)
                 .put("ipo_due_at", 0L)
+                .put("cash", stateDecimal(state, "cash").add(IPO_FEE).toPlainString())
+            governmentTreasury = governmentTreasury.subtract(IPO_FEE)
             return
         }
         val estimatedValue = stateDecimal(state, "cash")

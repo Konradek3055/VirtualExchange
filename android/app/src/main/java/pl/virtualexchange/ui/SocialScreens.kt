@@ -145,7 +145,11 @@ fun ChatScreen(store: Store, onProfile: (String) -> Unit) {
                             .background(if (mine) Tv.Gold else Tv.Card)
                             .combinedClickable(onClick = {}, onLongClick = {
                                 if (store.isAdmin) scope.launch {
-                                    try { Api.delete("admin/chat/${m.optInt("id")}"); load() } catch (_: Exception) { }
+                                    try { Api.delete("admin/chat/${m.optInt("id")}"); load() }
+                                    catch (e: Exception) {
+                                        android.widget.Toast.makeText(ctx, "Nie usunięto wiadomości: ${e.message ?: "błąd serwera"}",
+                                            android.widget.Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             })
                             .padding(horizontal = 12.dp, vertical = 8.dp))

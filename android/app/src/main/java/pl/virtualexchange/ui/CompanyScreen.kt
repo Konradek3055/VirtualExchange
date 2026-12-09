@@ -364,6 +364,9 @@ private fun PrivateBusinessCard(
         }
         Text(state.optString("description"), color = Tv.Muted, fontSize = 11.sp,
             modifier = Modifier.padding(top = 5.dp))
+        if (state.optString("ipo_status") == "REJECTED")
+            Text("IPO odrzucone. " + state.optString("ipo_reject_reason", "Spróbuj ponownie, gdy firma spełni progi."),
+                color = Tv.Down, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         HorizontalDivider(Modifier.padding(vertical = 9.dp), color = Tv.Line)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             CompanyStat("Kasa firmy", fmtUsd(cash))
