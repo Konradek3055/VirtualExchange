@@ -157,3 +157,42 @@ def test_banned_player_does_not_mine(client):
         mining.step(5.0)
     with connect() as db:
         assert get_balance(db, acc["id"], "VXC")[0] == 0
+
+
+def test_shop_stock_prices_and_import_delivery(client):
+    acc = _account(client, "hurtownik")
+    h = {"X-API-Key": acc["api_key"]}
+    with connect() as db:
+        set_balance(db, acc["id"], "USD", D("500000"), D("0"))
+        db.commit()
+    shop = {s["id"]: s for s in client.get("/mining", headers=h).json()["shop"]}
+    s19 = shop["hf_s19"]
+    assert s19["stock"] == s19["stock_max"] == 20 and s19["in_stock"]
+    client.post("/mining/location", json={"location": "hydro"}, headers=h)
+    assert client.post("/mining/buy", json={"model": "hf_s19", "qty": 20}, headers=h).status_code == 200
+    shop = {s["id"]: s for s in client.get("/mining", headers=h).json()["shop"]}
+    assert shop["hf_s19"]["stock"] == 0 and not shop["hf_s19"]["in_stock"]
+    assert shop["hf_s19"]["price"] > s19["price"]                         # braki podnoszą cenę
+    r = client.post("/mining/buy", json={"model": "hf_s19"}, headers=h)
+    assert r.status_code == 400 and "Dostawa" in r.json()["detail"]
+    v = client.post("/mining/buy", json={"model": "hf_s19", "import": True}, headers=h).json()
+    pending = [d for d in v["devices"] if d["status"].startswith("W drodze")]
+    assert len(pending) == 1
+    assert client.post("/mining/repair", json={"device": pending[0]["id"]}, headers=h).status_code == 400
+    for _ in range(13):
+        mining.step(60.0)
+    v = client.get("/mining", headers=h).json()
+    assert not any(d["status"].startswith("W drodze") for d in v["devices"])
+    assert sum(1 for d in v["devices"] if d["kind"] == "asic" and d["installed"]) == 21
+    # Dostawa hurtowni uzupełnia magazyn.
+    for _ in range(12):
+        mining.step(60.0)
+    shop = {s["id"]: s for s in client.get("/mining", headers=h).json()["shop"]}
+    assert shop["hf_s19"]["stock"] >= 5
+
+
+def test_network_starts_near_equilibrium():
+    """Na starcie przychód na jednostkę mocy jest wyższy niż koszt sieci, ale nie wielokrotnie – bez gorączki i krachu."""
+    for c in mining.COINS:
+        ratio = c["reward"] * 1440 / c["block_minutes"] * mining.START_PRICE[c["symbol"]] / c["npc_start"] / c["npc_cost"]
+        assert 1.2 < ratio < 2.5, (c["symbol"], ratio)

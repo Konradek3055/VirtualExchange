@@ -38,9 +38,9 @@ COINS = [
     dict(symbol="BTC", name="Bitcoin", algo="SHA-256", unit="TH/s", block_minutes=10.0, reward=0.00175,
          halving=52_560, retarget=144, npc_start=60_000.0, npc_cost=0.16),
     dict(symbol="VXC", name="VirtualCoin", algo="VexHash", unit="MH/s", block_minutes=2.5, reward=0.04,
-         halving=210_240, retarget=288, npc_start=7_000.0, npc_cost=0.032),
+         halving=210_240, retarget=288, npc_start=14_000.0, npc_cost=0.032),
     dict(symbol="KRN", name="Kryon", algo="KryoHash", unit="MH/s", block_minutes=1.0, reward=6.0,
-         halving=525_600, retarget=720, npc_start=60_000.0, npc_cost=0.045),
+         halving=525_600, retarget=720, npc_start=90_000.0, npc_cost=0.045),
 ]
 COIN = {c["symbol"]: c for c in COINS}
 
@@ -78,6 +78,14 @@ LOCATIONS = [
 ]
 LOC = {l["id"]: l for l in LOCATIONS}
 COOLING_NAMES = ["Standard", "Wentylatory przemysłowe", "Klimatyzacja precyzyjna", "Chłodzenie zanurzeniowe"]
+
+# Hurtownia: ograniczony magazyn, dostawa co dobę gry, ceny zależne od braków i od koniunktury na kryptowalutach.
+SHOP_STOCK = {"gpu": 40, "asic": 20, "rig": 60}
+SHOP_RESTOCK_SHARE = 0.25          # jedna dostawa uzupełnia ćwierć pełnego magazynu
+SHOP_DELIVERY_MINUTES = 24 * 60    # co dobę gry
+IMPORT_PREMIUM = 1.35
+IMPORT_ETA_MINUTES = 12 * 60
+START_PRICE = {"BTC": 65000.0, "VXC": 40.0, "KRN": 0.85}
 
 MODE_HASH = {"eco": 0.82, "std": 1.0, "oc": 1.14}
 MODE_WATTS = {"eco": 0.66, "std": 1.0, "oc": 1.32}
@@ -153,6 +161,39 @@ def _system_account(db, name: str) -> int:
         return row["id"]
     cur = db.execute("INSERT INTO accounts(username,api_key) VALUES(?,?)", (name, f"sys-{secrets.token_hex(12)}"))
     return cur.lastrowid
+
+
+def _shop_state(db, now_min: float) -> dict:
+    """Stan magazynu hurtowni; dostawy dochodzą z upływem czasu gry (także między krokami kopalni)."""
+    st = json.loads(_meta(db, "shop", "{}") or "{}")
+    nxt = float(st.get("next_delivery", now_min + SHOP_DELIVERY_MINUTES))
+    stock = st.get("stock", {})
+    for h in HARDWARE:
+        stock.setdefault(h["id"], SHOP_STOCK[h["kind"]])
+    while now_min >= nxt:
+        for h in HARDWARE:
+            full = SHOP_STOCK[h["kind"]]
+            stock[h["id"]] = min(full, int(stock[h["id"]]) + max(1, int(full * SHOP_RESTOCK_SHARE)))
+        nxt += SHOP_DELIVERY_MINUTES
+    st.update(stock=stock, next_delivery=nxt)
+    return st
+
+
+def _save_shop(db, st: dict) -> None:
+    _set_meta(db, "shop", json.dumps(st))
+
+
+def _shop_price(db, hw: dict, stock: int) -> float:
+    """Cena katalogowa × braki w magazynie (do +60%) × koniunktura (drożeje, gdy kopanie się opłaca)."""
+    full = SHOP_STOCK[hw["kind"]]
+    scarcity = 1.0 + 0.6 * max(0.0, 1.0 - stock / full)
+    coins = [c["symbol"] for c in COINS if c["algo"] in hw["hash"]]
+    if coins:
+        ratio = sum(_price(db, s) / START_PRICE.get(s, _price(db, s) or 1.0) for s in coins) / len(coins)
+        market = min(1.6, max(0.75, ratio ** 0.35))
+    else:
+        market = 1.0
+    return round(hw["price"] * scarcity * market, 2)
 
 
 def _ensure_coin_assets(db) -> None:
@@ -264,14 +305,14 @@ def _cooling_kw(farm: dict) -> float:
 
 
 def _gpus_on(farm: dict, rig_id: int) -> list:
-    return [d for d in farm["devices"] if d.get("rig") == rig_id and HW[d["model"]]["kind"] == "gpu"]
+    return [d for d in farm["devices"] if d.get("rig") == rig_id and HW[d["model"]]["kind"] == "gpu" and "eta" not in d]
 
 
 def _units(farm: dict) -> list:
     """Jednostki w gniazdach (rama z kartami albo ASIC): pobór, moc, algorytm, moneta, status."""
     out = []
     for d in farm["devices"]:
-        if not d.get("installed"):
+        if not d.get("installed") or "eta" in d:
             continue
         hw = HW[d["model"]]
         coin = COIN.get(d.get("coin", ""))
@@ -303,6 +344,29 @@ def _units(farm: dict) -> list:
                 h = sum(HW[c["model"]]["hash"].get(algo, 0.0) * _cond_mult(c["condition"]) for c in cards) * MODE_HASH[mode]
                 out.append(dict(device=d, watts=watts + 35.0, hash=h, algo=algo, coin=d["coin"], status=status))
     return out
+
+
+def _place(farm: dict, d: dict, loc: dict) -> int:
+    """Ustawia nowy sprzęt: rama/ASIC do wolnego gniazda, karta do ramy z wolnym miejscem. Zwraca zajęte gniazda."""
+    hw = HW[d["model"]]
+    if hw["kind"] in ("rig", "asic"):
+        if sum(1 for x in farm["devices"] if x.get("installed")) >= loc["slots"]:
+            return 0
+        d.update(installed=True, coin="VXC" if hw["kind"] == "rig" else "BTC")
+        return 1
+    for r in farm["devices"]:
+        if HW[r["model"]]["kind"] == "rig" and r.get("installed") and len(_gpus_on(farm, r["id"])) < HW[r["model"]]["slots"]:
+            d["rig"] = r["id"]
+            break
+    return 0
+
+
+def _deliver(farm: dict, now_min: float) -> None:
+    for d in farm["devices"]:
+        if "eta" in d and d["eta"] <= now_min:
+            del d["eta"]
+            _place(farm, d, _loc(farm))
+            _event(farm, now_min, f"Dostawa z importu: {HW[d['model']]['name']}.")
 
 
 def _throttle(t: float) -> float:
@@ -402,6 +466,7 @@ def step(game_minutes: float) -> None:
         for acc, farm in farms.items():
             if not farm["devices"]:
                 continue
+            _deliver(farm, now_min)
             player_hash[acc] = _farm_hour(db, acc, farm, hours, now_min, power_acc)
         mined_usd: dict[int, float] = {}
         for c in COINS:
@@ -575,7 +640,8 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         rated = (hw["hash"].get(rig_unit["algo"], 0.0) * _cond_mult(d["condition"]) * MODE_HASH[rig_unit["device"].get("mode", "std")]
                  if rig_unit and rig_unit["hash"] > 0 and not d.get("broken") else 0.0)
         gpu_hash = 0.0 if stopped else rated * thr
-        status = ("Uszkodzony" if d.get("broken") else unit["status"] if unit else
+        status = (f"W drodze ({max(0.0, d['eta'] - now_min) / 60.0:.0f} h)" if "eta" in d else
+                  "Uszkodzony" if d.get("broken") else unit["status"] if unit else
                   "W magazynie" if hw["kind"] == "gpu" and not d.get("rig") else rig_unit["status"] if rig_unit else "Nie zainstalowano")
         devices.append(dict(d, kind=hw["kind"], name=hw["name"], watts=hw["watts"], hash=hw["hash"], psu=hw.get("psu", 0.0),
                             slots=hw.get("slots", 0), status=status,
@@ -585,10 +651,18 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
                             rated_hash=rated if hw["kind"] == "gpu" else (unit["hash"] if unit else 0.0),
                             temp=d.get("temp", farm["temperature"]), temp_source="server",
                             algo=(rig_unit or unit or {}).get("algo", ""), resale=_resale(d), repair_cost=_repair(d)))
-    shop = [dict(id=h["id"], kind=h["kind"], name=h["name"], watts=h["watts"], price=h["price"], note=h["note"],
-                 slots=h.get("slots", 0), psu=h.get("psu", 0.0), hash=h["hash"],
-                 vendor={"gpu": "NRVA", "asic": "SLCA"}.get(h["kind"], ""), in_stock=True, import_price=h["price"])
-            for h in HARDWARE]
+    sst = _shop_state(db, now_min)
+    shop = []
+    for h in HARDWARE:
+        stock = int(sst["stock"][h["id"]])
+        price = _shop_price(db, h, stock)
+        shop.append(dict(id=h["id"], kind=h["kind"], name=h["name"], watts=h["watts"], price=price, list_price=h["price"],
+                         note=h["note"], slots=h.get("slots", 0), psu=h.get("psu", 0.0), hash=h["hash"],
+                         vendor={"gpu": "NRVA", "asic": "SLCA"}.get(h["kind"], ""), in_stock=stock > 0, stock=stock,
+                         stock_max=SHOP_STOCK[h["kind"]], import_price=round(price * IMPORT_PREMIUM, 2),
+                         import_hours=IMPORT_ETA_MINUTES / 60.0))
+    shop_info = dict(next_delivery_hours=round(max(0.0, sst["next_delivery"] - now_min) / 60.0, 1),
+                     restock=SHOP_RESTOCK_SHARE)
     locations = [dict(id=l["id"], name=l["name"], slots=l["slots"], max_kw=l["max_kw"],
                       cooling_kw=l["cooling_kw"] * cooling_mult(int(farm["cooling"].get(l["id"], 0))), power_price=l["power"],
                       rent_day=l["rent_day"], price=l["price"], description=l["description"], owned=l["id"] in farm["owned"],
@@ -604,7 +678,7 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         temperature=farm["temperature"], throttle=thr, tripped=farm["tripped"], no_power=farm["no_power"],
         hour_cost=power_kw * loc["power"] + loc["rent_day"] / 24.0, hour_revenue=hour_revenue,
         mined_usd_total=farm["mined_usd_total"], power_cost_total=farm["power_cost_total"],
-        cash=float(_usd(db, account_id)), coins=coins, devices=devices, shop=shop, locations=locations,
+        cash=float(_usd(db, account_id)), coins=coins, devices=devices, shop=shop, shop_info=shop_info, locations=locations,
         history=farm["history"], events=farm["events"], cooling_names=COOLING_NAMES,
         installed_kw=sum(u["watts"] for u in units) / 1000.0,
         running=not stopped and bool(my_hash),
@@ -626,6 +700,8 @@ def action(account_id: int, op: str, body: dict) -> dict:
             did = int(body.get("device", 0) or 0)
             for d in farm["devices"]:
                 if d["id"] == did:
+                    if "eta" in d:
+                        raise MiningError("Sprzęt jest jeszcze w drodze")
                     return d
             raise MiningError("Nie ma takiego urządzenia")
 
@@ -635,23 +711,36 @@ def action(account_id: int, op: str, body: dict) -> dict:
             if hw is None:
                 raise MiningError("Nieznany sprzęt")
             qty = max(1, min(20, int(body.get("qty", 1) or 1)))
+            imported = bool(body.get("import"))
+            sst = _shop_state(db, now_min)
+            stock = int(sst["stock"][hw["id"]])
+            if not imported and stock < qty:
+                hrs = max(0.0, sst["next_delivery"] - now_min) / 60.0
+                raise MiningError(f"W hurtowni zostało {stock} szt. Dostawa za {hrs:.0f} h gry – albo zamów import "
+                                  f"(+{int((IMPORT_PREMIUM - 1) * 100)}%, {IMPORT_ETA_MINUTES // 60} h).")
             for _ in range(qty):
-                if hw["kind"] in ("rig", "asic") and used >= loc["slots"]:
+                if not imported:
+                    # Cena rośnie z każdą sztuką zabraną z magazynu – hurtowe wykupienie nie jest za darmo.
+                    unit_price = _shop_price(db, hw, stock)
+                    stock -= 1
+                else:
+                    unit_price = _shop_price(db, hw, stock) * IMPORT_PREMIUM
+                if hw["kind"] in ("rig", "asic") and used >= loc["slots"] and not imported:
                     raise MiningError(f"{loc['name']}: brak wolnych miejsc ({loc['slots']}). Kup większą lokalizację.")
-                _transfer_usd(db, account_id, shop, Decimal(str(hw["price"])))
+                _transfer_usd(db, account_id, shop, Decimal(str(round(unit_price, 2))))
                 farm["seq"] += 1
                 d = dict(id=farm["seq"], model=hw["id"], rig=0, installed=False, condition=100.0, mode="std", coin="", broken=False, hours=0.0)
-                if hw["kind"] == "rig":
-                    d.update(installed=True, coin="VXC"); used += 1
-                elif hw["kind"] == "asic":
-                    d.update(installed=True, coin="BTC"); used += 1
+                if imported:
+                    d["eta"] = now_min + IMPORT_ETA_MINUTES
+                elif hw["kind"] in ("rig", "asic"):
+                    used += _place(farm, d, loc)
                 else:
-                    for r in farm["devices"]:
-                        if HW[r["model"]]["kind"] == "rig" and r.get("installed") and len(_gpus_on(farm, r["id"])) < HW[r["model"]]["slots"]:
-                            d["rig"] = r["id"]
-                            break
+                    _place(farm, d, loc)
                 farm["devices"].append(d)
-            _event(farm, now_min, f"Kupiono: {hw['name']}{' ×' + str(qty) if qty > 1 else ''}.")
+            sst["stock"][hw["id"]] = stock
+            _save_shop(db, sst)
+            _event(farm, now_min, f"{'Zamówiono import' if imported else 'Kupiono'}: {hw['name']}{' ×' + str(qty) if qty > 1 else ''}"
+                                  f"{' – dostawa za ' + str(IMPORT_ETA_MINUTES // 60) + ' h gry' if imported else ''}.")
         elif op == "install":
             d = device()
             rig = next((r for r in farm["devices"] if r["id"] == int(body.get("rig", 0) or 0) and HW[r["model"]]["kind"] == "rig"), None)
@@ -696,6 +785,11 @@ def action(account_id: int, op: str, body: dict) -> dict:
                 raise MiningError("Rynek wtórny nie ma teraz kupców")
             _transfer_usd(db, shop, account_id, value)
             farm["devices"].remove(d)
+            if not d.get("broken") and d["condition"] >= 60.0:
+                # Sprawny sprzęt wraca do hurtowni jako odnowiony i zwiększa podaż.
+                sst = _shop_state(db, now_min)
+                sst["stock"][d["model"]] = min(SHOP_STOCK[HW[d["model"]]["kind"]], int(sst["stock"][d["model"]]) + 1)
+                _save_shop(db, sst)
         elif op == "pool":
             coin = COIN.get(str(body.get("coin", "")))
             mode = str(body.get("mode", ""))

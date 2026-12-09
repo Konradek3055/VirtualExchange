@@ -167,7 +167,10 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
                 0 -> farmItems(this, v, devices, coins, onDevice = { detail = it }, onShop = { tab = 1 },
                     onInstall = { gpu, rig -> act("install", JSONObject().put("device", gpu).put("rig", rig), "Karta zamontowana.") },
                     onSecret = { arcade = true })
-                1 -> shopItems(this, v, coins, loc, busy) { model -> act("buy", JSONObject().put("model", model), "Kupiono sprzęt.") }
+                1 -> shopItems(this, v, coins, loc, busy) { model, imported ->
+                    act("buy", JSONObject().put("model", model).put("import", imported),
+                        if (imported) "Zamówiono import – sprzęt przyjedzie za kilka godzin gry." else "Kupiono sprzęt.")
+                }
                 2 -> networkItems(this, coins, busy, onMode = { coin, mode -> act("pool", JSONObject().put("coin", coin).put("mode", mode)) },
                     onTrade = onTrade)
                 3 -> locationItems(this, v, busy,
@@ -485,15 +488,18 @@ private fun ProfitBars(hist: List<JSONObject>, modifier: Modifier) {
 
 private fun shopItems(
     scope: androidx.compose.foundation.lazy.LazyListScope, v: JSONObject, coins: List<JSONObject>, loc: JSONObject,
-    busy: Boolean, onBuy: (String) -> Unit,
+    busy: Boolean, onBuy: (String, Boolean) -> Unit,
 ) = with(scope) {
     val shop = v.optJSONArray("shop").objs()
     val power = loc.optDouble("power_price", 0.2)
     // Najlepszy dzienny przychód na jednostkę mocy dla algorytmu (po bieżącej cenie i trudności sieci).
     val bestPerAlgo = coins.groupBy { it.optString("algo") }.mapValues { (_, list) -> list.maxOf { it.optDouble("usd_per_unit_day") } }
     val bestCoin = coins.groupBy { it.optString("algo") }.mapValues { (_, list) -> list.maxBy { it.optDouble("usd_per_unit_day") }.optString("symbol") }
+    val nextDelivery = v.optJSONObject("shop_info")?.optDouble("next_delivery_hours")
     item {
-        Text("Karty sprzedaje Nerovia, ASIC-e – Sileca. Gdy brakuje im towaru (np. wafli), zostaje import o 35% drożej. " +
+        Text("Karty sprzedaje Nerovia, ASIC-e – Sileca. Magazyn hurtowni jest wspólny dla wszystkich graczy: gdy towaru brakuje, " +
+            "ceny rosną, a do dostawy zostaje import o 35% drożej z kilkugodzinnym czasem dostawy. Ceny idą też w górę, gdy kryptowaluty drożeją. " +
+            (nextDelivery?.let { "Następna dostawa za ${n1(it)} h gry. " } ?: "") +
             "Szacunek zysku liczy się z bieżącej trudności sieci i Twojej ceny prądu.",
             color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
     }
@@ -517,7 +523,13 @@ private fun shopItems(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(fmtUsd(price) + " USD", color = Color.White, fontSize = 14.sp, fontFamily = Mono)
-                        if (kind != "rig") Text(if (inStock) "na stanie" else "import +35%", color = if (inStock) Tv.Up else Tv.Gold, fontSize = 11.sp)
+                        val stockLabel = if (item.has("stock")) {
+                            if (inStock) "magazyn ${item.optInt("stock")}/${item.optInt("stock_max")}" else "brak – import +35%"
+                        } else if (inStock) "na stanie" else "import +35%"
+                        if (kind != "rig" || item.has("stock")) Text(stockLabel, color = if (inStock) Tv.Up else Tv.Gold, fontSize = 11.sp)
+                        val list = item.optDouble("list_price", Double.NaN)
+                        if (!list.isNaN() && kotlin.math.abs(item.optDouble("price") - list) >= 0.01)
+                            Text("katalog ${fmtUsd(list)}", color = Tv.Muted, fontSize = 10.sp)
                     }
                 }
                 if (kind == "rig") {
@@ -543,9 +555,11 @@ private fun shopItems(
                         color = if (profit >= 0) Tv.Up else Tv.Down, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                Button(onClick = { onBuy(item.optString("id")) }, enabled = !busy, shape = RoundedCornerShape(6.dp),
+                Button(onClick = { onBuy(item.optString("id"), !inStock) }, enabled = !busy, shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(38.dp)) {
-                    Text("Kup za ${fmtUsd(price)} USD", fontWeight = FontWeight.SemiBold)
+                    val eta = item.optDouble("import_hours", 0.0)
+                    Text(if (inStock || eta <= 0.0) "Kup za ${fmtUsd(price)} USD"
+                        else "Zamów import za ${fmtUsd(price)} USD (${eta.toInt()} h)", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
