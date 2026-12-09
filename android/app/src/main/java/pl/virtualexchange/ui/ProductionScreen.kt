@@ -30,6 +30,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.draw.clipToBounds
@@ -123,11 +134,11 @@ private class GraphData(view: JSONObject) {
 
 /** Sieć produkcyjna firmy w stylu grafu węzłów: przeciągaj zakłady, łącz wyjścia z wejściami. */
 @Composable
-fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
+fun ProductionScreen(store: Store, key: String, startTab: Int = 0, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var view by remember(key) { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf("") }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember(key, startTab) { mutableIntStateOf(startTab) }
     var selected by remember { mutableStateOf<Int?>(null) }
     var connectFrom by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -168,7 +179,8 @@ fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Tv.Bg)) {
         // Nagłówek
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("←", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onBack).padding(end = 12.dp))
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Wstecz", tint = Color.White, modifier = Modifier.clip(CircleShape).clickable(onClick = onBack).padding(4.dp).size(24.dp))
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(view?.optString("name") ?: key, color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -469,8 +481,7 @@ private fun GraphCanvas(
             ) {
                 Column(Modifier.padding(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center) { Text(f.optString("icon", "■"), fontSize = 18.sp) }
+                        VeGlyph(f.optString("icon"), accent, 34.dp)
                         Column(Modifier.weight(1f).padding(start = 8.dp)) {
                             Text(f.optString("name", node.optString("type")), color = Color.White, fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -509,186 +520,373 @@ private fun GraphCanvas(
     }
 }
 
-/* ---------------------------------------------------------------- drzewo technologii */
+/* ---------------------------------------------------------------- drzewa rozwoju */
 
-private val TECH_W = 178.dp
-private val TECH_H = 118.dp
-private const val TECH_DX = 214f
-private const val TECH_DY = 140f
+private val TECH_W = 184.dp
+private val TECH_H = 136.dp
+private const val TECH_DX = 222f
+private const val TECH_DY = 158f
 
 private fun techPos(t: JSONObject) = Offset(20f + t.optInt("col") * TECH_DX, 20f + t.optInt("row") * TECH_DY)
 
-/** Drzewo badań firmy: zbadane (zielone), dostępne (złote), zablokowane (szare), w toku (pasek postępu). */
+private fun techColor(status: String) = when (status) {
+    "done" -> Tv.Up; "active" -> Tv.Blue; "available" -> Tv.Gold; else -> Color(0xFF3A4049)
+}
+
+/** Postęp drzewa: suma zdobytych poziomów / suma maksymalnych. */
+private fun treeProgress(tree: JSONObject): Pair<Int, Int> {
+    val nodes = tree.objects("nodes")
+    return nodes.sumOf { it.optInt("level") } to nodes.sumOf { it.optInt("max") }
+}
+
+/** Drzewa rozwoju firmy (zarządzanie + drzewo branżowe), jak w grach strategicznych: poziomy, wymagania, przyspieszenie. */
 @Composable
 private fun TechTreeView(store: Store, key: String, onChanged: () -> Unit) {
     val scope = rememberCoroutineScope()
     var view by remember(key) { mutableStateOf<JSONObject?>(null) }
+    var treeIdx by remember(key) { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    val camera = remember { GraphCamera() }
     LaunchedEffect(key) {
         while (true) {
             view = try { Api.getObject("companies/$key/tech", auth = true) } catch (e: Exception) { message = e.message ?: ""; view }
-            delay(3000)
+            delay(2500)
         }
     }
-    val v = view ?: run { Text("Wczytywanie drzewa…", color = Tv.Muted, modifier = Modifier.padding(16.dp)); return }
-    val nodes = (0 until (v.optJSONArray("nodes")?.length() ?: 0)).map { v.getJSONArray("nodes").getJSONObject(it) }
+    val v = view ?: run { Text("Wczytywanie drzew…", color = Tv.Muted, modifier = Modifier.padding(16.dp)); return }
+    val trees = v.objects("trees")
+    if (trees.isEmpty()) return
+    val tree = trees[treeIdx.coerceIn(0, trees.size - 1)]
+    val nodes = tree.objects("nodes")
     val byId = nodes.associateBy { it.optString("id") }
+    val activeId = v.opt("active") as? String
+    val activeNode = activeId?.let { id -> trees.firstNotNullOfOrNull { t -> t.objects("nodes").firstOrNull { it.optString("id") == id } } }
+    val camera = remember(key, tree.optString("id")) { GraphCamera() }
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(0.35f, 1f,
         infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulseA")
+    val flow by rememberInfiniteTransition(label = "flow").animateFloat(0f, 24f,
+        infiniteRepeatable(tween(900, easing = LinearEasing)), label = "flowA")
     val dens = LocalDensity.current.density
-    // Na start widać wszystkie wiersze drzewa; w poziomie przesuwa się palcem.
-    LaunchedEffect(camera.viewW, nodes.size) {
+    LaunchedEffect(camera.viewW, nodes.size, tree.optString("id")) {
         if (!camera.fitted && camera.viewW > 0f && nodes.isNotEmpty()) {
             val maxRow = nodes.maxOf { it.optInt("row") }
-            camera.fit(0f, 0f, 20f + 2 * TECH_DX + TECH_W.value, 20f + maxRow * TECH_DY + TECH_H.value, dens, minScale = 0.5f, maxScale = 0.9f)
+            val cols = minOf(nodes.maxOf { it.optInt("col") }, 2)
+            camera.fit(0f, 0f, 20f + cols * TECH_DX + TECH_W.value, 20f + maxRow * TECH_DY + TECH_H.value, dens, minScale = 0.45f, maxScale = 0.9f)
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        GraphViewport(camera, Modifier.fillMaxSize()) {
-            Canvas(Modifier.fillMaxSize()) {
-                val d = density
-                nodes.forEach { t ->
-                    val to = techPos(t)
-                    val arr = t.optJSONArray("requires") ?: return@forEach
-                    for (i in 0 until arr.length()) {
-                        val from = byId[arr.getString(i)] ?: continue
-                        val pf = techPos(from)
-                        val start = Offset((pf.x + TECH_W.value) * d, (pf.y + TECH_H.value / 2) * d)
-                        val end = Offset(to.x * d, (to.y + TECH_H.value / 2) * d)
-                        val color = when {
-                            from.optString("status") == "done" && t.optString("status") == "done" -> Tv.Up
-                            from.optString("status") == "done" -> Tv.Gold.copy(alpha = 0.8f)
-                            else -> Color(0xFF3A4049)
-                        }
-                        val dx = ((end.x - start.x) / 2f).coerceAtLeast(40f)
-                        val path = Path().apply { moveTo(start.x, start.y); cubicTo(start.x + dx, start.y, end.x - dx, end.y, end.x, end.y) }
-                        drawPath(path, color, style = Stroke(width = 3f, pathEffect = if (from.optString("status") == "done") null
-                            else PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
-                    }
-                }
-            }
-            nodes.forEach { t ->
-                val p = techPos(t)
-                val status = t.optString("status")
-                val color = when (status) { "done" -> Tv.Up; "active" -> Tv.Blue; "available" -> Tv.Gold; else -> Color(0xFF3A4049) }
-                Box(
-                    Modifier.offset(p.x.dp, p.y.dp).size(TECH_W, TECH_H).clip(RoundedCornerShape(12.dp))
-                        .background(if (status == "locked") Color(0xFF12161C) else Tv.Card)
-                        .border(if (selected == t.optString("id")) 2.5.dp else 1.5.dp,
-                            if (status == "available") color.copy(alpha = pulse) else color, RoundedCornerShape(12.dp))
-                        .clickable { selected = t.optString("id") }
-                        .padding(10.dp)
+    fun research(id: String, speedup: Boolean = false) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                view = Api.post("companies/$key/tech", JSONObject().put("tech", id).put("speedup", speedup))
+                message = if (speedup) "Badanie ukończone od razu." else "Rozpoczęto: ${byId[id]?.optString("name") ?: id}"
+                onChanged()
+            } catch (e: Exception) {
+                message = e.message ?: "Nie udało się"
+            } finally { busy = false }
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        // Przełącznik drzew
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            trees.forEachIndexed { i, t ->
+                val (got, max) = treeProgress(t)
+                val sel = i == treeIdx
+                Row(
+                    Modifier.clip(RoundedCornerShape(12.dp))
+                        .background(if (sel) Tv.Gold.copy(alpha = 0.14f) else Tv.Card)
+                        .border(1.dp, if (sel) Tv.Gold else Tv.Line, RoundedCornerShape(12.dp))
+                        .clickable { treeIdx = i; selected = null }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(32.dp).clip(CircleShape).background(color.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                                Text(if (status == "locked") "🔒" else t.optString("icon"), fontSize = 16.sp)
-                            }
-                            Text(t.optString("name"), color = if (status == "locked") Tv.Muted else Color.White, fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 8.dp).weight(1f))
-                        }
-                        Text(t.optString("effect"), color = if (status == "locked") Tv.Muted else Tv.Light, fontSize = 10.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-                        Spacer(Modifier.weight(1f))
-                        when (status) {
-                            "done" -> Text("✓ zbadane", color = Tv.Up, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                            "active" -> {
-                                LinearProgressIndicator(progress = { t.optDouble("progress").toFloat().coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)), color = Tv.Blue, trackColor = Tv.Line)
-                                Text("zostało ${num(t.optDouble("hours_left"))} h gry", color = Tv.Blue, fontSize = 10.sp)
-                            }
-                            else -> Text(if (t.optInt("cost") > 0) "${fmtUsd(t.optDouble("cost"))} USD · ${t.optInt("hours")} h" else "start",
-                                color = if (status == "available") Tv.Gold else Tv.Muted, fontSize = 10.sp)
-                        }
+                    VeGlyph(t.optString("icon"), if (sel) Tv.Gold else Tv.Muted, 30.dp)
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text(t.optString("name"), color = if (sel) Color.White else Tv.Light, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("$got / $max poziomów", color = Tv.Muted, fontSize = 10.sp)
                     }
                 }
             }
         }
-        val sel = selected?.let { byId[it] }
-        if (sel == null) CameraButtons(camera, Modifier.align(Alignment.BottomEnd).padding(10.dp))
-        if (sel != null) {
-            TechPanel(sel, v, busy, message, Modifier.align(Alignment.BottomCenter), onClose = { selected = null }) {
-                busy = true
-                scope.launch {
-                    try {
-                        view = Api.post("companies/$key/tech", JSONObject().put("tech", sel.optString("id")))
-                        message = "Badania rozpoczęte: ${sel.optString("name")}"
-                        onChanged()
-                    } catch (e: Exception) {
-                        message = e.message ?: "Nie udało się rozpocząć badań"
-                    } finally { busy = false }
+        // Trwające badanie
+        if (activeNode != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp))
+                    .background(Tv.Blue.copy(alpha = 0.12f)).border(1.dp, Tv.Blue.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VeGlyph(activeNode.optString("icon"), Tv.Blue, 30.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    Text("${activeNode.optString("name")} → poz. ${activeNode.optInt("level") + 1}", color = Color.White, fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    LinearProgressIndicator(progress = { activeNode.optDouble("progress").toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        color = Tv.Blue, trackColor = Tv.Line)
+                    Text("zostało ${num(activeNode.optDouble("hours_left"))} h gry · R&D ×${num(v.optDouble("speed", 1.0))}", color = Tv.Muted, fontSize = 10.sp)
+                }
+                Row(
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(Tv.Gold).clickable(enabled = !busy) { research(activeNode.optString("id"), true) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Bolt, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                    Text(fmtCompact(activeNode.optDouble("speedup_cost")), color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
-        } else {
-            Text("Dotknij technologii: wymagania i badanie.\nPrzesuwaj palcem, przybliżaj dwoma.",
-                color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
-                    .clip(RoundedCornerShape(6.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(8.dp))
+        }
+        Box(Modifier.fillMaxSize()) {
+            GraphViewport(camera, Modifier.fillMaxSize()) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val d = density
+                    nodes.forEach { t ->
+                        val to = techPos(t)
+                        val arr = t.optJSONArray("requires") ?: return@forEach
+                        for (i in 0 until arr.length()) {
+                            val from = byId[arr.getString(i)] ?: continue
+                            val pf = techPos(from)
+                            val start = Offset((pf.x + TECH_W.value) * d, (pf.y + TECH_H.value / 2) * d)
+                            val end = Offset(to.x * d, (to.y + TECH_H.value / 2) * d)
+                            val fromLv = from.optInt("level")
+                            val toStatus = t.optString("status")
+                            val color = when {
+                                fromLv > 0 && t.optInt("level") > 0 -> Tv.Up
+                                fromLv > 0 && toStatus == "available" -> Tv.Gold
+                                fromLv > 0 -> Tv.Gold.copy(alpha = 0.45f)
+                                else -> Color(0xFF3A4049)
+                            }
+                            val dx = ((end.x - start.x) / 2f).coerceAtLeast(40f)
+                            val path = Path().apply { moveTo(start.x, start.y); cubicTo(start.x + dx, start.y, end.x - dx, end.y, end.x, end.y) }
+                            if (fromLv > 0 && t.optInt("level") > 0) {
+                                drawPath(path, color.copy(alpha = 0.25f), style = Stroke(width = 9f))
+                                drawPath(path, color, style = Stroke(width = 3.5f))
+                            } else {
+                                drawPath(path, color, style = Stroke(width = 3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), if (toStatus == "available") -flow else 0f)))
+                            }
+                            drawCircle(color, 5f * d / 2f, end)
+                        }
+                    }
+                }
+                nodes.forEach { t ->
+                    val id = t.optString("id")
+                    TechNodeCard(t, techPos(t), selected == id, pulse, canStart = activeId == null && !busy,
+                        onClick = { selected = if (selected == id) null else id },
+                        onUpgrade = { research(id) })
+                }
+            }
+            val sel = selected?.let { byId[it] }
+            if (sel != null) {
+                TechPanel(sel, v, busy, message, Modifier.align(Alignment.BottomCenter), onClose = { selected = null },
+                    onSpeedup = { research(sel.optString("id"), true) }) { research(sel.optString("id")) }
+            } else {
+                CameraButtons(camera, Modifier.align(Alignment.BottomEnd).padding(10.dp))
+                Text(if (message.isNotBlank()) message else "Dotknij węzła: poziomy, efekty i wymagania.\nZłoty przycisk na kafelku od razu ulepsza.",
+                    color = if (message.isNotBlank()) Tv.Gold else Tv.Muted, fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).widthIn(max = 250.dp)
+                        .clip(RoundedCornerShape(6.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(8.dp))
+            }
         }
     }
 }
 
 @Composable
-private fun TechPanel(t: JSONObject, v: JSONObject, busy: Boolean, message: String, modifier: Modifier, onClose: () -> Unit, onResearch: () -> Unit) {
+private fun TechNodeCard(t: JSONObject, p: Offset, selected: Boolean, pulse: Float, canStart: Boolean, onClick: () -> Unit, onUpgrade: () -> Unit) {
     val status = t.optString("status")
+    val color = techColor(status)
+    val level = t.optInt("level")
+    val max = t.optInt("max", 1)
+    val locked = status == "locked"
+    Box(
+        Modifier.offset(p.x.dp, p.y.dp).size(TECH_W, TECH_H).clip(RoundedCornerShape(14.dp))
+            .background(if (locked) Color(0xFF12161C) else Tv.Card)
+            .border(if (selected) 2.5.dp else 1.5.dp, if (status == "available") color.copy(alpha = pulse) else color, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp)
+    ) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                VeGlyph(if (locked) "🔒" else t.optString("icon"), if (locked) Tv.Muted else color, 34.dp)
+                Column(Modifier.padding(start = 8.dp).weight(1f)) {
+                    Text(t.optString("name"), color = if (locked) Tv.Muted else Color.White, fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 14.sp)
+                }
+            }
+            // Pasek poziomów jak w grach strategicznych
+            Row(Modifier.fillMaxWidth().padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                val segs = max.coerceAtMost(10)
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (i in 0 until segs) {
+                        val filled = i < level * segs / max.coerceAtLeast(1)
+                        Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(2.dp))
+                            .background(if (filled) (if (level >= max) Tv.Up else Tv.Gold) else Tv.Line))
+                    }
+                }
+                Text("$level/$max", color = if (level >= max) Tv.Up else Tv.Light, fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace, modifier = Modifier.padding(start = 6.dp))
+            }
+            Text(if (status == "available" && t.optString("next_effect").isNotBlank()) t.optString("next_effect") else t.optString("effect"),
+                color = if (locked) Tv.Muted else Tv.Light, fontSize = 10.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
+            Spacer(Modifier.weight(1f))
+            when {
+                status == "active" -> {
+                    LinearProgressIndicator(progress = { t.optDouble("progress").toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)), color = Tv.Blue, trackColor = Tv.Line)
+                    Text("badanie · ${num(t.optDouble("hours_left"))} h", color = Tv.Blue, fontSize = 10.sp)
+                }
+                level >= max -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.CheckCircle, null, tint = Tv.Up, modifier = Modifier.size(14.dp))
+                    Text(" maksymalny poziom", color = Tv.Up, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+                status == "available" -> Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .background(if (canStart) Tv.Gold else Tv.Chip)
+                        .clickable(enabled = canStart, onClick = onUpgrade)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.ArrowUpward, null, tint = if (canStart) Color.Black else Tv.Muted, modifier = Modifier.size(14.dp))
+                    Text(if (t.optDouble("cost") > 0) " ${fmtCompact(t.optDouble("cost"))} $ · ${num(t.optDouble("hours"))} h" else " ulepsz · ${num(t.optDouble("hours"))} h",
+                        color = if (canStart) Color.Black else Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Lock, null, tint = Tv.Muted, modifier = Modifier.size(13.dp))
+                    Text(" wymagania", color = Tv.Muted, fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TechPanel(t: JSONObject, v: JSONObject, busy: Boolean, message: String, modifier: Modifier,
+                      onClose: () -> Unit, onSpeedup: () -> Unit, onResearch: () -> Unit) {
+    val status = t.optString("status")
+    val level = t.optInt("level")
+    val max = t.optInt("max", 1)
     val checks = t.optJSONArray("checks")
     val allOk = checks == null || (0 until checks.length()).all { checks.getJSONObject(it).optBoolean("ok") }
     Column(
-        modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(14.dp)).background(Tv.Card)
-            .border(1.dp, Tv.Line, RoundedCornerShape(14.dp)).heightIn(max = 340.dp).verticalScroll(rememberScrollState()).padding(14.dp)
+        modifier.fillMaxWidth().padding(8.dp).clip(RoundedCornerShape(16.dp)).background(Tv.Card)
+            .border(1.dp, techColor(status).copy(alpha = 0.6f), RoundedCornerShape(16.dp)).heightIn(max = 380.dp)
+            .verticalScroll(rememberScrollState()).padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(t.optString("icon"), fontSize = 22.sp)
+            VeGlyph(t.optString("icon"), techColor(status), 42.dp)
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(t.optString("name"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(t.optString("effect"), color = Tv.Gold, fontSize = 12.sp)
+                Text("Poziom $level / $max", color = Tv.Gold, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
             }
-            Text("✕", color = Tv.Muted, fontSize = 18.sp, modifier = Modifier.clickable(onClick = onClose).padding(6.dp))
+            Icon(Icons.Outlined.Close, "Zamknij", tint = Tv.Muted, modifier = Modifier.clip(CircleShape).clickable(onClick = onClose).padding(6.dp).size(20.dp))
         }
         Text(t.optString("description"), color = Tv.Light, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-        val unlocks = t.optJSONArray("unlocks")
-        if (unlocks != null && unlocks.length() > 0) {
-            Text("Odblokowuje", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
-            for (i in 0 until unlocks.length()) {
-                val u = unlocks.getJSONObject(i)
-                Text("${u.optString("icon")}  ${u.optString("name")}" + if (u.optBoolean("built")) "  · masz" else "",
-                    color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Tv.Bg).padding(8.dp)) {
+                Text("Teraz", color = Tv.Muted, fontSize = 10.sp)
+                Text(if (level > 0) t.optString("effect") else "—", color = Color.White, fontSize = 12.sp)
+            }
+            if (level < max) Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(Tv.Gold.copy(alpha = 0.1f)).padding(8.dp)) {
+                Text("Poziom ${level + 1}", color = Tv.Gold, fontSize = 10.sp)
+                Text(t.optString("next_effect"), color = Color.White, fontSize = 12.sp)
             }
         }
-        if (checks != null && checks.length() > 0 && status != "done") {
+        val unlocks = t.objects("unlocks")
+        if (unlocks.isNotEmpty()) {
+            Text("Odblokowuje zakłady", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+            unlocks.forEach { u ->
+                Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    VeGlyph(u.optString("icon"), if (u.optBoolean("built")) Tv.Up else Tv.Light, 24.dp)
+                    Text("  ${u.optString("name")}" + if (u.optBoolean("built")) " · masz" else "", color = Color.White, fontSize = 13.sp)
+                }
+            }
+        }
+        if (checks != null && checks.length() > 0 && level < max && status != "active") {
             Text("Wymagania", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
             for (i in 0 until checks.length()) {
                 val c = checks.getJSONObject(i)
+                val ok = c.optBoolean("ok")
                 Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (c.optBoolean("ok")) "✓" else "✗", color = if (c.optBoolean("ok")) Tv.Up else Tv.Down, fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.width(20.dp))
-                    Text(c.optString("label"), color = if (c.optBoolean("ok")) Tv.Light else Tv.Muted, fontSize = 13.sp)
+                    Icon(if (ok) Icons.Outlined.CheckCircle else Icons.Outlined.Cancel, null, tint = if (ok) Tv.Up else Tv.Down, modifier = Modifier.size(16.dp))
+                    Text("  " + c.optString("label"), color = if (ok) Tv.Light else Tv.Muted, fontSize = 13.sp)
                 }
             }
         }
-        when (status) {
-            "done" -> Text("Zbadane – efekt działa we wszystkich zakładach firmy.", color = Tv.Up, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
-            "active" -> Text("Trwają badania: zostało ${num(t.optDouble("hours_left"))} h gry (tempo ×${num(v.optDouble("speed", 1.0))} dzięki działowi R&D).",
-                color = Tv.Blue, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
-            else -> {
-                val other = v.opt("active")?.let { it as? String }
-                Button(
-                    onClick = onResearch, enabled = !busy && status == "available" && allOk && other == null,
-                    shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(42.dp),
-                ) {
-                    Text(when {
-                        other != null -> "Trwa inne badanie"
-                        status == "locked" -> "Najpierw spełnij wymagania"
-                        else -> "Badaj · ${fmtUsd(t.optDouble("cost"))} USD · ${t.optInt("hours")} h"
-                    }, fontWeight = FontWeight.SemiBold)
+        val other = v.opt("active") as? String
+        when {
+            status == "active" -> {
+                Text("Trwają badania: zostało ${num(t.optDouble("hours_left"))} h gry (tempo ×${num(v.optDouble("speed", 1.0))} dzięki działowi R&D).",
+                    color = Tv.Blue, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+                Button(onClick = onSpeedup, enabled = !busy, shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold),
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(44.dp)) {
+                    Icon(Icons.Outlined.Bolt, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                    Text(" Przyspiesz · ${fmtUsd(t.optDouble("speedup_cost"))} USD", color = Color.Black, fontWeight = FontWeight.SemiBold)
                 }
+            }
+            level >= max -> Text("Maksymalny poziom – efekt działa we wszystkich zakładach firmy.", color = Tv.Up, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            else -> Button(
+                onClick = onResearch, enabled = !busy && status == "available" && allOk && other == null,
+                shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(44.dp),
+            ) {
+                Text(when {
+                    other != null -> "Trwa inne badanie"
+                    status == "locked" -> "Najpierw spełnij wymagania"
+                    !allOk -> "Brakuje środków"
+                    else -> "Ulepsz do poz. ${level + 1} · ${fmtUsd(t.optDouble("cost"))} USD · ${num(t.optDouble("hours"))} h"
+                }, fontWeight = FontWeight.SemiBold, color = Color.Black)
             }
         }
         if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** Skrót drzew rozwoju na karcie firmy. */
+@Composable
+fun ResearchSummary(key: String, onOpen: () -> Unit) {
+    var view by remember(key) { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(key) {
+        while (true) {
+            view = try { Api.getObject("companies/$key/tech", auth = true) } catch (_: Exception) { view }
+            delay(5000)
+        }
+    }
+    val v = view ?: return
+    val trees = v.objects("trees")
+    val activeId = v.opt("active") as? String
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Text("Drzewa rozwoju", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text("Branża: ${v.optString("sector")} · każda branża ma własne drzewo.", color = Tv.Muted, fontSize = 11.sp,
+            modifier = Modifier.padding(bottom = 6.dp))
+        trees.forEach { t ->
+            val (got, max) = treeProgress(t)
+            val available = t.objects("nodes").count { it.optString("status") == "available" }
+            val active = activeId?.let { id -> t.objects("nodes").firstOrNull { it.optString("id") == id } }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Bg)
+                    .clickable(onClick = onOpen).padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VeGlyph(t.optString("icon"), Tv.Gold, 36.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    Text(t.optString("name"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    LinearProgressIndicator(progress = { if (max > 0) got.toFloat() / max else 0f },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
+                        color = Tv.Gold, trackColor = Tv.Line)
+                    Text(when {
+                        active != null -> "Badanie: ${active.optString("name")} · ${num(active.optDouble("hours_left"))} h"
+                        available > 0 -> "$available ulepszeń dostępnych"
+                        else -> "$got / $max poziomów"
+                    }, color = if (active != null) Tv.Blue else if (available > 0) Tv.Gold else Tv.Muted, fontSize = 11.sp)
+                }
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Tv.Muted)
+            }
+        }
     }
 }
 
@@ -711,8 +909,8 @@ private fun NodePanel(
     val upgradeCost = buildCost * 0.8 * level
     TvCard(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(f.optString("icon", "■"), fontSize = 22.sp)
-            Spacer(Modifier.width(8.dp))
+            VeGlyph(f.optString("icon"), Tv.Gold, 40.dp)
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(f.optString("name"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text("Poziom $level/5 • ${f.optString("description")}", color = Tv.Muted, fontSize = 10.sp, maxLines = 2)
@@ -814,7 +1012,7 @@ private fun BuildList(data: GraphData, v: JSONObject, busy: Boolean, onTree: () 
                 val cost = f.optString("build_cost").toDoubleOrNull() ?: 0.0
                 TvCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(f.optString("icon"), fontSize = 22.sp)
+                        VeGlyph(f.optString("icon"), if (locked.optString(f.optString("id")).isNotEmpty()) Tv.Muted else Tv.Gold, 40.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(f.optString("name"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -824,7 +1022,7 @@ private fun BuildList(data: GraphData, v: JSONObject, busy: Boolean, onTree: () 
                         val lockedBy = locked.optString(f.optString("id"))
                         if (lockedBy.isNotEmpty()) {
                             Column(horizontalAlignment = Alignment.End, modifier = Modifier.clickable(onClick = onTree)) {
-                                Text("🔒", fontSize = 16.sp)
+                                Icon(Icons.Outlined.Lock, null, tint = Tv.Gold, modifier = Modifier.size(18.dp))
                                 Text(lockedBy, color = Tv.Gold, fontSize = 10.sp, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.End,
                                     modifier = Modifier.widthIn(max = 96.dp))
                             }

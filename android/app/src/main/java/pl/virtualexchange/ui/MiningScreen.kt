@@ -13,6 +13,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -60,6 +64,10 @@ private fun tempColor(t: Double): Color = when {
     else -> Tv.Down
 }
 
+/** Temperatura rdzenia karty: otoczenie farmy + ciepło z poboru mocy, zużyta karta grzeje się mocniej. */
+private fun cardTemp(farm: Double, watts: Double, condition: Double, running: Boolean): Double =
+    if (!running) farm else (farm + 8 + watts * 0.07 + (100 - condition) * 0.06).coerceAtMost(105.0)
+
 private fun hashText(v: Double, unit: String) = when {
     v >= 1_000_000 -> n1(v / 1_000_000) + " E" + unit.drop(1)
     v >= 10_000 -> n1(v / 1000) + " k" + unit
@@ -79,6 +87,7 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<Int?>(null) }
     var message by remember { mutableStateOf("") }
+    var arcade by remember { mutableStateOf(false) }
 
     suspend fun reload() {
         try {
@@ -126,6 +135,16 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
     val devices = v.optJSONArray("devices").objs()
     val coins = v.optJSONArray("coins").objs()
     val loc = v.optJSONObject("location") ?: JSONObject()
+    if (arcade) {
+        val gpuList = devices.filter { it.optString("kind") == "gpu" && it.optInt("rig") != 0 && !it.optBoolean("broken") }
+        GpuArcade(
+            cards = gpuList.map { it.optString("name").removePrefix("Nerovia ") },
+            megahash = gpuList.sumOf { it.optDouble("unit_hash") },
+            watts = gpuList.sumOf { it.optDouble("unit_watts") },
+            onClose = { arcade = false },
+        )
+        return
+    }
 
     Column(Modifier.fillMaxSize().background(Tv.Bg)) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -142,7 +161,8 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
             }
             when (tab) {
                 0 -> farmItems(this, v, devices, coins, onDevice = { detail = it }, onShop = { tab = 1 },
-                    onInstall = { gpu, rig -> act("install", JSONObject().put("device", gpu).put("rig", rig), "Karta zamontowana.") })
+                    onInstall = { gpu, rig -> act("install", JSONObject().put("device", gpu).put("rig", rig), "Karta zamontowana.") },
+                    onSecret = { arcade = true })
                 1 -> shopItems(this, v, coins, loc, busy) { model -> act("buy", JSONObject().put("model", model), "Kupiono sprzęt.") }
                 2 -> networkItems(this, coins, busy, onMode = { coin, mode -> act("pool", JSONObject().put("coin", coin).put("mode", mode)) },
                     onTrade = onTrade)
@@ -242,7 +262,7 @@ private fun Alert(text: String, action: String?, busy: Boolean, onAction: () -> 
 
 private fun farmItems(
     scope: androidx.compose.foundation.lazy.LazyListScope, v: JSONObject, devices: List<JSONObject>, coins: List<JSONObject>,
-    onDevice: (Int) -> Unit, onShop: () -> Unit, onInstall: (Int, Int) -> Unit,
+    onDevice: (Int) -> Unit, onShop: () -> Unit, onInstall: (Int, Int) -> Unit, onSecret: () -> Unit = {},
 ) = with(scope) {
     val units = devices.filter { it.optBoolean("installed") }
     val loc = v.optJSONObject("location") ?: JSONObject()
@@ -251,6 +271,10 @@ private fun farmItems(
     item {
         Text("Miejsca: ${loc.optInt("used_slots")} / ${loc.optInt("slots")} · ${loc.optString("cooling_name")}",
             color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+    }
+    val gpus = devices.filter { it.optString("kind") == "gpu" && it.optInt("rig") != 0 }
+    if (gpus.isNotEmpty() || devices.any { it.optString("kind") == "asic" }) {
+        item { GpuPowerCard(devices, temp, running, onSecret) }
     }
     if (units.isEmpty()) {
         item {
@@ -382,8 +406,14 @@ private fun GpuTile(card: JSONObject, temp: Double, running: Boolean, modifier: 
         }
         Text(card.optString("name").removePrefix("Nerovia "), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, modifier = Modifier.padding(top = 4.dp))
-        Text(if (broken) "AWARIA" else n1(card.optDouble("unit_hash")) + " MH/s", color = if (broken) Tv.Down else Tv.Muted, fontSize = 10.sp,
-            fontFamily = Mono, maxLines = 1)
+        val watts = card.optDouble("unit_watts")
+        val core = cardTemp(temp, watts, cond, spin)
+        Text(if (broken) "AWARIA" else n1(card.optDouble("unit_hash")) + " MH/s", color = if (broken) Tv.Down else if (spin) Tv.Up else Tv.Muted,
+            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono, maxLines = 1)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("${watts.toInt()} W", color = Tv.Gold, fontSize = 9.sp, fontFamily = Mono, maxLines = 1)
+            Text("${core.toInt()}°C", color = tempColor(core), fontSize = 9.sp, fontFamily = Mono, maxLines = 1)
+        }
         Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Tv.Chip)) {
             Box(Modifier.fillMaxHeight().fillMaxWidth((cond / 100).toFloat().coerceIn(0f, 1f))
                 .background(if (cond > 60) Tv.Up else if (cond > 30) Tv.Gold else Tv.Down))
@@ -394,7 +424,7 @@ private fun GpuTile(card: JSONObject, temp: Double, running: Boolean, modifier: 
 @Composable
 private fun EmptySlot(modifier: Modifier, onClick: () -> Unit) {
     Box(
-        modifier.height(82.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
+        modifier.height(104.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -711,5 +741,67 @@ private fun DeviceSheet(
             if (kind != "rig") Text("Serwis (czyszczenie, pasta, wentylatory) podnosi stan o 15 pkt. Poniżej 25% rośnie ryzyko awarii.",
                 color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp))
         }
+    }
+}
+
+
+/**
+ * Moc obliczeniowa farmy: suma MH/s kart, TH/s ASIC-ów, pobór, sprawność i każda karta z osobna.
+ */
+@Composable
+private fun GpuPowerCard(devices: List<JSONObject>, temp: Double, running: Boolean, onSecret: () -> Unit) {
+    val gpus = devices.filter { it.optString("kind") == "gpu" && it.optInt("rig") != 0 }
+    val asics = devices.filter { it.optString("kind") == "asic" && it.optBoolean("installed") }
+    val mh = gpus.sumOf { it.optDouble("unit_hash") }
+    val gpuW = gpus.sumOf { it.optDouble("unit_watts") }
+    val th = asics.sumOf { it.optDouble("unit_hash") }
+    val asicW = asics.sumOf { it.optDouble("unit_watts") }
+    var taps by remember { mutableIntStateOf(0) }
+    val best = gpus.maxOfOrNull { it.optDouble("unit_hash") }?.coerceAtLeast(1.0) ?: 1.0
+    Column(
+        Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFF15202B), Tv.Card)))
+            .border(1.dp, Tv.Line, RoundedCornerShape(12.dp)).padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Memory, null, tint = Tv.Gold, modifier = Modifier.size(20.dp)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    taps++
+                    if (taps >= 7 && gpus.any { !it.optBoolean("broken") }) { taps = 0; onSecret() }
+                })
+            Text("  Moc obliczeniowa", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (running) "pracuje" else "stoi", color = if (running) Tv.Up else Tv.Down, fontSize = 11.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PowerStat("Karty GPU", hashText(mh, "MH/s"), "${gpus.size} szt.", Tv.Up, Modifier.weight(1f))
+            PowerStat("Pobór", "${n0(gpuW + asicW)} W", if (gpuW > 0) "${n1(mh / gpuW)} MH/J" else "—", Tv.Gold, Modifier.weight(1f))
+            if (asics.isNotEmpty()) PowerStat("ASIC", hashText(th, "TH/s"), "${asics.size} szt.", Tv.Blue, Modifier.weight(1f))
+            else PowerStat("Temp. farmy", "${temp.toInt()}°C", "otoczenie", tempColor(temp), Modifier.weight(1f))
+        }
+        gpus.sortedByDescending { it.optDouble("unit_hash") }.forEach { g ->
+            val h = g.optDouble("unit_hash")
+            val w = g.optDouble("unit_watts")
+            val core = cardTemp(temp, w, g.optDouble("condition", 100.0), running && !g.optBoolean("broken"))
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(g.optString("name").removePrefix("Nerovia "), color = Tv.Light, fontSize = 11.sp, maxLines = 1,
+                    modifier = Modifier.width(78.dp))
+                Box(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Tv.Chip)) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth((h / best).toFloat().coerceIn(0f, 1f))
+                        .background(Brush.horizontalGradient(listOf(Tv.Up.copy(alpha = 0.6f), Tv.Up))))
+                }
+                Text(" ${n1(h)} MH/s", color = Color.White, fontSize = 10.sp, fontFamily = Mono, modifier = Modifier.width(76.dp), textAlign = TextAlign.End)
+                Text("${w.toInt()} W", color = Tv.Gold, fontSize = 10.sp, fontFamily = Mono, modifier = Modifier.width(44.dp), textAlign = TextAlign.End)
+                Text("${core.toInt()}°", color = tempColor(core), fontSize = 10.sp, fontFamily = Mono, modifier = Modifier.width(32.dp), textAlign = TextAlign.End)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PowerStat(label: String, value: String, sub: String, color: Color, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(8.dp)).background(Tv.Bg.copy(alpha = 0.6f)).padding(8.dp)) {
+        Text(label, color = Tv.Muted, fontSize = 10.sp, maxLines = 1)
+        Text(value, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono, maxLines = 1)
+        Text(sub, color = Tv.Muted, fontSize = 10.sp, maxLines = 1)
     }
 }

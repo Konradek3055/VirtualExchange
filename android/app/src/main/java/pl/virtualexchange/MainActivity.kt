@@ -23,6 +23,13 @@ import androidx.compose.ui.Modifier
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pl.virtualexchange.data.Api
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import pl.virtualexchange.ui.FirstLaunchIntro
+import pl.virtualexchange.ui.IntroPrefs
+import pl.virtualexchange.ui.QuickSplash
 import pl.virtualexchange.ui.InstrumentScreen
 import pl.virtualexchange.ui.MiningScreen
 import pl.virtualexchange.ui.Store
@@ -43,7 +50,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(applicationContext)
-        setContent { VeTheme { ExchangeApp() } }
+        val firstLaunch = !IntroPrefs.seen(applicationContext)
+        setContent {
+            VeTheme {
+                var intro by remember { mutableStateOf(if (firstLaunch) 2 else 1) }
+                Box(Modifier.fillMaxSize().background(Tv.Bg)) {
+                    ExchangeApp()
+                    AnimatedVisibility(intro != 0, enter = EnterTransition.None, exit = fadeOut(tween(350))) {
+                        if (intro == 2 || (intro == 0 && firstLaunch)) FirstLaunchIntro {
+                            IntroPrefs.markSeen(applicationContext); intro = 0
+                        } else QuickSplash { intro = 0 }
+                    }
+                }
+            }
+        }
     }
 }
 

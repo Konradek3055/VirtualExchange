@@ -129,4 +129,23 @@ class ScreenShots {
         rule.onNodeWithText("Drzewo").performClick()
         repeat(15) { tick() }
     }) { ProductionScreen(s, company) {} } }
+
+    @Test fun techTreeManagement() { val s = store(); shot("10-drzewo-zarzadzanie", settleMs = 3500, before = {
+        rule.onNodeWithText("Zarządzanie").performClick()
+        repeat(15) { tick() }
+    }) { ProductionScreen(s, company, 1) {} } }
+
+    @Test fun introFirst() { shot("11-intro-pierwsze", settleMs = 6800) { pl.virtualexchange.ui.FirstLaunchIntro {} } }
+
+    @Test fun introQuick() { shot("12-intro-krotkie", settleMs = 640) { pl.virtualexchange.ui.QuickSplash {} } }
+
+    @Test fun arcadeDemo() { shot("13-gpu-demo", settleMs = 800, before = {
+        rule.onNodeWithText("Demo graficzne").performClick()
+        repeat(75) { tick() }
+    }) { pl.virtualexchange.ui.GpuArcade(listOf("NX 3070", "NX 3070", "NX 4090"), 321.0, 790.0) {} } }
+
+    @Test fun arcadeGame() { shot("14-gpu-gra", settleMs = 800, before = {
+        rule.onNodeWithText("Candle Flyer").performClick()
+        repeat(4) { tick() }
+    }) { pl.virtualexchange.ui.GpuArcade(listOf("NX 4090"), 135.0, 320.0) {} } }
 }

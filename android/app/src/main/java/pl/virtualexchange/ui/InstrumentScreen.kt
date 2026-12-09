@@ -330,8 +330,8 @@ private fun InfoPanel(store: Store, asset: JSONObject?, stat: JSONObject?, f: JS
                     modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
                 facilities.forEach { n ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(n.optString("icon"), fontSize = 16.sp, modifier = Modifier.width(26.dp))
-                        Column(Modifier.weight(1f)) {
+                        VeGlyph(n.optString("icon"), Tv.Gold, 30.dp)
+                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
                             Text(n.optString("name") + "  poz. ${n.optInt("level")}", color = Tv.Light, fontSize = 13.sp)
                             val status = n.optString("status")
                             if (status.isNotBlank()) Text(status, color = Tv.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

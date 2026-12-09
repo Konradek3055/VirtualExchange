@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,6 +46,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
     var busyCompany by remember { mutableStateOf("") }
     var busyPrivateAction by remember { mutableStateOf("") }
     var productionKey by remember { mutableStateOf<String?>(null) }
+    var productionTab by remember { mutableIntStateOf(0) }
     val companies = store.assets.filter { !it.isNull("creator_id") }
     val mine = companies.filter { it.optInt("creator_id", -1) == store.userId }
     val privateLimitReached = mine.size + privateCompanies.size >= 5
@@ -100,7 +103,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
     }
 
     productionKey?.let { key ->
-        ProductionScreen(store, key) { productionKey = null }
+        ProductionScreen(store, key, productionTab) { productionKey = null; productionTab = 0 }
         return
     }
 
@@ -269,6 +272,8 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                         onWithdraw = {},
                         onStaff = { action, count -> runCompanyAction(businessId, "staff", JSONObject().put("action", action).put("count", count), "Zaktualizowano zatrudnienie.") },
                         allowDividends = false,
+                        researchKey = businessId,
+                        onOpenTree = { productionTab = 1; productionKey = businessId },
                     )
                 }
             }
@@ -304,6 +309,8 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                         onFund = { amount -> runCompanyAction(ticker, "capital", JSONObject().put("amount", amount), "Zasilono kasę spółki " + ticker + ".") },
                         onWithdraw = { amount -> runCompanyAction(ticker, "dividend", JSONObject().put("amount", amount), "Wypłacono środki ze spółki " + ticker + ".") },
                         onStaff = { action, count -> runCompanyAction(ticker, "staff", JSONObject().put("action", action).put("count", count), "Zaktualizowano zatrudnienie w " + ticker + ".") },
+                        researchKey = if (Api.offline) ticker else null,
+                        onOpenTree = { productionTab = 1; productionKey = ticker },
                     )
                 }
             }
@@ -425,6 +432,8 @@ private fun CompanyDevelopmentCard(
     onWithdraw: (String) -> Unit,
     onStaff: (String, Int) -> Unit,
     allowDividends: Boolean = true,
+    researchKey: String? = null,
+    onOpenTree: () -> Unit = {},
 ) {
     val next = state.optJSONObject("next_costs")
     val maxLevel = state.optInt("max_level", 10)
@@ -526,6 +535,9 @@ private fun CompanyDevelopmentCard(
                 Text("Zatrudnij +1", color = Color(0xFF181A20), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+        if (researchKey != null && Api.offline) {
+            ResearchSummary(researchKey, onOpenTree)
+        } else {
         Row(
             Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 3.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -579,6 +591,7 @@ private fun CompanyDevelopmentCard(
                 next?.optLong(key, 500L) ?: 500L, maxLevel, busy, cash,
                 upgradesObj?.optJSONObject(key), onUpgrade,
             )
+        }
         }
         Text(if (allowDividends)
             "Firma działa w symulacji godzinowej. Rozwój wpływa na produktywność, popyt, jakość produktu i koszty. Dywidenda trafia proporcjonalnie do aktualnych akcjonariuszy, a kurs wynika z dopasowanych zleceń."
@@ -849,12 +862,12 @@ private fun ProductionEntry(onOpen: () -> Unit) {
             .clickable(onClick = onOpen).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("⚙", fontSize = 22.sp)
+        VeGlyph("🏭", Tv.Blue, 40.dp)
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text("Produkcja i łańcuch dostaw", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text("Buduj zakłady, łącz je, kupuj surowce i sprzedawaj w sklepach. Kopanie VXC.",
                 color = Tv.Muted, fontSize = 11.sp)
         }
-        Text("→", color = Tv.Blue, fontSize = 20.sp)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Tv.Blue)
     }
 }
