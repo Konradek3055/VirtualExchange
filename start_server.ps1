@@ -14,21 +14,36 @@ $env:VE_ECONOMY_ENABLED = "1"
 $env:VE_ECONOMY_AUTO_BOOTSTRAP = "1"
 $env:VE_ECONOMY_AUTOTICK_SECONDS = "15"
 
+# Wybór prawdziwego adresu IPv4 w sieci lokalnej (pomija vEthernet, WSL, Tailscale i link-local)
 $lanIp = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
-    $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" -and $_.PrefixOrigin -ne "WellKnown"
+    $_.InterfaceAlias -notlike "*vEthernet*" -and
+    $_.InterfaceAlias -notlike "*WSL*" -and
+    $_.InterfaceAlias -notlike "*Tailscale*" -and
+    $_.IPAddress -notlike "127.*" -and
+    $_.IPAddress -notlike "169.254.*" -and
+    $_.PrefixOrigin -ne "WellKnown"
+} | Sort-Object InterfaceMetric | Select-Object -First 1 -ExpandProperty IPAddress)
+
+# Opcjonalnie pobiera też adres Tailscale (przydatne poza domem)
+$tailscaleIp = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+    $_.InterfaceAlias -like "*Tailscale*"
 } | Select-Object -First 1 -ExpandProperty IPAddress)
 
 Write-Host ""
 Write-Host "====================================================" -ForegroundColor Green
 Write-Host "  VirtualExchange Local Server (Live Bots + Economy)" -ForegroundColor Green
 Write-Host "====================================================" -ForegroundColor Green
-Write-Host "  Emulator Android : http://10.0.2.2:8000/" -ForegroundColor Yellow
+Write-Host "  Emulator Android : http://10.0.2" -ForegroundColor Yellow
 if ($lanIp) {
     Write-Host "  Telefon (Wi-Fi)  : http://$lanIp`:8000/" -ForegroundColor Yellow
 }
-Write-Host "  API Docs         : http://127.0.0.1:8000/docs" -ForegroundColor Cyan
+if ($tailscaleIp) {
+    Write-Host "  Tailscale (VPN)  : http://$tailscaleIp`:8000/" -ForegroundColor Magenta
+}
+Write-Host "  API Docs         : http://127.0.0" -ForegroundColor Cyan
 Write-Host "  Klucz demo       : demo-token" -ForegroundColor Gray
 Write-Host "====================================================" -ForegroundColor Green
 Write-Host ""
 
 & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+
