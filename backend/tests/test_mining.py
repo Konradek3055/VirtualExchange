@@ -134,18 +134,19 @@ def test_pool_rewards_are_proportional_and_conserve_coins(client):
 
 
 def test_difficulty_rises_when_players_add_hash(client):
-    with connect() as db:
-        pass
     _farm(client, "duza_farma", cards=16, usd="200000", location="warehouse")
-    start = None
+    mining.step(5.0)
+    # Mała sieć (1000 MH/s), żeby moc gracza (~1000 MH/s) była wyraźnie widoczna ponad losowością bloków.
+    with connect() as db:
+        st = json.loads(db.execute("SELECT state FROM mining_networks WHERE symbol='VXC'").fetchone()["state"])
+        st.update(npc_hash=1000.0, difficulty_hash=1000.0, window_blocks=0, window_minutes=0.0)
+        db.execute("UPDATE mining_networks SET state=? WHERE symbol='VXC'", (json.dumps(st),))
+        db.commit()
     for _ in range(400):
         mining.step(5.0)
-        if start is None:
-            with connect() as db:
-                start = json.loads(db.execute("SELECT state FROM mining_networks WHERE symbol='VXC'").fetchone()["state"])["difficulty_hash"]
     with connect() as db:
         end = json.loads(db.execute("SELECT state FROM mining_networks WHERE symbol='VXC'").fetchone()["state"])["difficulty_hash"]
-    assert end > start
+    assert end > 1400.0
 
 
 def test_banned_player_does_not_mine(client):
