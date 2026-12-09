@@ -65,6 +65,10 @@ private fun tempColor(t: Double): Color = when {
 }
 
 /** Temperatura rdzenia karty: otoczenie farmy + ciepło z poboru mocy, zużyta karta grzeje się mocniej. */
+/** Temperatura z serwera (model cieplny w kroku symulacji), a gdy jej brak – szacunek po stronie telefonu. */
+private fun deviceTemp(d: JSONObject, farm: Double, watts: Double, condition: Double, running: Boolean): Double =
+    if (d.has("temp")) d.optDouble("temp", farm) else cardTemp(farm, watts, condition, running)
+
 private fun cardTemp(farm: Double, watts: Double, condition: Double, running: Boolean): Double =
     if (!running) farm else (farm + 4 + watts * 0.035 + (100 - condition) * 0.05).coerceAtMost(105.0)
 
@@ -407,7 +411,7 @@ private fun GpuTile(card: JSONObject, temp: Double, running: Boolean, modifier: 
         Text(card.optString("name").removePrefix("Nerovia "), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, modifier = Modifier.padding(top = 4.dp))
         val watts = card.optDouble("unit_watts")
-        val core = cardTemp(temp, watts, cond, spin)
+        val core = deviceTemp(card, temp, watts, cond, spin)
         Text(if (broken) "AWARIA" else n1(card.optDouble("unit_hash")) + " MH/s", color = if (broken) Tv.Down else if (spin) Tv.Up else Tv.Muted,
             fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono, maxLines = 1)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -753,6 +757,7 @@ private fun GpuPowerCard(devices: List<JSONObject>, temp: Double, running: Boole
     val gpus = devices.filter { it.optString("kind") == "gpu" && it.optInt("rig") != 0 }
     val asics = devices.filter { it.optString("kind") == "asic" && it.optBoolean("installed") }
     val mh = gpus.sumOf { it.optDouble("unit_hash") }
+    val rated = gpus.sumOf { it.optDouble("rated_hash", it.optDouble("unit_hash")) }
     val gpuW = gpus.sumOf { it.optDouble("unit_watts") }
     val th = asics.sumOf { it.optDouble("unit_hash") }
     val asicW = asics.sumOf { it.optDouble("unit_watts") }
@@ -773,7 +778,8 @@ private fun GpuPowerCard(devices: List<JSONObject>, temp: Double, running: Boole
             Text(if (running) "pracuje" else "stoi", color = if (running) Tv.Up else Tv.Down, fontSize = 11.sp)
         }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PowerStat("Karty GPU", hashText(mh, "MH/s"), "${gpus.size} szt.", Tv.Up, Modifier.weight(1f))
+            PowerStat("Aktywna moc", hashText(mh, "MH/s"), if (rated > mh + 0.05) "z ${hashText(rated, "MH/s")}" else "${gpus.size} kart",
+                if (mh > 0) Tv.Up else Tv.Down, Modifier.weight(1f))
             PowerStat("Pobór", "${n0(gpuW + asicW)} W", if (gpuW > 0) "${n1(mh / gpuW)} MH/J" else "—", Tv.Gold, Modifier.weight(1f))
             if (asics.isNotEmpty()) PowerStat("ASIC", hashText(th, "TH/s"), "${asics.size} szt.", Tv.Blue, Modifier.weight(1f))
             else PowerStat("Temp. farmy", "${temp.toInt()}°C", "otoczenie", tempColor(temp), Modifier.weight(1f))
@@ -781,7 +787,7 @@ private fun GpuPowerCard(devices: List<JSONObject>, temp: Double, running: Boole
         gpus.sortedByDescending { it.optDouble("unit_hash") }.forEach { g ->
             val h = g.optDouble("unit_hash")
             val w = g.optDouble("unit_watts")
-            val core = cardTemp(temp, w, g.optDouble("condition", 100.0), running && !g.optBoolean("broken"))
+            val core = deviceTemp(g, temp, w, g.optDouble("condition", 100.0), running && !g.optBoolean("broken"))
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(g.optString("name").removePrefix("Nerovia "), color = Tv.Light, fontSize = 11.sp, maxLines = 1,
                     modifier = Modifier.width(78.dp))

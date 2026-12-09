@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal as D
 
 from app import mining
@@ -68,3 +69,91 @@ def test_leaderboard_and_server_info(client):
     assert board[0]["username"] == "ranking1"
     info = client.get("/server/info").json()
     assert info["players"] >= 1
+
+
+def _farm(client, name, cards=4, usd="80000", model="nx3070", location="garage"):
+    acc = _account(client, name)
+    h = {"X-API-Key": acc["api_key"]}
+    with connect() as db:
+        set_balance(db, acc["id"], "USD", D(usd), D("0"))
+        db.commit()
+    if location != "room":
+        assert client.post("/mining/location", json={"location": location}, headers=h).status_code == 200
+    rigs = (cards + 5) // 6
+    for _ in range(rigs):
+        assert client.post("/mining/buy", json={"model": "rig6p"}, headers=h).status_code == 200
+    assert client.post("/mining/buy", json={"model": model, "qty": cards}, headers=h).status_code == 200
+    return acc, h
+
+
+def _vxc(client, h):
+    return next(c for c in client.get("/mining", headers=h).json()["coins"] if c["symbol"] == "VXC")
+
+
+def test_stopped_farm_reports_no_active_power(client):
+    acc = _account(client, "bezpiecznik")
+    h = {"X-API-Key": acc["api_key"]}
+    with connect() as db:
+        set_balance(db, acc["id"], "USD", D("20000"), D("0"))
+        db.commit()
+    client.post("/mining/buy", json={"model": "hf_s19"}, headers=h)          # 3,25 kW w pokoju z przyłączem 1,8 kW
+    mining.step(5.0)
+    v = client.get("/mining", headers=h).json()
+    assert v["tripped"] and v["status"] == "Wybity bezpiecznik" and not v["running"]
+    btc = next(c for c in v["coins"] if c["symbol"] == "BTC")
+    assert btc["player_hash"] == 0 and btc["installed_hash"] > 0
+    assert v["hour_revenue"] == 0 and v["location"]["power_kw"] == 0
+    assert all(d["unit_hash"] == 0 for d in v["devices"])
+
+
+def test_no_money_for_power_stops_mining_and_charges_nothing(client):
+    acc, h = _farm(client, "bankrut", cards=2, usd="4000")
+    with connect() as db:
+        set_balance(db, acc["id"], "USD", D("0"), D("0"))
+        db.commit()
+    for _ in range(3):
+        mining.step(5.0)
+    v = client.get("/mining", headers=h).json()
+    assert v["no_power"] and _vxc(client, h)["player_hash"] == 0
+    with connect() as db:
+        assert get_balance(db, acc["id"], "USD")[0] == 0 and get_balance(db, acc["id"], "VXC")[0] == 0
+
+
+def test_pool_rewards_are_proportional_and_conserve_coins(client):
+    a, ha = _farm(client, "pula_a", cards=2)
+    b, hb = _farm(client, "pula_b", cards=4)
+    for _ in range(240):
+        mining.step(5.0)
+    with connect() as db:
+        ma = float(get_balance(db, a["id"], "VXC")[0])
+        mb = float(get_balance(db, b["id"], "VXC")[0])
+        net = json.loads(db.execute("SELECT state FROM mining_networks WHERE symbol='VXC'").fetchone()["state"])
+    assert ma > 0 and 1.7 < mb / ma < 2.3            # 2× więcej kart → ~2× więcej monet
+    # Emisja nie przekracza nagród za znalezione bloki.
+    assert net["minted"] <= net["height"] * 0.04 + 1e-6
+
+
+def test_difficulty_rises_when_players_add_hash(client):
+    with connect() as db:
+        pass
+    _farm(client, "duza_farma", cards=16, usd="200000", location="warehouse")
+    start = None
+    for _ in range(400):
+        mining.step(5.0)
+        if start is None:
+            with connect() as db:
+                start = json.loads(db.execute("SELECT state FROM mining_networks WHERE symbol='VXC'").fetchone()["state"])["difficulty_hash"]
+    with connect() as db:
+        end = json.loads(db.execute("SELECT state FROM mining_networks WHERE symbol='VXC'").fetchone()["state"])["difficulty_hash"]
+    assert end > start
+
+
+def test_banned_player_does_not_mine(client):
+    acc, h = _farm(client, "zbanowany", cards=2)
+    with connect() as db:
+        db.execute("UPDATE accounts SET banned=1 WHERE id=?", (acc["id"],))
+        db.commit()
+    for _ in range(60):
+        mining.step(5.0)
+    with connect() as db:
+        assert get_balance(db, acc["id"], "VXC")[0] == 0

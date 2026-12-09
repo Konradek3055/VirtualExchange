@@ -364,6 +364,21 @@ def _farm_hour(db, account_id: int, farm: dict, hours: float, now_min: float, po
     hashes: dict[str, float] = {}
     for u in active:
         hashes[u["coin"]] = hashes.get(u["coin"], 0.0) + u["hash"] * thr
+    # Model cieplny po stronie serwera: każda pracująca karta/ASIC grzeje się ponad temperaturę farmy.
+    running_ids = set()
+    for u in active:
+        dev = u["device"]
+        mode = dev.get("mode", "std")
+        parts = [c for c in _gpus_on(farm, dev["id"]) if not c.get("broken")] if HW[dev["model"]]["kind"] == "rig" else [dev]
+        for d in parts:
+            running_ids.add(d["id"])
+            watts = HW[d["model"]]["watts"] * MODE_WATTS.get(mode, 1.0)
+            d["temp"] = round(min(105.0, farm["temperature"] + 4.0 + watts * 0.035 + (100.0 - d["condition"]) * 0.05), 1)
+    for d in farm["devices"]:
+        if d["id"] not in running_ids:
+            d["temp"] = round(farm["temperature"], 1)
+    farm["active_hash"] = hashes
+    farm["active_kw"] = active_heat
     return hashes
 
 
@@ -380,7 +395,9 @@ def step(game_minutes: float) -> None:
         power_acc = _system_account(db, POWER_ACCOUNT)
         miners = _system_account(db, MINERS_ACCOUNT)
         nets = _networks(db)
-        farms = {r["account_id"]: json.loads(r["state"]) for r in db.execute("SELECT account_id,state FROM mining_farms")}
+        # Zablokowane konta nie kopią (ich farmy stoją, nie płacą i nie dostają nagród).
+        farms = {r["account_id"]: json.loads(r["state"]) for r in db.execute(
+            "SELECT f.account_id, f.state FROM mining_farms f JOIN accounts a ON a.id=f.account_id WHERE a.banned=0")}
         player_hash: dict[int, dict[str, float]] = {}
         for acc, farm in farms.items():
             if not farm["devices"]:
@@ -441,6 +458,7 @@ def step(game_minutes: float) -> None:
                 got = _mint(db, acc, sym, amt)
                 if got > 0:
                     f = farms[acc]
+                    f.setdefault("last_mined", {})[sym] = f.get("last_mined", {}).get(sym, 0.0) + got
                     f["mined_total"][sym] = f["mined_total"].get(sym, 0.0) + got
                     mined_usd[acc] = mined_usd.get(acc, 0.0) + got * price
                     net["minted"] += got
@@ -452,9 +470,12 @@ def step(game_minutes: float) -> None:
                 continue
             usd = mined_usd.get(acc, 0.0)
             farm["mined_usd_total"] += usd
+            farm["hour_acc"]["mined"] = farm["hour_acc"].get("mined", 0.0) + usd
             farm["hour_acc"]["revenue"] = farm["hour_acc"].get("revenue", 0.0) + usd
             farm["hour_minutes"] += game_minutes
             if farm["hour_minutes"] >= 60.0:
+                farm["last_hour_mined"] = farm.get("last_mined", {})
+                farm["last_mined"] = {}
                 farm["history"].append({"t": _time_label(now_min), "revenue": farm["hour_acc"].get("revenue", 0.0),
                                         "cost": farm["hour_acc"].get("cost", 0.0), "temp": farm["temperature"]})
                 del farm["history"][:-48]
@@ -485,6 +506,16 @@ def _miners_sell() -> None:
 
 # ---------------------------------------------------------------- widok i akcje gracza
 
+def active_miners(db) -> int:
+    """Gracze, których sprzęt faktycznie kopał w ostatnim kroku (nie samo posiadanie rekordu farmy)."""
+    n = 0
+    for r in db.execute("SELECT f.state FROM mining_farms f JOIN accounts a ON a.id=f.account_id WHERE a.banned=0"):
+        st = json.loads(r["state"])
+        if any(v > 0 for v in st.get("active_hash", {}).values()) and not st.get("tripped") and not st.get("no_power"):
+            n += 1
+    return n
+
+
 def _resale(d: dict) -> float:
     return round(HW[d["model"]]["price"] * 0.5 * (0.2 if d.get("broken") else d["condition"] / 100.0), 2)
 
@@ -507,10 +538,13 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
     loc = _loc(farm)
     units = _units(farm)
     thr = _throttle(farm["temperature"])
-    power_kw = 0.0 if farm["tripped"] or farm["no_power"] else sum(u["watts"] for u in units) / 1000.0
-    my_hash: dict[str, float] = {}
+    stopped = farm["tripped"] or farm["no_power"]
+    # Moc zainstalowana (co sprzęt potrafi) vs aktywna (co serwer faktycznie policzył w ostatnim kroku).
+    installed_hash: dict[str, float] = {}
     for u in units:
-        my_hash[u["coin"]] = my_hash.get(u["coin"], 0.0) + u["hash"] * thr
+        installed_hash[u["coin"]] = installed_hash.get(u["coin"], 0.0) + u["hash"]
+    my_hash: dict[str, float] = {} if stopped else dict(farm.get("active_hash", {}))
+    power_kw = 0.0 if stopped else float(farm.get("active_kw", 0.0))
     coins = []
     hour_revenue = 0.0
     for c in COINS:
@@ -525,7 +559,9 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         coins.append(dict(symbol=c["symbol"], name=c["name"], algo=c["algo"], unit=c["unit"], price=price,
                           block_minutes=c["block_minutes"], reward=net["reward"], height=net["height"],
                           next_halving=c["halving"] - net["height"] % c["halving"], network_hash=total,
-                          npc_hash=net["npc_hash"], player_hash=mine, company_hash=max(0.0, net.get("player_hash", 0.0) - mine),
+                          npc_hash=net["npc_hash"], player_hash=mine, installed_hash=installed_hash.get(c["symbol"], 0.0),
+                          last_hour_mined=farm.get("last_hour_mined", {}).get(c["symbol"], 0.0),
+                          company_hash=max(0.0, net.get("player_hash", 0.0) - mine),
                           others_label="Inni gracze",
                           difficulty_hash=net["difficulty_hash"], usd_per_unit_day=per_unit_day,
                           mode=farm["pool"].get(c["symbol"], "pool"), mined_total=farm["mined_total"].get(c["symbol"], 0.0),
@@ -536,15 +572,18 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         hw = HW[d["model"]]
         unit = by_id.get(d["id"])
         rig_unit = by_id.get(d.get("rig")) if hw["kind"] == "gpu" and d.get("rig") else None
-        gpu_hash = (hw["hash"].get(rig_unit["algo"], 0.0) * _cond_mult(d["condition"]) * MODE_HASH[rig_unit["device"].get("mode", "std")] * thr
-                    if rig_unit and rig_unit["hash"] > 0 and not d.get("broken") else 0.0)
+        rated = (hw["hash"].get(rig_unit["algo"], 0.0) * _cond_mult(d["condition"]) * MODE_HASH[rig_unit["device"].get("mode", "std")]
+                 if rig_unit and rig_unit["hash"] > 0 and not d.get("broken") else 0.0)
+        gpu_hash = 0.0 if stopped else rated * thr
         status = ("Uszkodzony" if d.get("broken") else unit["status"] if unit else
                   "W magazynie" if hw["kind"] == "gpu" and not d.get("rig") else rig_unit["status"] if rig_unit else "Nie zainstalowano")
         devices.append(dict(d, kind=hw["kind"], name=hw["name"], watts=hw["watts"], hash=hw["hash"], psu=hw.get("psu", 0.0),
                             slots=hw.get("slots", 0), status=status,
                             unit_watts=unit["watts"] if unit else (hw["watts"] * MODE_WATTS[rig_unit["device"].get("mode", "std")]
                                                                    if rig_unit and rig_unit["hash"] > 0 else 0.0),
-                            unit_hash=gpu_hash if hw["kind"] == "gpu" else (unit["hash"] if unit else 0.0) * thr,
+                            unit_hash=gpu_hash if hw["kind"] == "gpu" else (0.0 if stopped else (unit["hash"] if unit else 0.0) * thr),
+                            rated_hash=rated if hw["kind"] == "gpu" else (unit["hash"] if unit else 0.0),
+                            temp=d.get("temp", farm["temperature"]), temp_source="server",
                             algo=(rig_unit or unit or {}).get("algo", ""), resale=_resale(d), repair_cost=_repair(d)))
     shop = [dict(id=h["id"], kind=h["kind"], name=h["name"], watts=h["watts"], price=h["price"], note=h["note"],
                  slots=h.get("slots", 0), psu=h.get("psu", 0.0), hash=h["hash"],
@@ -567,7 +606,10 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         mined_usd_total=farm["mined_usd_total"], power_cost_total=farm["power_cost_total"],
         cash=float(_usd(db, account_id)), coins=coins, devices=devices, shop=shop, locations=locations,
         history=farm["history"], events=farm["events"], cooling_names=COOLING_NAMES,
-        players=db.execute("SELECT COUNT(*) FROM mining_farms").fetchone()[0],
+        installed_kw=sum(u["watts"] for u in units) / 1000.0,
+        running=not stopped and bool(my_hash),
+        status="Wybity bezpiecznik" if farm["tripped"] else "Brak środków na prąd" if farm["no_power"] else ("Pracuje" if my_hash else "Stoi"),
+        players=active_miners(db),
     )
 
 
