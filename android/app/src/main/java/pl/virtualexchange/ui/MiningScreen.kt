@@ -510,11 +510,19 @@ private fun shopItems(
     val bestCoin = coins.groupBy { it.optString("algo") }.mapValues { (_, list) -> list.maxBy { it.optDouble("usd_per_unit_day") }.optString("symbol") }
     val nextDelivery = v.optJSONObject("shop_info")?.optDouble("next_delivery_hours")
     item {
-        Text("Karty sprzedaje Nerovia, ASIC-e – Sileca. Magazyn hurtowni jest wspólny dla wszystkich graczy: gdy towaru brakuje, " +
-            "ceny rosną, a do dostawy zostaje import o 35% drożej z kilkugodzinnym czasem dostawy. Ceny idą też w górę, gdy kryptowaluty drożeją. " +
-            (nextDelivery?.let { "Następna dostawa za ${n1(it)} h gry. " } ?: "") +
-            "Szacunek zysku liczy się z bieżącej trudności sieci i Twojej ceny prądu.",
-            color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
+        var more by remember { mutableStateOf(false) }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(nextDelivery?.let { "Następna dostawa do hurtowni za ${n1(it)} h gry" } ?: "Karty: Nerovia · ASIC-e: Sileca",
+                    color = Tv.Light, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(if (more) "Mniej ▲" else "Jak to działa? ▼", color = Tv.Gold, fontSize = 12.sp,
+                    modifier = Modifier.clickable { more = !more }.padding(4.dp))
+            }
+            if (more) Text("Karty sprzedaje Nerovia, ASIC-e – Sileca. Magazyn hurtowni jest wspólny dla wszystkich graczy: gdy towaru brakuje, " +
+                "ceny rosną, a zostaje import o 35% drożej z kilkugodzinnym czasem dostawy. Ceny idą też w górę, gdy kryptowaluty drożeją. " +
+                "Opisy opłacalności liczą się z bieżącej trudności sieci, kursu monety i Twojej ceny prądu.",
+                color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        }
     }
     listOf("gpu" to "Karty graficzne", "asic" to "Koparki ASIC", "rig" to "Ramy i zasilacze").forEach { (kind, title) ->
         item { TvSection(title, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
@@ -564,12 +572,14 @@ private fun shopItems(
                     // Opis liczy serwer (albo symulacja offline) z bieżącej trudności, kursu i Twojej ceny prądu.
                     val outlook = item.optJSONObject("outlook")
                     val good = (outlook?.optDouble("profit_day") ?: profit) > 0
-                    Text(
-                        item.optString("note").ifBlank {
-                            "Na ${best?.let { bestCoin[it] } ?: "—"}: ≈ ${fmtUsd(revenue)} USD/dobę gry, prąd ${fmtUsd(powerDay)}"
-                        },
-                        color = if (good) Tv.Up else Tv.Down, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
-                    )
+                    val note = item.optString("note").ifBlank {
+                        "Na ${best?.let { bestCoin[it] } ?: "—"}: ≈ ${fmtUsd(revenue)} USD/dobę gry, prąd ${fmtUsd(powerDay)}."
+                    }
+                    // Pierwsze zdanie to werdykt (kolor), reszta to szczegóły (wyciszone) – łatwiej przeskanować listę.
+                    val cut = note.indexOf(". ").takeIf { it > 0 }
+                    Text(if (cut != null) note.substring(0, cut + 1) else note, color = if (good) Tv.Up else Tv.Down,
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+                    if (cut != null) Text(note.substring(cut + 2), color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
                 }
                 Button(onClick = { onBuy(item.optString("id"), !inStock) }, enabled = !busy, shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(38.dp)) {

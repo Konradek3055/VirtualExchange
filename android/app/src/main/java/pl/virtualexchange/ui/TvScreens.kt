@@ -691,7 +691,7 @@ fun TvPortfolioTab(
                 if (shown.isEmpty()) item { EmptyState("Brak aktywów", "Kup pierwszy instrument w zakładce Handel.") }
                 items(shown, key = { it.first.optString("symbol") }) { (row, value) ->
                     val symbol = row.optString("symbol")
-                    val name = store.assets.firstOrNull { it.optString("symbol") == symbol }?.optString("name", symbol) ?: symbol
+                    val name = displayName(store.assets.firstOrNull { it.optString("symbol") == symbol }?.optString("name", symbol) ?: symbol)
                     HoldingRow(symbol, name, row.dec("available") + row.dec("locked"), value, row.dec("locked"),
                         changePct(store, symbol), showValues) { store.selected = symbol; onOpen() }
                 }

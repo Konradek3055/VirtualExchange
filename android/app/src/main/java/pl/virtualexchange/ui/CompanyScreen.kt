@@ -41,6 +41,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
     var sector by remember { mutableStateOf("technology") }
     var legalForm by remember { mutableStateOf("sp_zoo") }
     var creating by remember { mutableStateOf(false) }
+    var formOpen by remember { mutableStateOf<Boolean?>(null) }
     var privateCompanies by remember { mutableStateOf(listOf<JSONObject>()) }
     var developments by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
     var devErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -133,21 +134,21 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                     CompanyMetric("Społeczność", companies.size.toString())
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Tv.Line)
-                Text("Model spółki", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text("Zakładasz markę z unikalnym tickerem i stałą podażą akcji. Cała emisja trafia początkowo do Ciebie. Nie ustawiasz ceny ręcznie — wyznacza ją pierwsza dopasowana transakcja. Później akcje mogą kupować i sprzedawać inni uczestnicy.",
-                    color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+                Text("Rejestracja → działalność → wyniki → IPO. Na giełdę trafia dopiero firma z historią i zyskiem.",
+                    color = Tv.Muted, fontSize = 12.sp)
             }
         }
         if (privateError.isNotBlank()) item { Text(privateError, color = Tv.Down, fontSize = 12.sp) }
         if (Api.loggedIn) {
         item {
             TvCard {
-                Text("Najpierw zbuduj przedsiębiorstwo", color = Color.White, fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-                Text(
-                    "Firma nie trafia od razu na giełdę. Najpierw przechodzi rejestrację, rozpoczyna działalność, zdobywa klientów i buduje wyniki. Dopiero później może złożyć wniosek o IPO.",
-                    color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp),
-                )
+                // Formularz zwinięty, gdy gracz ma już firmy – lista firm jest wtedy ważniejsza niż zakładanie kolejnej.
+                val open = formOpen ?: (privateCompanies.isEmpty() && mine.isEmpty())
+                Row(Modifier.fillMaxWidth().clickable { formOpen = !open }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Załóż nową firmę", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(if (open) "▲" else "▼", color = Tv.Gold, fontSize = 14.sp)
+                }
+                if (open) {
                 Spacer(Modifier.height(9.dp))
                 TvInput("Nazwa firmy", name, { name = it }, placeholder = "np. Nova Robotics")
                 Spacer(Modifier.height(8.dp))
@@ -227,6 +228,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                     modifier = Modifier.padding(top = 8.dp))
                 if (store.accountError.isNotBlank()) Text("Konto: " + store.accountError, color = Tv.Down,
                     fontSize = 10.sp, modifier = Modifier.padding(top = 5.dp))
+                }
             }
         }
         item { Text("Twoje firmy prywatne", color = Tv.Muted, fontSize = 12.sp) }
