@@ -32,7 +32,15 @@ class Store {
     val isAdmin get() = (role == "owner" || role == "admin") && !Api.offline
     val isOwner get() = role == "owner" && !Api.offline
     var candles by mutableStateOf(listOf<Candle>())
-    var selected by mutableStateOf("BTC")
+    private var selectedState by mutableStateOf("BTC")
+    /** Wybrany instrument. Zmiana od razu czyści arkusz, transakcje i świece poprzedniego, zanim przyjdą nowe. */
+    var selected: String
+        get() = selectedState
+        set(value) {
+            if (value == selectedState) return
+            selectedState = value
+            bids = emptyList(); asks = emptyList(); trades = emptyList(); candles = emptyList()
+        }
     /** Strona formularza ustawiana z ekranu instrumentu (Kup / Sprzedaj). */
     var tradeSide by mutableStateOf("buy")
     var interval by mutableStateOf("1m")
@@ -53,31 +61,45 @@ class Store {
     val lastPrice: String
         get() = assets.firstOrNull { it.optString("symbol") == selected }?.optString("last_price", "0") ?: "0"
 
+    private var liveFailures = 0
+
     suspend fun refreshLive() {
-        try {
+        // Rynek i konto odświeżane niezależnie: awaria arkusza zleceń nie może zamrozić salda.
+        val marketOk = try {
             assets = Api.getArray("assets").objects()
             refreshMarket()
             if (Api.offline) {
                 bots = try { Api.getArray("bots").objects() } catch (_: Exception) { bots }
             }
-            refreshAccount()
-        } catch (_: Exception) {
-            // Cykliczne odświeżanie ponowi pobieranie.
+            true
+        } catch (error: Exception) {
+            android.util.Log.w("VirtualExchange", "Odświeżanie rynku nie powiodło się", error)
+            false
+        }
+        refreshAccount()
+        if (marketOk) {
+            liveFailures = 0
+        } else if (++liveFailures == 3) {
+            message = "Brak połączenia z serwerem – dane mogą być nieaktualne, ponawiam w tle."
         }
     }
 
     suspend fun refreshMarket() {
         val symbol = selected
-        val book = Api.getObject("orderbook/$symbol")
-        bids = parseLevels(book.optJSONArray("bids"))
-        asks = parseLevels(book.optJSONArray("asks"))
-        trades = Api.getArray("trades/$symbol").objects().take(30)
         val iv = interval
-        candles = fillCandles(
+        val book = Api.getObject("orderbook/$symbol")
+        val newTrades = Api.getArray("trades/$symbol").objects().take(30)
+        val newCandles = fillCandles(
             parseCandles(Api.getArray("candles/$symbol?limit=2000&interval=$iv")),
             TvIntervals.seconds(iv),
             continuous = true,
         )
+        // Gracz zdążył przełączyć instrument lub interwał – nie pokazuj starych danych pod nową nazwą.
+        if (symbol != selected || iv != interval) return
+        bids = parseLevels(book.optJSONArray("bids"))
+        asks = parseLevels(book.optJSONArray("asks"))
+        trades = newTrades
+        candles = newCandles
         stats = try {
             Api.getObject("stats")
         } catch (_: Exception) {
