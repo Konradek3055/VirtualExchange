@@ -856,6 +856,8 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                             }
                         }.padding(vertical = 4.dp))
                     if (store.accountError.isNotBlank()) Text(store.accountError, color = Tv.Down, fontSize = 12.sp)
+                    if (Api.keyNotPersisted) Text("Telefon nie pozwala bezpiecznie zapisać klucza – po zamknięciu aplikacji zaloguj się ponownie.",
+                        color = Tv.Gold, fontSize = 12.sp)
                 } else {
                     TvInput("Nazwa gracza", username, { username = it })
                     TvInput("Hasło", password, { password = it }, secret = true, placeholder = "min. 8 znaków, litery i cyfry")

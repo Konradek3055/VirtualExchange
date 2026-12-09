@@ -200,12 +200,28 @@ object Api {
         storeKey()
     }
 
+    /** true, gdy klucza nie udało się bezpiecznie zapisać – działa tylko do zamknięcia aplikacji. */
+    var keyNotPersisted = false
+        private set
+
+    /** Robolectric (zrzuty ekranu w CI) nie ma Android Keystore – tylko tam wolno zapisać klucz jawnie. */
+    private val isTestRuntime: Boolean get() = android.os.Build.FINGERPRINT == "robolectric"
+
     private fun storeKey() {
-        val enc = if (apiKey.isBlank()) null else KeyVault.encrypt(apiKey)
         val e = prefs?.edit() ?: return
-        if (enc != null) e.putString("apiKeyEnc", enc).remove("apiKey")
-        else if (apiKey.isBlank()) e.remove("apiKeyEnc").remove("apiKey")
-        else e.putString("apiKey", apiKey)      // Keystore niedostępny: zapis jak dawniej
+        e.remove("apiKey")   // jawnego klucza nigdy nie zostawiamy w produkcji
+        if (apiKey.isBlank()) { e.remove("apiKeyEnc").apply(); keyNotPersisted = false; return }
+        val enc = KeyVault.encrypt(apiKey)
+        when {
+            enc != null -> { e.putString("apiKeyEnc", enc); keyNotPersisted = false }
+            isTestRuntime -> e.putString("apiKey", apiKey)
+            else -> {
+                // Keystore niedostępny: nie zapisujemy sekretu tekstem; klucz zostaje tylko w pamięci.
+                e.remove("apiKeyEnc")
+                keyNotPersisted = true
+                android.util.Log.w("VirtualExchange", "Android Keystore niedostępny – klucz konta nie został zapisany na dysku")
+            }
+        }
         e.apply()
     }
 
@@ -259,7 +275,11 @@ object Api {
 
     fun logout() { save(baseUrl, ""); rememberRole("player") }
 
-    /** Ostatnia rola nadana przez serwer (owner/admin/developer/player). Tylko serwer ją przyznaje. */
+    /**
+     * Ostatnia rola zgłoszona przez serwer – TYLKO do pokazywania/ukrywania przycisków.
+     * Nie jest zabezpieczeniem: każde żądanie administracyjne serwer sprawdza sam, a zapis tutaj
+     * odblokowuje najwyżej lokalne narzędzia testowe w symulacji offline na tym telefonie.
+     */
     val knownRole: String get() = prefs?.getString("serverRole", "player") ?: "player"
     fun rememberRole(role: String) { prefs?.edit()?.putString("serverRole", role)?.apply() }
     val isStaff: Boolean get() = knownRole in setOf("owner", "admin", "developer")

@@ -122,3 +122,23 @@ def test_owner_from_env_secret(client, monkeypatch):
 def test_legacy_accounts_disabled_by_default(client, monkeypatch):
     monkeypatch.delenv("VE_LEGACY_ACCOUNTS")
     assert client.post("/accounts", json={"username": "stary_klient"}).status_code == 410
+
+
+def test_every_admin_route_requires_staff(client):
+    """Audyt: każda trasa /admin/* (poza stroną panelu) odrzuca brak klucza i zwykłego gracza."""
+    from app.main import app
+    p = _reg(client, "ZwyklyGracz")
+    hp = {"X-API-Key": p["api_key"]}
+    checked = 0
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        if not path.startswith("/admin") or path == "/admin/panel":
+            continue
+        url = path.replace("{player_id}", str(p["id"])).replace("{op}", "role").replace("{symbol}", "BTC").replace("{message_id}", "1")
+        for method in getattr(route, "methods", []):
+            call = getattr(client, method.lower())
+            kwargs = {"json": {}} if method in ("POST", "PUT") else {}
+            assert call(url, **kwargs).status_code == 401, (method, url)
+            assert call(url, headers=hp, **kwargs).status_code == 403, (method, url)
+            checked += 1
+    assert checked >= 7
