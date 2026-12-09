@@ -41,7 +41,7 @@
   <div class="row"><input id="u" placeholder="Nazwa gracza" style="flex:1"></div>
   <div class="row"><input id="p" type="password" placeholder="Hasło" style="flex:1"></div>
   <div class="row"><button class="gold" id="go">Zaloguj</button></div>
-  <p class="muted">Panel działa tylko dla kont z rolą administratora. Pierwsze konto założone w aplikacji zostaje administratorem.</p>
+  <p class="muted">Panel działa dla właściciela i administratorów. Właściciela wskazuje się tylko na serwerze: kodem z konsoli, sekretem VE_OWNER_SETUP_SECRET albo poleceniem <code>python -m app.manage role &lt;nazwa&gt; owner</code>. Role nadaje wyłącznie właściciel.</p>
 </div>
 
 <main id="app" style="display:none">
@@ -74,7 +74,9 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-let key = sessionStorage.getItem("ve_admin_key") || "";
+// Klucz trzymamy tylko w pamięci karty: odświeżenie strony = ponowne logowanie.
+let key = "";
+let myRole = "";
 const fmt = (v) => Number(v).toLocaleString("pl-PL", { maximumFractionDigits: 2 });
 const ago = (t) => { if (!t) return "—"; const s = Date.now() / 1000 - t; if (s < 60) return "teraz"; if (s < 3600) return Math.floor(s / 60) + " min"; if (s < 86400) return Math.floor(s / 3600) + " h"; return Math.floor(s / 86400) + " d"; };
 function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", 3000); }
@@ -93,13 +95,13 @@ async function load() {
     .map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
   $("players").innerHTML = d.players.map((p, i) => `<tr>
       <td>${i + 1}</td><td class="${p.banned ? "banned" : ""}">${p.username}${p.has_password ? "" : ' <span class="tag">bez hasła</span>'}</td>
-      <td class="${p.role === "admin" ? "admin" : ""}">${p.role}</td><td class="num">${fmt(p.equity)}</td><td class="num">${fmt(p.usd)}</td><td>${ago(p.last_seen)}</td>
+      <td class="${p.role === "admin" || p.role === "owner" ? "admin" : ""}">${p.role}</td><td class="num">${fmt(p.equity)}</td><td class="num">${fmt(p.usd)}</td><td>${ago(p.last_seen)}</td>
       <td><div class="row" style="margin:0">
         <button onclick="grant(${p.id})">USD ±</button>
         <button onclick="act(${p.id},'mute',{minutes:60})">Wycisz 1 h</button>
         <button onclick="act(${p.id},'mute',{minutes:0})">Odcisz</button>
         <button class="red" onclick="act(${p.id},'ban',{banned:${!p.banned}})">${p.banned ? "Odblokuj" : "Zablokuj"}</button>
-        <button onclick="act(${p.id},'role',{role:'${p.role === "admin" ? "player" : "admin"}'})">${p.role === "admin" ? "Odbierz admina" : "Daj admina"}</button>
+        ${myRole === "owner" && p.role !== "owner" ? `<select onchange="act(${p.id},'role',{role:this.value})"><option value="">rola…</option><option value="player">gracz</option><option value="developer">developer</option><option value="admin">admin</option></select>` : ""}
         <button onclick="resetpw(${p.id})">Hasło</button></div></td></tr>`).join("");
   $("settings").innerHTML = Object.entries(d.settings).map(([k, v]) => `<div class="row"><label style="width:170px" class="muted">${k}</label><input data-k="${k}" value="${String(v).replace(/"/g, "&quot;")}" style="flex:1"></div>`).join("");
   $("asset").innerHTML = d.assets.map((a) => `<option value="${a.symbol}">${a.symbol} · ${a.last_price}</option>`).join("");
@@ -113,15 +115,14 @@ function grant(id) { const a = prompt("Kwota (ujemna odejmuje), np. 5000 albo 2 
 function resetpw(id) { const p = prompt("Nowe hasło (min. 6 znaków):"); if (p) act(id, "password", { password: p }); }
 async function delmsg(id) { try { await api("DELETE", "admin/chat/" + id); load(); } catch (e) { toast(e.message); } }
 $("go").onclick = async () => {
-  try { const r = await api("POST", "auth/login", { username: $("u").value, password: $("p").value }); key = r.api_key; sessionStorage.setItem("ve_admin_key", key); $("who").textContent = r.username; await load(); }
+  try { const r = await api("POST", "auth/login", { username: $("u").value, password: $("p").value }); key = r.api_key; myRole = r.role; $("who").textContent = r.username + " · " + r.role; $("p").value = ""; await load(); }
   catch (e) { toast(e.message); }
 };
-$("logout").onclick = () => { sessionStorage.removeItem("ve_admin_key"); location.reload(); };
+$("logout").onclick = () => { key = ""; location.reload(); };
 $("sendbc").onclick = async () => { try { await api("POST", "admin/broadcast", { text: $("bc").value }); $("bc").value = ""; toast("Wysłano"); load(); } catch (e) { toast(e.message); } };
 $("savesettings").onclick = async () => { const body = {}; document.querySelectorAll("#settings input").forEach((i) => body[i.dataset.k] = i.value); try { await api("POST", "admin/settings", body); toast("Zapisano"); load(); } catch (e) { toast(e.message); } };
 $("setprice").onclick = async () => { try { await api("POST", `admin/assets/${$("asset").value}/price`, { price: $("price").value }); toast("Cena ustawiona"); load(); } catch (e) { toast(e.message); } };
 $("step").onclick = async () => { try { await api("POST", "admin/mining/step", { hours: Number($("hours").value) }); toast("Kopalnia przewinięta"); load(); } catch (e) { toast(e.message); } };
-if (key) load().catch(() => { sessionStorage.removeItem("ve_admin_key"); key = ""; });
 setInterval(() => { if (key) load().catch(() => {}); }, 15000);
 </script>
 </body>

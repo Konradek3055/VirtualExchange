@@ -1,7 +1,9 @@
 """Konta z hasłem, role, czat, powiadomienia, ustawienia serwera i panel administratora.
 
 - Hasła: PBKDF2-SHA256 (biblioteka standardowa), sól per konto.
-- Pierwsze konto założone przez /auth/register zostaje administratorem (albo nazwy z VE_ADMIN_USERS).
+- Role: owner (właściciel serwera), admin, developer, player. Właściciela wskazuje się tylko z poziomu
+  serwera: jednorazowym kodem z konsoli przy starcie, zmienną VE_OWNER albo poleceniem
+  `python -m app.manage role <nazwa> owner`. Tylko właściciel nadaje role admin/developer.
 - Konta systemowe i boty mają klucze zaczynające się od "bot-" / "sys-" i nie mogą się logować.
 """
 from __future__ import annotations
@@ -20,14 +22,19 @@ from fastapi import HTTPException
 from .db import connect, transaction
 from .engine import D, get_balance, set_balance
 
-APP_LATEST_VERSION = "1.0"
+APP_LATEST_VERSION = "0.9"
+MIN_PASSWORD = 8
+ROLES = ("player", "developer", "admin", "owner")
+STAFF = ("owner", "admin", "developer")
+ADMINS = ("owner", "admin")
 CHANGELOG = [
-    {"version": "1.0", "items": [
+    {"version": "0.9", "items": [
         "Konta z hasłem, czat graczy i powiadomienia",
         "Kopalnia online: wspólne sieci BTC, VXC i KRN",
         "Ranking graczy i profile",
         "Drzewa rozwoju firm, nowe wprowadzenie i samouczek",
-        "Panel administratora",
+        "Panel administratora i role nadawane tylko przez właściciela",
+        "Bezpieczniejsze konta: silniejsze hasła, limit prób logowania, szyfrowany klucz",
     ]},
 ]
 DEFAULT_SETTINGS = {
@@ -104,7 +111,8 @@ def all_settings() -> dict:
     out = dict(DEFAULT_SETTINGS)
     with connect() as db:
         for r in db.execute("SELECT key,value FROM server_settings"):
-            out[r["key"]] = r["value"]
+            if r["key"] in DEFAULT_SETTINGS:      # klucze wewnętrzne (np. kod właściciela) nie wychodzą na zewnątrz
+                out[r["key"]] = r["value"]
     return out
 
 
@@ -145,45 +153,112 @@ def _validate(username: str, password: str) -> None:
     import re
     if not re.fullmatch(r"[A-Za-z0-9_]{3,24}", username or ""):
         raise HTTPException(400, "Nazwa: 3–24 znaki, litery, cyfry i _")
-    if len(password or "") < 6:
-        raise HTTPException(400, "Hasło musi mieć co najmniej 6 znaków")
+    check_strength(password, username)
 
 
-def _admin_names() -> set[str]:
-    return {n.strip().lower() for n in os.environ.get("VE_ADMIN_USERS", "").split(",") if n.strip()}
+def check_strength(password: str, username: str = "") -> None:
+    pw = password or ""
+    if len(pw) < MIN_PASSWORD:
+        raise HTTPException(400, f"Hasło musi mieć co najmniej {MIN_PASSWORD} znaków")
+    if username and pw.lower() == username.lower():
+        raise HTTPException(400, "Hasło nie może być takie samo jak nazwa")
+    if pw.isdigit() or pw.isalpha():
+        raise HTTPException(400, "Hasło musi zawierać litery i cyfry")
 
 
-def register(username: str, password: str) -> dict:
+def _owner_names() -> set[str]:
+    return {n.strip().lower() for n in os.environ.get("VE_OWNER", "").split(",") if n.strip()}
+
+
+def _internal(db, key: str) -> str:
+    row = db.execute("SELECT value FROM server_settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else ""
+
+
+def announce_owner_setup() -> None:
+    """Gdy serwer nie ma właściciela: jednorazowy kod w konsoli. Kto poda go przy logowaniu, zostaje właścicielem."""
+    with transaction() as db:
+        if db.execute("SELECT 1 FROM accounts WHERE role='owner'").fetchone():
+            db.execute("DELETE FROM server_settings WHERE key='owner_setup_code'")
+            return
+        code = _internal(db, "owner_setup_code")
+        if not code:
+            code = "-".join(secrets.token_hex(2).upper() for _ in range(3))
+            set_setting(db, "owner_setup_code", code)
+    print("\n" + "=" * 60)
+    print("  SERWER NIE MA WŁAŚCICIELA")
+    print(f"  Kod właściciela: {code}")
+    print("  Wpisz go w aplikacji (Ustawienia → Zaawansowane) przy logowaniu")
+    print("  albo zakładaniu konta. Kod działa jeden raz.")
+    print("=" * 60 + "\n", flush=True)
+
+
+def _claim_owner(db, account_id: int, username: str, code: str) -> bool:
+    """Nadaje rolę właściciela przez kod z konsoli albo VE_OWNER. Zwraca True, gdy nadano."""
+    if db.execute("SELECT 1 FROM accounts WHERE role='owner'").fetchone():
+        return False
+    expected = _internal(db, "owner_setup_code")
+    secret = os.environ.get("VE_OWNER_SETUP_SECRET", "")
+    code = (code or "").strip()
+    by_code = bool(code) and ((bool(expected) and hmac.compare_digest(code.upper(), expected)) or
+                              (len(secret) >= 12 and hmac.compare_digest(code, secret)))
+    if not by_code and username.lower() not in _owner_names():
+        return False
+    db.execute("UPDATE accounts SET role='owner' WHERE id=?", (account_id,))
+    db.execute("DELETE FROM server_settings WHERE key='owner_setup_code'")
+    return True
+
+
+login_limiter: "RateLimiter | None" = None
+
+
+def guard_login(ip: str, username: str = "") -> None:
+    """Ochrona przed zgadywaniem haseł: ok. 10 prób na minutę na adres i na nazwę."""
+    if not rate_limit_enabled():
+        return
+    for key in (f"ip:{ip}", f"user:{username.lower()}" if username else None):
+        if key and not login_limiter.allow(key):
+            raise HTTPException(429, "Za dużo prób logowania – odczekaj minutę")
+
+
+def register(username: str, password: str, owner_code: str = "") -> dict:
     _validate(username, password)
     key = secrets.token_urlsafe(32)
     now = int(time.time())
     with transaction() as db:
         if db.execute("SELECT 1 FROM accounts WHERE lower(username)=lower(?)", (username,)).fetchone():
             raise HTTPException(409, "Ta nazwa jest już zajęta")
-        has_admin = db.execute("SELECT 1 FROM accounts WHERE role='admin'").fetchone() is not None
-        role = "admin" if (not has_admin or username.lower() in _admin_names()) else "player"
         cur = db.execute("INSERT INTO accounts(username,api_key,password_hash,role,created_at,last_seen) VALUES(?,?,?,?,?,?)",
-                         (username, key, make_password(password), role, now, now))
+                         (username, key, make_password(password), "player", now, now))
+        role = "owner" if _claim_owner(db, cur.lastrowid, username, owner_code) else "player"
         start = D(setting("starting_usd") or "10000")
         set_balance(db, cur.lastrowid, "USD", start, D("0"))
         notify(db, cur.lastrowid, f"Witaj na serwerze, {username}! Na start masz {start} USD.", "welcome")
     return {"id": cur.lastrowid, "username": username, "api_key": key, "role": role, "starting_usd": str(start)}
 
 
-def login(username: str, password: str) -> dict:
-    with connect() as db:
+def login(username: str, password: str, owner_code: str = "") -> dict:
+    with transaction() as db:
         row = db.execute("SELECT id,username,api_key,password_hash,role,banned FROM accounts WHERE lower(username)=lower(?)",
                          (username or "",)).fetchone()
-    if row is None or is_system_key(row["api_key"]) or not check_password(password or "", row["password_hash"]):
-        raise HTTPException(401, "Zła nazwa albo hasło")
-    if row["banned"]:
-        raise HTTPException(403, "Konto zablokowane przez administratora")
-    return {"id": row["id"], "username": row["username"], "api_key": row["api_key"], "role": row["role"]}
+        if row is None or is_system_key(row["api_key"]) or not check_password(password or "", row["password_hash"]):
+            raise HTTPException(401, "Zła nazwa albo hasło")
+        if row["banned"]:
+            raise HTTPException(403, "Konto zablokowane przez administratora")
+        role = "owner" if _claim_owner(db, row["id"], row["username"], owner_code) else row["role"]
+    return {"id": row["id"], "username": row["username"], "api_key": row["api_key"], "role": role}
+
+
+def rotate_key(account_id: int) -> dict:
+    """Nowy klucz API – stare (np. z zgubionego telefonu) przestają działać."""
+    key = secrets.token_urlsafe(32)
+    with transaction() as db:
+        db.execute("UPDATE accounts SET api_key=? WHERE id=?", (key, account_id))
+    return {"api_key": key}
 
 
 def set_password(account_id: int, password: str) -> dict:
-    if len(password or "") < 6:
-        raise HTTPException(400, "Hasło musi mieć co najmniej 6 znaków")
+    check_strength(password)
     with transaction() as db:
         db.execute("UPDATE accounts SET password_hash=? WHERE id=?", (make_password(password), account_id))
     return {"ok": True}
@@ -224,6 +299,7 @@ def rate_limit_enabled() -> bool:
     return "PYTEST_CURRENT_TEST" not in os.environ
 
 
+login_limiter = RateLimiter(rate=10 / 60, burst=10)
 api_limiter = RateLimiter(rate=float(os.environ.get("VE_RATE_LIMIT", "15")), burst=40)
 chat_limiter = RateLimiter(rate=0.5, burst=3)
 
@@ -248,7 +324,7 @@ def chat_post(account: dict, channel: str, text: str) -> dict:
     text = " ".join((text or "").split())[:300]
     if not text:
         raise HTTPException(400, "Pusta wiadomość")
-    if setting("chat_enabled") != "1" and account.get("role") != "admin":
+    if setting("chat_enabled") != "1" and account.get("role") not in STAFF:
         raise HTTPException(403, "Czat jest wyłączony przez administratora")
     if account.get("muted_until", 0) > time.time():
         left = int((account["muted_until"] - time.time()) // 60) + 1
@@ -334,8 +410,13 @@ def profile(username: str) -> dict:
 # ---------------------------------------------------------------- administracja
 
 def require_admin(account: dict) -> None:
-    if account.get("role") != "admin":
+    if account.get("role") not in ADMINS:
         raise HTTPException(403, "Tylko dla administratora")
+
+
+def require_developer(account: dict) -> None:
+    if account.get("role") not in STAFF:
+        raise HTTPException(403, "Tylko dla zespołu serwera")
 
 
 def _log(db, admin: dict, action: str, details: str = "") -> None:
@@ -391,8 +472,10 @@ def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
             _log(db, admin, "grant", f"{name}: {amount} {symbol}")
         elif op == "ban":
             banned = 1 if body.get("banned", True) else 0
-            if player_id == admin["id"]:
-                raise HTTPException(400, "Nie możesz zablokować siebie")
+            if player_id == admin["id"] or row["role"] == "owner":
+                raise HTTPException(400, "Nie można zablokować tego konta")
+            if row["role"] in ADMINS and admin.get("role") != "owner":
+                raise HTTPException(403, "Administratora blokuje tylko właściciel")
             db.execute("UPDATE accounts SET banned=? WHERE id=?", (banned, player_id))
             _log(db, admin, "ban" if banned else "unban", name)
         elif op == "mute":
@@ -403,16 +486,19 @@ def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
             _log(db, admin, "mute", f"{name}: {minutes} min")
         elif op == "role":
             role = str(body.get("role", "player"))
-            if role not in ("player", "admin"):
-                raise HTTPException(400, "Rola: player albo admin")
-            if player_id == admin["id"] and role != "admin":
-                raise HTTPException(400, "Nie odbieraj sobie uprawnień")
+            if admin.get("role") != "owner":
+                raise HTTPException(403, "Role nadaje tylko właściciel serwera")
+            if role not in ("player", "developer", "admin"):
+                raise HTTPException(400, "Rola: player, developer albo admin")
+            if row["role"] == "owner":
+                raise HTTPException(400, "Właściciela zmienia się tylko z konsoli serwera")
             db.execute("UPDATE accounts SET role=? WHERE id=?", (role, player_id))
             _log(db, admin, "role", f"{name}: {role}")
         elif op == "password":
             pw = str(body.get("password", ""))
-            if len(pw) < 6:
-                raise HTTPException(400, "Hasło musi mieć co najmniej 6 znaków")
+            check_strength(pw)
+            if row["role"] in STAFF and admin.get("role") != "owner":
+                raise HTTPException(403, "Hasło zespołu zmienia tylko właściciel")
             db.execute("UPDATE accounts SET password_hash=? WHERE id=?", (make_password(pw), player_id))
             _log(db, admin, "password", name)
         else:

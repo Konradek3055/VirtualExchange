@@ -25,6 +25,7 @@ from decimal import Decimal
 async def lifespan(app: FastAPI):
     init_db()
     seed()
+    social.announce_owner_setup()
     economy_scheduler.bootstrap_if_requested()   # po init_db()
     seconds = economy_scheduler.interval_seconds()
     tasks = []
@@ -66,7 +67,7 @@ def account_from_key(key):
     account = dict(row)
     if account["banned"]:
         raise HTTPException(403,"Konto zablokowane przez administratora")
-    if account["role"] != "admin" and social.setting("maintenance") == "1":
+    if account["role"] not in social.STAFF and social.setting("maintenance") == "1":
         raise HTTPException(503,"Przerwa techniczna – serwer wróci za chwilę")
     now = time.time()
     if now - _seen.get(account["id"], 0) > 60:
@@ -80,6 +81,9 @@ def health():
 
 @app.post("/accounts")
 def create_account(body:CreateAccount):
+    import os
+    if os.environ.get("VE_LEGACY_ACCOUNTS") != "1":
+        raise HTTPException(410, "Zaktualizuj aplikację – konta zakłada się teraz z hasłem")
     key = secrets.token_urlsafe(32)
     try:
         with connect() as db:
@@ -240,12 +244,19 @@ def bots():
 # ---------------------------------------------------------------- konta, czat, powiadomienia, admin
 
 @app.post("/auth/register")
-def auth_register(body:dict):
-    return social.register(str(body.get("username","")).strip(), str(body.get("password","")))
+def auth_register(body:dict, request:Request):
+    social.guard_login(request.client.host if request.client else "?")
+    return social.register(str(body.get("username","")).strip(), str(body.get("password","")), str(body.get("owner_code","")))
 
 @app.post("/auth/login")
-def auth_login(body:dict):
-    return social.login(str(body.get("username","")).strip(), str(body.get("password","")))
+def auth_login(body:dict, request:Request):
+    social.guard_login(request.client.host if request.client else "?", str(body.get("username","")))
+    return social.login(str(body.get("username","")).strip(), str(body.get("password","")), str(body.get("owner_code","")))
+
+@app.post("/auth/rotate")
+def auth_rotate(x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return social.rotate_key(account["id"])
 
 @app.post("/auth/password")
 def auth_password(body:dict, x_api_key:str|None=Header(default=None)):
@@ -291,6 +302,11 @@ def _admin(x_api_key):
     social.require_admin(account)
     return account
 
+def _dev(x_api_key):
+    account = account_from_key(x_api_key)
+    social.require_developer(account)
+    return account
+
 @app.get("/admin/overview")
 def admin_overview(x_api_key:str|None=Header(default=None)):
     _admin(x_api_key)
@@ -316,7 +332,7 @@ def admin_asset_price(symbol:str, body:dict, x_api_key:str|None=Header(default=N
 
 @app.post("/admin/mining/step")
 def admin_mining_step(body:dict, x_api_key:str|None=Header(default=None)):
-    _admin(x_api_key)
+    _dev(x_api_key)
     hours = max(0.0, min(48.0, float(body.get("hours", 1))))
     for _ in range(int(hours * 12)):
         mining.step(5.0)

@@ -41,7 +41,8 @@ if ($tailscaleIp) {
     Write-Host "  Tailscale (VPN)  : http://$tailscaleIp`:8000/" -ForegroundColor Magenta
 }
 Write-Host "  API Docs         : http://127.0.0" -ForegroundColor Cyan
-Write-Host "  Klucz demo       : demo-token" -ForegroundColor Gray
+Write-Host "  Panel admina     : http://localhost:8000/admin/panel" -ForegroundColor Cyan
+Write-Host "  Role na serwerze : .venv\Scripts\python.exe -m app.manage list" -ForegroundColor Gray
 Write-Host "====================================================" -ForegroundColor Green
 Write-Host ""
 

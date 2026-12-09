@@ -66,7 +66,10 @@ object Api {
         val p = context.getSharedPreferences("virtualexchange", Context.MODE_PRIVATE)
         prefs = p
         baseUrl = p.getString("baseUrl", baseUrl) ?: baseUrl
-        apiKey = p.getString("apiKey", apiKey) ?: apiKey
+        apiKey = p.getString("apiKeyEnc", null)?.let { KeyVault.decrypt(it) }
+            ?: p.getString("apiKey", apiKey) ?: apiKey
+        // Migracja: jawny klucz z dawnych wersji przenosimy do zaszyfrowanego pola.
+        if (p.contains("apiKey") && apiKey.isNotBlank()) storeKey()
         offline = p.getBoolean("offline", true)
         applyMode()
     }
@@ -193,7 +196,17 @@ object Api {
         if (!u.endsWith("/")) u += "/"
         baseUrl = u
         apiKey = key.trim()
-        prefs?.edit()?.putString("baseUrl", baseUrl)?.putString("apiKey", apiKey)?.apply()
+        prefs?.edit()?.putString("baseUrl", baseUrl)?.apply()
+        storeKey()
+    }
+
+    private fun storeKey() {
+        val enc = if (apiKey.isBlank()) null else KeyVault.encrypt(apiKey)
+        val e = prefs?.edit() ?: return
+        if (enc != null) e.putString("apiKeyEnc", enc).remove("apiKey")
+        else if (apiKey.isBlank()) e.remove("apiKeyEnc").remove("apiKey")
+        else e.putString("apiKey", apiKey)      // Keystore niedostępny: zapis jak dawniej
+        e.apply()
     }
 
     private suspend fun call(method: String, path: String, data: JSONObject?, auth: Boolean): String =
@@ -229,20 +242,33 @@ object Api {
     suspend fun delete(path: String) = JSONObject(call("DELETE", path, null, true))
 
     /** Logowanie nazwą i hasłem: zapisuje klucz API konta na telefonie. */
-    suspend fun login(username: String, password: String): JSONObject {
-        val r = post("auth/login", JSONObject().put("username", username.trim()).put("password", password), auth = false)
+    suspend fun login(username: String, password: String, ownerCode: String = ""): JSONObject {
+        val r = post("auth/login", JSONObject().put("username", username.trim()).put("password", password)
+            .put("owner_code", ownerCode.trim()), auth = false)
         save(baseUrl, r.optString("api_key"))
         return r
     }
 
-    /** Nowe konto z hasłem (pierwsze konto na serwerze zostaje administratorem). */
-    suspend fun registerAccount(username: String, password: String): JSONObject {
-        val r = post("auth/register", JSONObject().put("username", username.trim()).put("password", password), auth = false)
+    /** Nowe konto z hasłem. Role nadaje wyłącznie właściciel serwera. */
+    suspend fun registerAccount(username: String, password: String, ownerCode: String = ""): JSONObject {
+        val r = post("auth/register", JSONObject().put("username", username.trim()).put("password", password)
+            .put("owner_code", ownerCode.trim()), auth = false)
         save(baseUrl, r.optString("api_key"))
         return r
     }
 
-    fun logout() = save(baseUrl, "")
+    fun logout() { save(baseUrl, ""); rememberRole("player") }
+
+    /** Ostatnia rola nadana przez serwer (owner/admin/developer/player). Tylko serwer ją przyznaje. */
+    val knownRole: String get() = prefs?.getString("serverRole", "player") ?: "player"
+    fun rememberRole(role: String) { prefs?.edit()?.putString("serverRole", role)?.apply() }
+    val isStaff: Boolean get() = knownRole in setOf("owner", "admin", "developer")
+
+    /** Unieważnia klucz na serwerze (wszystkie urządzenia) i wylogowuje. */
+    suspend fun logoutEverywhere() {
+        try { post("auth/rotate", JSONObject()) } catch (_: Exception) { }
+        logout()
+    }
 
     val loggedIn: Boolean get() = offline || (apiKey.isNotBlank() && apiKey != "demo-token")
 

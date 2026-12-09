@@ -172,7 +172,7 @@ fun ExchangeApp() {
                     AdminScreen(store)
                 }
                 Overlay.DEV -> Column {
-                    TvBackHeader("Panel dewelopera", onBack = { overlay = Overlay.SETTINGS })
+                    TvBackHeader("Panel diagnostyczny", onBack = { overlay = Overlay.SETTINGS })
                     DevScreen(store) { overlay = Overlay.ARCADE }
                 }
                 Overlay.ARCADE -> GpuArcade(listOf("NX 4090", "NX 3070"), 197.0, 460.0) { overlay = Overlay.DEV }

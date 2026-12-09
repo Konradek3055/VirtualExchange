@@ -29,7 +29,8 @@ class Store {
     var unread by mutableStateOf(0)
     var announcement by mutableStateOf("")
     var latestVersion by mutableStateOf("")
-    val isAdmin get() = role == "admin" && !Api.offline
+    val isAdmin get() = (role == "owner" || role == "admin") && !Api.offline
+    val isOwner get() = role == "owner" && !Api.offline
     var candles by mutableStateOf(listOf<Candle>())
     var selected by mutableStateOf("BTC")
     /** Strona formularza ustawiana z ekranu instrumentu (Kup / Sprzedaj). */
@@ -108,6 +109,7 @@ class Store {
             userId = identity.optInt("id", -1)
             username = identity.optString("username", "")
             role = identity.optString("role", "player")
+            if (!Api.offline) Api.rememberRole(role)
             portfolio = Api.getArray("portfolio", true).objects()
             orders = Api.getArray("orders", true).objects()
             accountError = ""

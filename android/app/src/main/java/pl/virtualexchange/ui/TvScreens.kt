@@ -771,6 +771,7 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
     var offline by remember { mutableStateOf(Api.offline) }
     var password by remember { mutableStateOf("") }
     var showAdvanced by remember { mutableStateOf(false) }
+    var ownerCode by remember { mutableStateOf("") }
     var devTaps by remember { mutableIntStateOf(0) }
     var devMode by remember { mutableStateOf(UiPrefs.flag(ctx, "dev_mode")) }
     var url by remember { mutableStateOf(Api.baseUrl) }
@@ -839,23 +840,31 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Zalogowano jako ${store.username.ifBlank { "…" }}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text(if (store.role == "admin") "Administrator serwera" else "Gracz", color = if (store.role == "admin") Tv.Gold else Tv.Muted, fontSize = 12.sp)
+                            Text(when (store.role) { "owner" -> "Właściciel serwera"; "admin" -> "Administrator"; "developer" -> "Developer"; else -> "Gracz" },
+                                color = if (store.role != "player") Tv.Gold else Tv.Muted, fontSize = 12.sp)
                         }
                         OutlinedButton(onClick = {
                             Api.logout(); key = ""; store.username = ""; store.role = "player"
                             store.message = "Wylogowano"
                         }, shape = RoundedCornerShape(6.dp)) { Text("Wyloguj") }
                     }
+                    Text("Wyloguj ze wszystkich urządzeń (nowy klucz)", color = Tv.Down, fontSize = 12.sp,
+                        modifier = Modifier.clickable {
+                            scope.launch {
+                                Api.logoutEverywhere(); key = ""; store.username = ""; store.role = "player"
+                                store.message = "Wylogowano na wszystkich urządzeniach"
+                            }
+                        }.padding(vertical = 4.dp))
                     if (store.accountError.isNotBlank()) Text(store.accountError, color = Tv.Down, fontSize = 12.sp)
                 } else {
                     TvInput("Nazwa gracza", username, { username = it })
-                    TvInput("Hasło", password, { password = it }, secret = true)
+                    TvInput("Hasło", password, { password = it }, secret = true, placeholder = "min. 8 znaków, litery i cyfry")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             Api.save(url, "")
                             scope.launch {
                                 try {
-                                    val r = Api.login(username, password)
+                                    val r = Api.login(username, password, ownerCode)
                                     key = Api.apiKey; password = ""
                                     store.message = "Witaj ponownie, ${r.optString("username")}!"
                                     Api.connect(store.selected); store.refreshAll()
@@ -866,21 +875,22 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                             Api.save(url, "")
                             scope.launch {
                                 try {
-                                    val r = Api.registerAccount(username, password)
+                                    val r = Api.registerAccount(username, password, ownerCode)
                                     key = Api.apiKey; password = ""
-                                    store.message = if (r.optString("role") == "admin") "Konto utworzone – jesteś administratorem serwera"
+                                    store.message = if (r.optString("role") == "owner") "Konto utworzone – jesteś właścicielem serwera"
                                         else "Konto utworzone. Na start masz ${r.optString("starting_usd")} USD"
                                     Api.connect(store.selected); store.refreshAll()
                                 } catch (error: Exception) { store.message = error.message ?: "Rejestracja nie powiodła się" }
                             }
                         }, shape = RoundedCornerShape(6.dp)) { Text("Załóż konto") }
                     }
-                    Text("Pierwsze konto założone na serwerze zostaje administratorem.", color = Tv.Muted, fontSize = 11.sp)
+                    Text("Role (administrator, developer) nadaje tylko właściciel serwera.", color = Tv.Muted, fontSize = 11.sp)
                 }
                 Text(if (showAdvanced) "Ukryj zaawansowane" else "Zaawansowane (klucz API)", color = Tv.Muted, fontSize = 12.sp,
                     modifier = Modifier.clickable { showAdvanced = !showAdvanced })
                 if (showAdvanced) {
-                    TvInput("Klucz API", key, { key = it })
+                    if (!Api.loggedIn) TvInput("Kod właściciela (z konsoli serwera)", ownerCode, { ownerCode = it }, secret = true)
+                    TvInput("Klucz API", key, { key = it }, secret = true)
                     Button(onClick = { Api.save(url, key); Api.connect(store.selected); scope.launch { store.refreshAll() } },
                         shape = RoundedCornerShape(6.dp)) { Text("Zapisz adres i klucz") }
                 }
@@ -893,12 +903,12 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
         SettingsRow("Powiadomienia", if (store.unread > 0) "${store.unread} nowych" else "Ogłoszenia i zdarzenia") { onOpen("notifications") }
         SettingsRow("Co nowego", "Wersja $APP_VERSION i lista zmian") { onOpen("changelog") }
         if (store.isAdmin) SettingsRow("Panel administratora", "Gracze, ogłoszenia, ustawienia serwera") { onOpen("admin") }
-        if (devMode) SettingsRow("Panel dewelopera", "Gotówka, czas gry, diagnostyka") { onOpen("dev") }
+        if (devMode || Api.isStaff) SettingsRow("Panel diagnostyczny", if (Api.isStaff) "Narzędzia testowe i diagnostyka" else "Informacje o aplikacji") { onOpen("dev") }
         SettingsRow("Gospodarka serwera", "Regiony, gospodarstwa, księgowość (tryb online)", onEconomy)
-        Text("VirtualExchange $APP_VERSION" + if (devMode) " · tryb dewelopera" else "", color = Tv.Muted, fontSize = 12.sp,
+        Text("VirtualExchange $APP_VERSION" + if (devMode) " · diagnostyka" else "", color = Tv.Muted, fontSize = 12.sp,
             modifier = Modifier.clickable {
                 devTaps++
-                if (devTaps >= 7 && !devMode) { UiPrefs.set(ctx, "dev_mode"); devMode = true; store.message = "Włączono tryb dewelopera" }
+                if (devTaps >= 7 && !devMode) { UiPrefs.set(ctx, "dev_mode"); devMode = true; store.message = "Włączono panel diagnostyczny" }
             }.padding(vertical = 6.dp))
         Spacer(Modifier.height(16.dp))
     }

@@ -59,7 +59,9 @@ const val APP_VERSION = "0.9"
 private val LOCAL_CHANGELOG = listOf(
     "0.9" to listOf(
         "Konta z hasłem, czat graczy i powiadomienia",
-        "Panel administratora (w aplikacji i w przeglądarce) oraz panel dewelopera",
+        "Panel administratora (w aplikacji i w przeglądarce) oraz panel diagnostyczny",
+        "Role właściciel / admin / developer nadawane tylko przez właściciela serwera",
+        "Klucz konta szyfrowany w telefonie, wylogowanie ze wszystkich urządzeń",
         "Profil gracza, ranking i samouczek z zadaniami",
         "Kopalnia online: wspólne sieci BTC, VXC i KRN",
         "Większe drzewa rozwoju, płynne przesuwanie grafów",
@@ -131,7 +133,7 @@ fun ChatScreen(store: Store, onProfile: (String) -> Unit) {
             if (messages.isEmpty()) item { Text("Nikt jeszcze nic nie napisał. Zacznij rozmowę!", color = Tv.Muted, fontSize = 13.sp) }
             items(messages, key = { it.optInt("id") }) { m ->
                 val mine = m.optInt("account_id") == store.userId
-                val admin = m.optString("role") == "admin"
+                val admin = m.optString("role") in setOf("owner", "admin", "developer")
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onProfile(m.optString("username")) }) {
                         if (admin) Icon(Icons.Outlined.Shield, "Administrator", tint = Tv.Gold, modifier = Modifier.size(12.dp))
@@ -245,7 +247,7 @@ fun ProfileScreen(store: Store, username: String?) {
             Column(Modifier.padding(start = 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                    if (data.optString("role") == "admin") Icon(Icons.Outlined.Shield, "Administrator", tint = Tv.Gold,
+                    if (data.optString("role") in setOf("owner", "admin", "developer")) Icon(Icons.Outlined.Shield, data.optString("role"), tint = Tv.Gold,
                         modifier = Modifier.padding(start = 6.dp).size(18.dp))
                 }
                 Text(if (data.has("rank") && !data.isNull("rank")) "Miejsce ${data.optInt("rank")} z ${data.optInt("players")} graczy"

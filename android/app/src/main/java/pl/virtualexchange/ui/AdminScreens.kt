@@ -40,6 +40,8 @@ private fun SmallButton(label: String, color: Color = Tv.Light, filled: Boolean 
             .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp))
 }
 
+private fun roleName(r: String) = when (r) { "owner" -> "Właściciel"; "admin" -> "Admin"; "developer" -> "Developer"; else -> "Gracz" }
+
 @Composable
 private fun SectionTitle(text: String) = Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
     modifier = Modifier.padding(top = 6.dp))
@@ -117,7 +119,7 @@ fun AdminScreen(store: Store) {
                 items(d.optJSONArray("players").objects(), key = { it.optInt("id") }) { p ->
                     val id = p.optInt("id")
                     val banned = p.optBoolean("banned")
-                    val admin = p.optString("role") == "admin"
+                    val admin = p.optString("role") in setOf("owner", "admin", "developer")
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Tv.Card)
                         .border(1.dp, if (banned) Tv.Down.copy(alpha = 0.6f) else Tv.Line, RoundedCornerShape(12.dp)).padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -126,7 +128,7 @@ fun AdminScreen(store: Store) {
                                 fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                             Text(fmtCompact(p.optDouble("equity")) + " $", color = Tv.Light, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                         }
-                        Text("USD ${fmtUsd(p.optDouble("usd"))}" + (if (banned) " · zablokowany" else "") +
+                        Text(roleName(p.optString("role")) + " · USD ${fmtUsd(p.optDouble("usd"))}" + (if (banned) " · zablokowany" else "") +
                             (if (p.optLong("muted_until") > System.currentTimeMillis() / 1000) " · wyciszony" else "") +
                             (if (!p.optBoolean("has_password")) " · bez hasła" else ""),
                             color = Tv.Muted, fontSize = 11.sp)
@@ -137,8 +139,17 @@ fun AdminScreen(store: Store) {
                             SmallButton(if (banned) "Odblokuj" else "Zablokuj", Tv.Down) {
                                 act("admin/players/$id/ban", JSONObject().put("banned", !banned), if (banned) "Odblokowano" else "Zablokowano")
                             }
-                            SmallButton(if (admin) "Odbierz admina" else "Daj admina", Tv.Gold) {
-                                act("admin/players/$id/role", JSONObject().put("role", if (admin) "player" else "admin"), "Zmieniono rolę")
+                        }
+                        // Role nadaje wyłącznie właściciel (serwer i tak to sprawdza przy każdym wywołaniu).
+                        if (store.isOwner && p.optString("role") != "owner") {
+                            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Rola:", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                                listOf("player" to "Gracz", "developer" to "Developer", "admin" to "Admin").forEach { (r, label) ->
+                                    val current = p.optString("role") == r
+                                    SmallButton(label, if (current) Tv.Gold else Tv.Light, filled = current) {
+                                        if (!current) act("admin/players/$id/role", JSONObject().put("role", r), "Rola: $label")
+                                    }
+                                }
                             }
                         }
                         if (grantFor == id) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -188,7 +199,9 @@ fun AdminScreen(store: Store) {
 }
 
 /**
- * Panel dewelopera (włączany 7 dotknięciami numeru wersji): narzędzia do testowania symulacji na telefonie.
+ * Panel diagnostyczny (7 dotknięć numeru wersji) – tylko lokalny: informacje o aplikacji i ustawienia interfejsu.
+ * Narzędzia zmieniające grę (gotówka, czas) pokazuje dopiero rola nadana przez serwer (właściciel/admin/developer);
+ * panel nie nadaje żadnych uprawnień ani nie daje dostępu do funkcji serwera.
  */
 @Composable
 fun DevScreen(store: Store, onArcade: () -> Unit) {
@@ -203,10 +216,10 @@ fun DevScreen(store: Store, onArcade: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().background(Tv.Bg).verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Narzędzia do testowania gry. Pieniądze i czas zmieniają się tylko w symulacji na tym telefonie.", color = Tv.Muted, fontSize = 12.sp)
+        Text("Lokalny panel diagnostyczny. Nie zmienia niczego na serwerze.", color = Tv.Muted, fontSize = 12.sp)
         if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 13.sp)
-        if (Api.offline) {
-            SectionTitle("Gotówka gracza")
+        if (Api.offline && Api.isStaff) {
+            SectionTitle("Gotówka gracza (symulacja offline)")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(10_000, 100_000, 1_000_000).forEach { a ->
                     SmallButton("+${fmtCompact(a.toDouble())} USD") { run("dev/grant", JSONObject().put("amount", a), "Dodano $a USD") }
@@ -218,8 +231,11 @@ fun DevScreen(store: Store, onArcade: () -> Unit) {
                     SmallButton("+$h h") { run("dev/advance", JSONObject().put("hours", h), "Przewinięto $h h gry") }
                 }
             }
+        } else if (Api.offline) {
+            Text("Narzędzia testowe (gotówka, czas gry) odblokowuje właściciel serwera, nadając Ci rolę developera.",
+                color = Tv.Light, fontSize = 13.sp)
         } else {
-            Text("Tryb online: pieniądze i czas zmienia administrator w panelu administratora.", color = Tv.Light, fontSize = 13.sp)
+            Text("Tryb online: pieniądze i czas zmienia zespół serwera w panelu administratora.", color = Tv.Light, fontSize = 13.sp)
         }
         SectionTitle("Interfejs")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -237,7 +253,8 @@ fun DevScreen(store: Store, onArcade: () -> Unit) {
         SectionTitle("Diagnostyka")
         TvKv("Tryb", if (Api.offline) "offline" else "online")
         TvKv("Serwer", Api.baseUrl)
-        TvKv("Gracz", "${store.username} (id ${store.userId}, ${store.role})")
+        TvKv("Gracz", "${store.username} (id ${store.userId})")
+        TvKv("Rola z serwera", roleName(Api.knownRole))
         TvKv("Instrumenty", store.assets.size.toString())
         TvKv("Wersja aplikacji", APP_VERSION)
     }

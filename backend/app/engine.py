@@ -191,10 +191,21 @@ def cancel_order(account_id, order_id):
         db.execute("UPDATE orders SET status='CANCELLED' WHERE id=?",(order_id,))
         return {"ok":True,"symbol":order["symbol"]}
 
+def demo_enabled():
+    """Konto demo ze znanym kluczem tylko na żądanie (VE_DEMO_ACCOUNT=1) – na publicznym serwerze to dziura."""
+    import os
+    return os.environ.get("VE_DEMO_ACCOUNT") == "1"
+
 def seed():
+    import secrets as _secrets
     with transaction() as db:
-        db.execute("INSERT OR IGNORE INTO accounts(username,api_key) VALUES('demo','demo-token')")
-        account = db.execute("SELECT id FROM accounts WHERE username='demo'").fetchone()["id"]
+        if demo_enabled():
+            db.execute("INSERT OR IGNORE INTO accounts(username,api_key) VALUES('demo','demo-token')")
+        else:
+            # Wyłącz stare konto demo: klucz systemowy, którym nie da się zalogować.
+            db.execute("UPDATE accounts SET api_key=? WHERE api_key='demo-token'", ("sys-demo-" + _secrets.token_hex(12),))
+        row = db.execute("SELECT id FROM accounts WHERE username='demo' AND api_key='demo-token'").fetchone()
+        account = row["id"] if row else None
 
         for symbol,name,price in [
             ("BTC","Bitcoin","65000"),("ETH","Ethereum","3200"),
@@ -219,6 +230,8 @@ def seed():
             ("INTC","1000"),("JPM","1000"),("KO","1000"),("DIS","1000"),
             ("NFLX","1000"),("ORCL","1000")
         ]:
+            if account is None:
+                break
             av,locked = get_balance(db,account,symbol)
             if av == 0 and locked == 0:
                 set_balance(db,account,symbol,D(amount),D("0"))
