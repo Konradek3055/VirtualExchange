@@ -2,6 +2,7 @@ package pl.virtualexchange.ui
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.util.Log
@@ -36,6 +37,27 @@ object IntroSound {
         private var fade: Job? = null
         private var volume = 0f
         private var released = false
+        private var muted = false
+        internal var onRelease: () -> Unit = {}
+
+        /** Aplikacja w tle albo inna aplikacja przejęła dźwięk (np. połączenie) – muzyka staje. */
+        fun pause() {
+            if (released) return
+            fade?.cancel()
+            try { if (player.isPlaying) player.pause() } catch (_: IllegalStateException) {}
+        }
+
+        /** Powrót do aplikacji: muzyka rusza od miejsca przerwania, z płynnym wejściem (chyba że wyciszona). */
+        fun resume() {
+            if (released) return
+            try {
+                if (player.isPlaying) return
+                volume = 0f
+                player.setVolume(0f, 0f)
+                player.start()
+            } catch (_: IllegalStateException) { return }
+            if (!muted) ramp(target, 600) {}
+        }
 
         internal fun start(fadeInMs: Long) {
             player.setVolume(0f, 0f)
@@ -58,7 +80,7 @@ object IntroSound {
             }
         }
 
-        fun mute(muted: Boolean) { if (!released) ramp(if (muted) 0f else target, 250) {} }
+        fun mute(on: Boolean) { muted = on; if (!released) ramp(if (on) 0f else target, 250) {} }
 
         /** Wyciszenie i zwolnienie odtwarzacza (bez trzasku na końcu). */
         fun stop(fadeOutMs: Long = 600) {
@@ -72,20 +94,33 @@ object IntroSound {
             fade?.cancel()
             try { player.stop() } catch (_: IllegalStateException) {}
             player.release()
+            onRelease()
         }
     }
 
     fun play(ctx: Context, resId: Int, loop: Boolean, volume: Float, fadeInMs: Long = 500): Track? {
         if (!enabled(ctx) || phoneSilenced(ctx)) return null
         return try {
-            val mp = MediaPlayer.create(
-                ctx, resId,
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
-                (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId(),
-            ) ?: return null
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+            val mp = MediaPlayer.create(ctx, resId, attrs, am.generateAudioSessionId()) ?: return null
             mp.isLooping = loop
             val track = Track(mp, volume)
+            // Fokus dźwięku: gdy trwa rozmowa albo gra inna muzyka, intro milczy; utrata fokusu je zatrzymuje.
+            val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(attrs)
+                .setOnAudioFocusChangeListener { change ->
+                    when (change) {
+                        AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> track.pause()
+                        AudioManager.AUDIOFOCUS_GAIN -> track.resume()
+                    }
+                }.build()
+            if (am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                mp.release()
+                return null
+            }
+            track.onRelease = { am.abandonAudioFocusRequest(focus) }
             if (!loop) mp.setOnCompletionListener { track.release() }
             track.also { it.start(fadeInMs) }
         } catch (e: Exception) {

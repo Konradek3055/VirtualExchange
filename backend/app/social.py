@@ -73,6 +73,9 @@ def init_tables(db) -> None:
     }.items():
         if column not in cols:
             db.execute(f"ALTER TABLE accounts ADD COLUMN {column} {decl}")
+            if column == "reset_expires":
+                # Kody resetu wydane przed wprowadzeniem terminu dostają 24 h od aktualizacji serwera.
+                db.execute("UPDATE accounts SET reset_expires=? WHERE must_change_password=1", (int(time.time()) + RESET_CODE_TTL,))
     db.executescript("""
     CREATE TABLE IF NOT EXISTS chat_messages(
         id INTEGER PRIMARY KEY AUTOINCREMENT,

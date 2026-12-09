@@ -11,8 +11,8 @@ class _Hanging:
     async def send_json(self, payload):
         await asyncio.sleep(3600)
 
-    async def close(self):
-        self.closed = True
+    async def close(self, code=1000):
+        self.closed = code
 
 
 class _Ok:
@@ -32,5 +32,5 @@ def test_dead_socket_is_dropped_without_blocking(monkeypatch):
     asyncio.run(main.notify("btc"))
     assert time.monotonic() - start < 2.0
     assert live.got == [{"type": "update", "symbol": "BTC"}]
-    assert main.sockets["*"] == {live} and dead.closed
+    assert main.sockets["*"] == {live} and dead.closed == 1011   # klient ma się połączyć ponownie
     main.sockets.clear()

@@ -503,3 +503,16 @@ def test_ownerless_company_coins_are_sold_into_cash(client):
     with transaction() as db:
         set_balance(db, acc, "VXC", D("1"), D("0"))
     assert production.sell_ownerless_coins() == 0
+
+
+def test_accounts_deleted_before_liquidation_are_backfilled(client):
+    p, h = _player(client, "Dawny")
+    key = _company(client, h)
+    with transaction() as db:   # stare usunięcie: konto oznaczone, firmy nieruszone
+        db.execute("UPDATE accounts SET deleted=1, banned=1 WHERE id=?", (p["id"],))
+        db.execute("DELETE FROM production_meta WHERE key='deleted_owners_closed'")
+    hh = get_balance_households()
+    cash = D(_state(key)["cash"])
+    production.economy_hour()
+    assert _state(key)["stage"] == "LIQUIDATED"
+    assert get_balance_households() >= hh + cash - D("1000")   # gotówka firmy wróciła (minus zakupy ludności w tej godzinie)

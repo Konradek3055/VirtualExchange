@@ -484,7 +484,7 @@ async def _send_or_drop(target, ws, payload):
     except Exception:
         sockets.get(target, set()).discard(ws)
         try:
-            await asyncio.wait_for(ws.close(), 1.0)
+            await asyncio.wait_for(ws.close(code=1011), 1.0)
         except Exception:
             pass
 

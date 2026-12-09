@@ -185,9 +185,22 @@ fun FirstLaunchIntro(onDone: () -> Unit) {
     val preview = LocalInspectionMode.current
     var track by remember { mutableStateOf<IntroSound.Track?>(null) }
     var muted by remember { mutableStateOf(false) }
-    DisposableEffect(Unit) {
-        if (!preview) track = IntroSound.play(ctx, R.raw.intro_music, loop = true, volume = 0.6f, fadeInMs = 1500)
-        onDispose { track?.stop(700) }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        if (!preview && track == null) track = IntroSound.play(ctx, R.raw.intro_music, loop = true, volume = 0.6f, fadeInMs = 1500)
+        // Ekran domowy, połączenie, blokada: muzyka staje i wraca dopiero z aplikacją.
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> track?.pause()
+                androidx.lifecycle.Lifecycle.Event.ON_START -> track?.resume()
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            track?.stop(700)
+        }
     }
     val count = 6
     val durations = listOf(5.5f, 6f, 6f, 6.5f, 6f, 99f)

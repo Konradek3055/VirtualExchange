@@ -799,8 +799,9 @@ def _end_contracts(db, cid: int, reason: str) -> int:
         db.execute("UPDATE company_contracts SET status=?, awaiting=NULL WHERE id=?",
                    ("terminated" if c["status"] == "active" else "rejected", c["id"]))
         other = c["buyer"] if c["seller"] == cid else c["seller"]
-        row = db.execute("SELECT owner_id, state FROM player_companies WHERE id=?", (other,)).fetchone()
-        if row:
+        row = db.execute("SELECT c.owner_id, c.state, a.deleted FROM player_companies c JOIN accounts a ON a.id=c.owner_id "
+                         "WHERE c.id=?", (other,)).fetchone()
+        if row and not row["deleted"]:
             name = json.loads(row["state"]).get("name", f"BIZ-{other}")
             notify(db, row["owner_id"], f"Umowa #{c['id']} firmy {name} wygasła bez kar: {reason}.", "contract")
     return len(rows)
@@ -1421,6 +1422,11 @@ def economy_hour() -> None:
     """Godzina gry dla wszystkich firm graczy: rejestracje, produkcja, sprzedaż, płace, IPO."""
     with transaction() as db:
         init_tables(db)
+        if _meta(db, "deleted_owners_closed") != "1":
+            # Konta usunięte przed wprowadzeniem likwidacji: jednorazowo porządkujemy ich firmy tak samo.
+            for r in db.execute("SELECT id FROM accounts WHERE deleted=1").fetchall():
+                close_owner_companies(db, r["id"])
+            _set_meta(db, "deleted_owners_closed", "1")
         m = _market(db)
         # Prywatne firmy zablokowanych graczy stoją (ban można cofnąć), firmy usuniętych są zlikwidowane.
         # Spółki giełdowe działają dalej bez aktywnego właściciela – ich akcjonariusze nie tracą firmy.
@@ -1675,11 +1681,12 @@ def sell_ownerless_coins() -> int:
     from .schemas import OrderIn
     with connect() as db:
         init_tables(db)
-        rows = [(r["id"], json.loads(r["state"])) for r in db.execute("SELECT id, state FROM player_companies")]
+        rows = [(r["id"], r["deleted"], json.loads(r["state"])) for r in db.execute(
+            "SELECT c.id, c.state, a.deleted FROM player_companies c JOIN accounts a ON a.id=c.owner_id")]
     done = 0
-    for cid, st in rows:
+    for cid, deleted, st in rows:
         acc = st.get("treasury_account")
-        if st.get("stage") != "PUBLIC" or not st.get("ownerless") or not acc:
+        if st.get("stage") != "PUBLIC" or not (deleted or st.get("ownerless")) or not acc:
             continue
         with connect() as db:
             qty = get_balance(db, acc, COIN)[0].quantize(D("0.00000001"), rounding=ROUND_DOWN)
@@ -1689,6 +1696,9 @@ def sell_ownerless_coins() -> int:
             place_order(acc, OrderIn(symbol=COIN, side="sell", order_type="market", quantity=str(qty)))
         except HTTPException:
             continue   # brak rynku – monety poczekają do następnej godziny
+        except Exception:
+            log.exception("Sprzedaż urobku spółki BIZ-%s bez właściciela nie powiodła się", cid)
+            continue
         with transaction() as db:
             row = db.execute("SELECT state FROM player_companies WHERE id=?", (cid,)).fetchone()
             cur = json.loads(row["state"])

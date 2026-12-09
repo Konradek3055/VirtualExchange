@@ -367,8 +367,15 @@ object Api {
                     if (webSocket === socket) scheduleReconnect()
                 }
 
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    // Serwer zamyka połączenie (np. po zawieszeniu sieci) – odpowiadamy i łączymy się na nowo.
+                    webSocket.close(1000, null)
+                    if (webSocket === socket) scheduleReconnect()
+                }
+
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (webSocket === socket && code != 1000) scheduleReconnect()
+                    // disconnect() najpierw zeruje socket, więc tu trafia tylko nieplanowane zamknięcie bieżącego gniazda.
+                    if (webSocket === socket) scheduleReconnect()
                 }
             })
         } catch (e: Exception) {
