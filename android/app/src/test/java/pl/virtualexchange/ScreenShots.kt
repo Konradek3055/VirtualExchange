@@ -138,8 +138,8 @@ class ScreenShots {
     @Test fun introFirst() { shot("11-intro-1-logo", settleMs = 2900) { pl.virtualexchange.ui.FirstLaunchIntro {} } }
 
     private fun introScene(name: String, nexts: Int) = shot(name, settleMs = 400, before = {
-        repeat(nexts) { rule.onNodeWithText("Dalej ›").performClick(); repeat(4) { tick() } }
-        repeat(30) { tick() }
+        repeat(nexts) { rule.onNodeWithText("Dalej ›").performClick(); repeat(2) { tick() } }
+        repeat(14) { tick() }
     }) { pl.virtualexchange.ui.FirstLaunchIntro {} }
 
     @Test fun introMarket() = introScene("11-intro-2-gielda", 1)

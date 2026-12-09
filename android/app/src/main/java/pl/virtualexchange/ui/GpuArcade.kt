@@ -425,7 +425,7 @@ private fun BearBreaker() {
         drawLabel(m, "BEAR/USD ${String.format(java.util.Locale.US, "%.2f", st.price)}", Offset(16.dp.toPx(), 18.dp.toPx()), 13.sp,
             if (st.price >= 100f) Tv.Up else Tv.Down, bold = true)
         drawLabel(m, "wynik ${st.score} · rekord ${st.best} · poziom ${st.level}", Offset(16.dp.toPx(), 40.dp.toPx()), 12.sp, Tv.Light)
-        for (i in 0 until st.lives) drawCircle(Tv.Gold, 5.dp.toPx(), Offset(w - 70.dp.toPx() - i * 14.dp.toPx(), 56.dp.toPx()))
+        for (i in 0 until st.lives) drawCircle(Tv.Gold, 5.dp.toPx(), Offset(22.dp.toPx() + i * 14.dp.toPx(), 70.dp.toPx()))
         drawLine(Tv.Line, Offset(0f, h * 0.12f), Offset(w, h * 0.12f), 1f)
         // Świece
         st.bricks.forEach { k ->
