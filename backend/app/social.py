@@ -42,6 +42,7 @@ CHANGELOG = [
         "Firmy usuniętych kont: prywatne likwidowane, spółki giełdowe działają dalej dla akcjonariuszy",
         "Kod resetu hasła ważny 24 h; stabilniejszy serwer po zamknięciu aplikacji",
         "Wprowadzenie z muzyką zgraną ze scenami, płynniejsze przejścia; lżejsza i szybsza wersja release",
+        "Interfejs po polsku i po angielsku (Ustawienia → Język / Language)",
     ]},
 ]
 DEFAULT_SETTINGS = {

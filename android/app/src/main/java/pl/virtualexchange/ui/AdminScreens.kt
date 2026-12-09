@@ -16,7 +16,6 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,7 +140,7 @@ fun AdminScreen(store: Store) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (admin) Icon(Icons.Outlined.Shield, null, tint = Tv.Gold, modifier = Modifier.size(16.dp))
                             Text(" " + p.optString("username"), color = if (banned) Tv.Down else Color.White, fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), translate = false)
                             Text(fmtCompact(p.optDouble("equity")) + " $", color = Tv.Light, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                         }
                         Text(roleName(p.optString("role")) + " · USD ${fmtUsd(p.optDouble("usd"))}" + (if (banned) " · zablokowany" else "") +

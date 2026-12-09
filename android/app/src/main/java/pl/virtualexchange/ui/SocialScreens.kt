@@ -26,7 +26,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +72,7 @@ private val LOCAL_CHANGELOG = listOf(
         "Umowy dostaw między firmami graczy",
         "Wprowadzenie z muzyką zgraną ze scenami (powtórzysz je w Ustawieniach), płynniejsze przejścia",
         "Lżejsza i szybsza aplikacja: wydanie zoptymalizowane zamiast wersji debug",
+        "Interfejs po polsku i po angielsku (Ustawienia → Język / Language)",
         "Kopalnia online pokazuje tylko dane z serwera – bez szacunków telefonu",
     ),
     "0.8" to listOf(
@@ -145,17 +145,17 @@ fun ChatScreen(store: Store, onProfile: (String) -> Unit) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onProfile(m.optString("username")) }) {
                         if (admin) Icon(Icons.Outlined.Shield, "Administrator", tint = Tv.Gold, modifier = Modifier.size(12.dp))
-                        Text(" " + m.optString("username"), color = if (admin) Tv.Gold else Tv.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(" " + m.optString("username"), color = if (admin) Tv.Gold else Tv.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, translate = false)
                         Text("  " + timeLabel(m.optLong("created_at")), color = Tv.Muted, fontSize = 10.sp)
                     }
-                    Text(m.optString("text"), color = if (mine) Color(0xFF14171C) else Color.White, fontSize = 14.sp,
+                    Text(m.optString("text"), color = if (mine) Color(0xFF14171C) else Color.White, fontSize = 14.sp, translate = false,
                         modifier = Modifier.padding(top = 2.dp).widthIn(max = 300.dp).clip(RoundedCornerShape(14.dp))
                             .background(if (mine) Tv.Gold else Tv.Card)
                             .combinedClickable(onClick = {}, onLongClick = {
                                 if (store.isAdmin) scope.launch {
                                     try { Api.delete("admin/chat/${m.optInt("id")}"); load() }
                                     catch (e: Exception) {
-                                        android.widget.Toast.makeText(ctx, "Nie usunięto wiadomości: ${e.message ?: "błąd serwera"}",
+                                        android.widget.Toast.makeText(ctx, I18n.tr("Nie usunięto wiadomości: ${I18n.tr(e.message ?: "błąd serwera")}"),
                                             android.widget.Toast.LENGTH_LONG).show()
                                     }
                                 }

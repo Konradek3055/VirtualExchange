@@ -175,4 +175,26 @@ class ScreenShots {
     } }
 
     @Test fun portfolio() { val s = store(); shot("20-portfel") { pl.virtualexchange.ui.TvPortfolioTab(s, kotlinx.coroutines.MainScope()) } }
+
+    /** Te same ekrany po angielsku (słownik z assets). */
+    private fun english(block: () -> Unit) {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        pl.virtualexchange.ui.I18n.init(ctx)
+        pl.virtualexchange.ui.I18n.set(ctx, "en")
+        try { block() } finally { pl.virtualexchange.ui.I18n.set(ctx, "pl") }
+    }
+
+    @Test fun homeEnglish() = english { val s = store(); shot("21-start-en") { TvHomeTab(s, {}, {}, {}, {}, {}) } }
+
+    @Test fun miningShopEnglish() = english { val s = store(); shot("22-kopalnia-sklep-en", settleMs = 3500, before = {
+        rule.onNodeWithText("Store").performClick()
+    }) { MiningScreen(s) {} } }
+
+    @Test fun productionEnglish() = english { val s = store(); shot("23-firmy-en", settleMs = 3000) {
+        pl.virtualexchange.ui.TvCompanyTab(s, kotlinx.coroutines.MainScope())
+    } }
+
+    @Test fun introEnglish() = english { shot("24-intro-en", settleMs = 400, before = {
+        rule.onNodeWithText("Next ›").performClick(); repeat(16) { tick() }
+    }) { pl.virtualexchange.ui.FirstLaunchIntro {} } }
 }

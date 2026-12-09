@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(applicationContext)
+        pl.virtualexchange.ui.I18n.init(applicationContext)
         val firstLaunch = !IntroPrefs.seen(applicationContext)
         setContent {
             VeTheme {

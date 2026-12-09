@@ -916,6 +916,19 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
         SettingsRow("Powiadomienia", if (store.unread > 0) "${store.unread} nowych" else "Ogłoszenia i zdarzenia") { onOpen("notifications") }
         SettingsRow("Co nowego", "Wersja $APP_VERSION i lista zmian") { onOpen("changelog") }
         SettingsRow("Obejrzyj wprowadzenie", "Animacja powitalna z muzyką") { onOpen("intro") }
+        // Język interfejsu: jak w telefonie, polski albo angielski (zmiana od razu, bez restartu).
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            Text("Język / Language", color = Color.White, fontSize = 14.sp, translate = false)
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("system" to (if (I18n.english) "Phone" else "Jak w telefonie"), "pl" to "Polski", "en" to "English").forEach { (code, label) ->
+                    val sel = I18n.choice == code
+                    Text(label, color = if (sel) Color(0xFF14171C) else Tv.Light, fontSize = 13.sp, translate = false,
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (sel) Tv.Gold else Tv.Chip)
+                            .clickable { I18n.set(ctx, code) }.padding(horizontal = 12.dp, vertical = 7.dp))
+                }
+            }
+        }
         var startSound by remember { mutableStateOf(IntroSound.enabled(ctx)) }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

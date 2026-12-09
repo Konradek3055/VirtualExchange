@@ -1,0 +1,39 @@
+package pl.virtualexchange
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import pl.virtualexchange.ui.I18n
+
+/** Słownik interfejsu: dokładne teksty, wzorce z liczbami, zagnieżdżone fragmenty i tryb polski bez zmian. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class I18nTest {
+    private val ctx get() = RuntimeEnvironment.getApplication()
+
+    @Before fun english() { I18n.init(ctx); I18n.set(ctx, "en") }
+    @After fun polish() { I18n.set(ctx, "pl") }
+
+    @Test fun exactAndPatterns() {
+        assertEquals("Cancel", I18n.tr("Anuluj"))
+        assertEquals("Level 3 / 5", I18n.tr("Poziom 3 / 5"))
+        assertEquals("Slots: 2 / 6 · Standard", I18n.tr("Miejsca: 2 / 6 · Standard"))
+        assertEquals("You need 1 500,00 USD", I18n.tr("Potrzebujesz 1 500,00 USD"))
+        // Wstawiony fragment też jest tłumaczony.
+        assertEquals("The company needs 50 USD for: Steelworks (cash: 10 USD)", I18n.tr("Firma potrzebuje 50 USD na: Huta stali (kasa: 10 USD)"))
+        // Nieznany tekst zostaje bez zmian.
+        assertEquals("BTC/USD", I18n.tr("BTC/USD"))
+        assertEquals("", I18n.tr(""))
+    }
+
+    @Test fun polishModeIsIdentity() {
+        I18n.set(ctx, "pl")
+        assertEquals("Anuluj", I18n.tr("Anuluj"))
+        assertEquals("Poziom 3 / 5", I18n.tr("Poziom 3 / 5"))
+    }
+}
