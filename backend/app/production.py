@@ -198,9 +198,11 @@ def _from_households(db, amount: Decimal) -> bool:
 
 def _company_id(db, key: str) -> int | None:
     """Firma gracza po kluczu BIZ-n albo po tickerze, pod którym zadebiutowała."""
-    m = re.fullmatch(r"BIZ-(\d+)", (key or "").upper())
+    m = re.fullmatch(r"BIZ-(\d{1,18})", (key or "").upper())
     if m:
         return int(m.group(1))
+    if (key or "").upper().startswith("BIZ-"):
+        return None
     # Ticker wskazuje firmę dopiero po udanym debiucie – zgłoszony lub odrzucony ticker nie przejmuje cudzych tras.
     for r in db.execute("SELECT id,state FROM player_companies"):
         st = json.loads(r["state"])
@@ -1059,7 +1061,7 @@ def _contracts_payload(db, cid: int) -> dict:
     for r in db.execute("SELECT id,state FROM player_companies"):
         names.setdefault(r["id"], json.loads(r["state"]).get("name", f"BIZ-{r['id']}"))
     rows = db.execute("SELECT * FROM company_contracts WHERE seller=? OR buyer=? ORDER BY id", (cid, cid)).fetchall()
-    return {"contracts": [_contract_row(db, r, names) for r in rows], "partners": partners,
+    return {"self": f"BIZ-{cid}", "contracts": [_contract_row(db, r, names) for r in rows], "partners": partners,
             "market": _market_view(_market(db))}
 
 
@@ -1208,13 +1210,21 @@ def _settle_contracts(db, by_buyer: dict, by_id: dict, books) -> None:
             failed = c["failed_total"]
             if missing > 1e-6:
                 failed += missing
-                pen = _money(D(c["price"]) * D(str(missing)) * CONTRACT_PENALTY * D(str(effects(seller)["penalty"])))
-                pen = min(pen, max(D("0"), _dec(seller, "cash")))
-                if pen > 0:
-                    _add(seller, "cash", -pen)
-                    _add(buyer, "cash", pen)
-                    penalties += pen
-                seller["reputation"] = max(0.0, float(seller.get("reputation", 50.0)) - 0.15)
+                # Kto zawinił: brak towaru u sprzedawcy, czy brak pieniędzy u kupującego (towar leżał, ale nie było czym zapłacić).
+                left_in_stock = seller["network"].get("stock", {}).get(good, 0.0)
+                seller_short = max(0.0, missing - left_in_stock)
+                buyer_short = missing - seller_short
+                for qty_short, payer, payee in ((seller_short, seller, buyer), (buyer_short, buyer, seller)):
+                    if qty_short <= 1e-6:
+                        continue
+                    pen = _money(D(c["price"]) * D(str(qty_short)) * CONTRACT_PENALTY *
+                                 D(str(effects(seller)["penalty"] if payer is seller else 1.0)))
+                    pen = min(pen, max(D("0"), _dec(payer, "cash")))
+                    if pen > 0:
+                        _add(payer, "cash", -pen)
+                        _add(payee, "cash", pen)
+                        penalties += pen
+                    payer["reputation"] = max(0.0, float(payer.get("reputation", 50.0)) - 0.15)
             left = c["hours_left"] - 1
             db.execute("UPDATE company_contracts SET delivered_total=delivered_total+?, failed_total=?, penalties=?, "
                        "hour_delivered=0, hours_left=?, status=? WHERE id=?",

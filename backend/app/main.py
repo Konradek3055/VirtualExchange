@@ -11,7 +11,7 @@ from .economy import scheduler as economy_scheduler
 from . import market_bots
 from . import mining
 from . import social
-from fastapi import Request
+from fastapi import Request, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
@@ -278,7 +278,7 @@ def company_contracts(symbol:str, x_api_key:str|None=Header(default=None)):
     return production.contracts_view(symbol, account["id"])
 
 @app.post("/companies/{symbol}/contracts/{contract_id}/{op}")
-def company_contract_op(symbol:str, contract_id:int, op:str, x_api_key:str|None=Header(default=None)):
+def company_contract_op(symbol:str, op:str, contract_id:int=Path(ge=1, le=2**62), x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
     return production.contract_action(symbol, account["id"], contract_id, op)
 

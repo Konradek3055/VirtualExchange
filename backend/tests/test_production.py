@@ -300,3 +300,34 @@ def test_own_companies_contract_is_active_and_penalizes_shortfall(client):
         production.economy_hour()
     c = client.get(f"/companies/{plant}/contracts", headers=h).json()["contracts"][0]
     assert c["status"] == "completed" and c["failed_total"] > 0 and D(c["penalties"]) > 0
+
+
+def test_broke_buyer_cannot_farm_penalties(client):
+    _, hf = _player(client, "Uczciwy", usd="200000")
+    farm = _producer(client, hf, "farm", 6)
+    _, hp = _player(client, "Cwaniak", usd="200000")
+    plant = _producer(client, hp, "food_plant", 9)
+    price = client.get("/market/commodities").json()["grain"]["price"]
+    c = client.post(f"/companies/{plant}/contracts", json={"partner": farm, "good": "grain", "side": "buy",
+                                                          "qty": 10, "price": price, "hours": 5}, headers=hp).json()["contracts"][0]
+    client.post(f"/companies/{farm}/contracts/{c['id']}/accept", headers=hf)
+    cid = int(plant.split("-")[1])
+    with transaction() as db:
+        st = json.loads(db.execute("SELECT state FROM player_companies WHERE id=?", (cid,)).fetchone()["state"])
+        st["cash"] = "0"
+        db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), cid))
+    farm_cash = D(client.get(f"/companies/{farm}/development", headers=hf).json()["cash"])
+    production.economy_hour()
+    assert D(client.get(f"/companies/{farm}/development", headers=hf).json()["cash"]) >= farm_cash - D("100")   # płace, nie kary
+    c = client.get(f"/companies/{farm}/contracts", headers=hf).json()
+    assert c["self"] == farm
+
+
+def test_huge_ids_are_not_500(client):
+    _, h = _player(client, "Duzy")
+    key = _company(client, h)
+    assert client.post(f"/companies/{key}/contracts/99999999999999999999999/accept", headers=h).status_code == 422
+    r = client.post(f"/companies/{key}/contracts", json={"partner": "BIZ-99999999999999999999999", "good": "grain",
+                                                       "side": "buy", "qty": 1, "price": "1", "hours": 1}, headers=h)
+    assert r.status_code in (400, 404)
+    assert client.get("/companies/BIZ-99999999999999999999999/development", headers=h).status_code in (403, 404)

@@ -77,6 +77,8 @@ fun ContractsPanel(store: Store, key: String, goodName: (String) -> String) {
         return
     }
     val contracts = d.optJSONArray("contracts").objs()
+    // Serwer podaje własny klucz firmy (BIZ-n) – po IPO ekran działa pod tickerem, a umowy mówią w BIZ-n.
+    val self = d.optString("self").ifBlank { key }
     val active = contracts.filter { it.optString("status") == "active" }
     val pending = contracts.filter { it.optString("status") == "pending" }
     val ended = contracts.filter { it.optString("status") !in setOf("active", "pending") }.reversed()
@@ -224,7 +226,7 @@ fun ContractsPanel(store: Store, key: String, goodName: (String) -> String) {
         }
         if (pending.isNotEmpty()) item { TvSection("Propozycje (${pending.size})") }
         items(pending, key = { "p" + it.optInt("id") }) { c ->
-            val mineToDecide = c.optString("awaiting") == key
+            val mineToDecide = c.optString("awaiting") == self
             fun decide(op: String, msg: String) {
                 busy = true
                 scope.launch {
@@ -233,7 +235,7 @@ fun ContractsPanel(store: Store, key: String, goodName: (String) -> String) {
                     finally { busy = false }
                 }
             }
-            ContractCard(c, key, goodName, true) {}
+            ContractCard(c, self, goodName, true) {}
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (mineToDecide) {
                     Button(onClick = { decide("accept", "Umowa przyjęta – dostawy ruszają od następnej godziny.") }, enabled = !busy,
@@ -255,7 +257,7 @@ fun ContractsPanel(store: Store, key: String, goodName: (String) -> String) {
                     "Bez umów firma kupuje na rynku hurtowym albo z importu, a sprzedaje po bieżącej cenie.")
             }
         }
-        items(active, key = { "c" + it.optInt("id") }) { c -> ContractCard(c, key, goodName, busy) { id ->
+        items(active, key = { "c" + it.optInt("id") }) { c -> ContractCard(c, self, goodName, busy) { id ->
             busy = true
             scope.launch {
                 try {
@@ -271,7 +273,7 @@ fun ContractsPanel(store: Store, key: String, goodName: (String) -> String) {
                 Text((if (showEnded) "▾ " else "▸ ") + "Zakończone (${ended.size})", color = Tv.Muted, fontSize = 13.sp,
                     modifier = Modifier.clickable { showEnded = !showEnded }.padding(vertical = 6.dp))
             }
-            if (showEnded) items(ended.take(30), key = { "e" + it.optInt("id") }) { c -> ContractCard(c, key, goodName, true) {} }
+            if (showEnded) items(ended.take(30), key = { "e" + it.optInt("id") }) { c -> ContractCard(c, self, goodName, true) {} }
         }
     }
 }
