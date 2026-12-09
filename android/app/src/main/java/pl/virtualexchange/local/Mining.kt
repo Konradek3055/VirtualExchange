@@ -338,7 +338,7 @@ object MiningOutlook {
             o.profitDay <= 0 -> "Teraz się nie opłaca."
             rank == 0 -> "Teraz najszybszy zwrot w swojej klasie."
             rank == peers - 1 -> "Teraz najwolniejszy zwrot w swojej klasie."
-            else -> "Zwrot: ${rank + 1}. miejsce z $peers w swojej klasie."
+            else -> "Zwrot: miejsce ${rank + 1} z $peers w swojej klasie."
         }
         val sb = StringBuilder(head).append(" Najlepiej kopie ${o.bestCoin} (${pl(o.wattsPerUnit ?: 0.0)} W na 1 $unit).")
         if (o.profitDay > 0) {

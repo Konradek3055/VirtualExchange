@@ -381,7 +381,7 @@ def _outlook_note(h: dict, o: dict, rank: int, peers: int, power_price: float) -
     elif rank == peers - 1:
         head = "Teraz najwolniejszy zwrot w swojej klasie."
     else:
-        head = f"Zwrot: {rank + 1}. miejsce z {peers} w swojej klasie."
+        head = f"Zwrot: miejsce {rank + 1} z {peers} w swojej klasie."
     parts = [head, f"Najlepiej kopie {o['best_coin']} ({_pl(o['watts_per_unit'])} W na 1 {unit})."]
     if o["profit_day"] > 0:
         parts.append(f"Przy Twoim prądzie ({_pl(power_price)} USD/kWh) zysk ok. {_pl(o['profit_day'])} USD na dobę gry"
