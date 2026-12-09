@@ -8,42 +8,40 @@ from .assets import asset_info, create_user_asset, report_asset
 from .economy.api import router as economy_router
 from .economy import scheduler as economy_scheduler
 from . import market_bots
+from . import mining
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
+from contextlib import asynccontextmanager
 import calendar
 import secrets
 import time
 import sqlite3
 from decimal import Decimal
 
-app = FastAPI(title="VirtualExchange API",version="1.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    seed()
+    economy_scheduler.bootstrap_if_requested()   # po init_db()
+    seconds = economy_scheduler.interval_seconds()
+    tasks = []
+    if seconds:
+        tasks.append(asyncio.create_task(economy_scheduler.run_loop(seconds)))
+    if mining.mining_enabled():
+        tasks.append(asyncio.create_task(mining.run_loop()))
+    if market_bots.bots_enabled():
+        await asyncio.to_thread(market_bots.seed_bots_and_history)
+        tasks.append(asyncio.create_task(market_bots.run_loop(market_bots.bot_interval_seconds(), notify_many)))
+    try:
+        yield
+    finally:
+        for task in tasks:
+            task.cancel()
+
+app = FastAPI(title="VirtualExchange API",version="1.1",lifespan=lifespan)
 app.include_router(economy_router)
 app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["*"],allow_headers=["*"])
 sockets = {}
-
-@app.on_event("startup")
-def startup():
-    init_db()
-    seed()
-
-@app.on_event("startup")
-async def start_economy_ticker():
-    economy_scheduler.bootstrap_if_requested()   # after init_db(): registered after startup()
-    seconds = economy_scheduler.interval_seconds()
-    if seconds:
-        app.state.economy_task = asyncio.create_task(economy_scheduler.run_loop(seconds))
-    if market_bots.bots_enabled():
-        await asyncio.to_thread(market_bots.seed_bots_and_history)
-        app.state.bots_task = asyncio.create_task(
-            market_bots.run_loop(market_bots.bot_interval_seconds(), notify_many)
-        )
-
-@app.on_event("shutdown")
-async def stop_economy_ticker():
-    for attr in ("economy_task", "bots_task"):
-        task = getattr(app.state, attr, None)
-        if task:
-            task.cancel()
 
 def account_from_key(key):
     if not key:
@@ -56,7 +54,7 @@ def account_from_key(key):
 
 @app.get("/health")
 def health():
-    return {"ok":True,"version":"1.0"}
+    return {"ok":True,"version":"1.1","features":["market","bots","mining","sentiment"]}
 
 @app.post("/accounts")
 def create_account(body:CreateAccount):
@@ -216,6 +214,49 @@ def bots():
     if not market_bots.bots_enabled():
         return []
     return market_bots.bot_overview()
+
+@app.get("/mining")
+def mining_view(x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return mining.view(account["id"])
+
+@app.post("/mining/{op}")
+def mining_action(op:str, body:dict, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    try:
+        return mining.action(account["id"], op, body or {})
+    except mining.MiningError as error:
+        raise HTTPException(400, str(error))
+
+@app.get("/leaderboard")
+def leaderboard(limit:int=20):
+    """Ranking graczy serwera według wartości portfela (bez botów i kont systemowych)."""
+    with connect() as db:
+        rows = db.execute(
+            "SELECT a.id, a.username, b.symbol, b.available, b.locked, s.last_price FROM accounts a "
+            "JOIN balances b ON b.account_id=a.id LEFT JOIN assets s ON s.symbol=b.symbol "
+            "WHERE a.api_key NOT LIKE 'bot-%' AND a.api_key NOT LIKE 'sys-%'"
+        ).fetchall()
+        farms = {r["account_id"] for r in db.execute("SELECT account_id FROM mining_farms")}
+    totals = {}
+    for r in rows:
+        qty = Decimal(r["available"] or "0") + Decimal(r["locked"] or "0")
+        value = qty if r["symbol"] == "USD" else qty * Decimal(r["last_price"] or "0")
+        entry = totals.setdefault(r["id"], {"id": r["id"], "username": r["username"], "equity": Decimal("0")})
+        entry["equity"] += value
+    ranked = sorted(totals.values(), key=lambda e: e["equity"], reverse=True)[:max(1, min(limit, 100))]
+    return [{"rank": i + 1, "id": e["id"], "username": e["username"], "equity": float(e["equity"]),
+             "miner": e["id"] in farms} for i, e in enumerate(ranked)]
+
+@app.get("/server/info")
+def server_info():
+    with connect() as db:
+        players = db.execute("SELECT COUNT(*) FROM accounts WHERE api_key NOT LIKE 'bot-%' AND api_key NOT LIKE 'sys-%'").fetchone()[0]
+        miners = db.execute("SELECT COUNT(*) FROM mining_farms").fetchone()[0]
+        trades = db.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
+        assets = db.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
+    return {"version": "1.1", "players": players, "miners": miners, "trades": trades, "assets": assets,
+            "mining_time_scale": mining.time_scale(), "bots": market_bots.bots_enabled()}
 
 @app.get("/market/sentiment")
 def market_sentiment():

@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -256,7 +255,7 @@ private val DEMO_CANDLES: List<FloatArray> = run {
 private fun MarketScene(t: Float) {
     Column(Modifier.fillMaxSize().padding(top = 90.dp)) {
         SceneText(t, "Giełda na żywo", "Każda świeca to prawdziwe transakcje",
-            "Akcje, kryptowaluty i spółki graczy. Księga zleceń, wykresy jak w TradingView i boty, które handlują przez całą dobę.")
+            "Akcje, kryptowaluty i spółki innych graczy. Księga zleceń, wykresy jak w TradingView i rynek, który działa przez całą dobę.")
         Canvas(Modifier.fillMaxWidth().height(300.dp).padding(horizontal = 20.dp, vertical = 24.dp)) {
             val shown = (phase(t, 0.6f, 4.5f) * DEMO_CANDLES.size).toInt().coerceAtLeast(1)
             val list = DEMO_CANDLES.take(shown).toMutableList()
@@ -302,43 +301,36 @@ private fun MarketScene(t: Float) {
 @Composable
 private fun BotsScene(t: Float) {
     Column(Modifier.fillMaxSize().padding(top = 90.dp)) {
-        SceneText(t, "Rynek, który żyje", "Boty z charakterem i nastroje tłumu",
-            "Inwestor szuka okazji, wieloryb kupuje panikę, kwant czyta księgę zleceń. Gdy rośnie chciwość – tłum kupuje na fali.")
-        val mood = 50f + 38f * sin(t * 0.9f - 1.2f)
-        Canvas(Modifier.fillMaxWidth().height(150.dp).padding(top = 22.dp)) {
-            val stroke = 14.dp.toPx()
-            val d = minOf(size.width * 0.6f, size.height * 2f - stroke)
-            val tl = Offset((size.width - d) / 2, stroke / 2)
-            val segs = listOf(Tv.Down, Color(0xFFE8833A), Color(0xFF5E6673), Color(0xFF7BD88F), Tv.Up)
-            segs.forEachIndexed { i, c -> drawArc(c, 180f + i * 36f + 2f, 32f, false, tl, Size(d, d), style = Stroke(stroke)) }
-            val c = Offset(size.width / 2, tl.y + d / 2)
-            val ang = Math.toRadians(180.0 + mood / 100.0 * 180.0)
-            val r = d / 2 - stroke * 1.4f
-            drawLine(Color.White, c, Offset(c.x + (kotlin.math.cos(ang) * r).toFloat(), c.y + (sin(ang) * r).toFloat()), 4.dp.toPx(), cap = StrokeCap.Round)
-            drawCircle(Color.White, 6.dp.toPx(), c)
-        }
-        Text(when { mood < 30 -> "Strach"; mood < 45 -> "Ostrożność"; mood < 60 -> "Neutralnie"; mood < 75 -> "Chciwość"; else -> "Euforia" },
-            color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterHorizontally))
-        Spacer(Modifier.height(12.dp))
-        val bots = listOf(
-            Triple("Kuba", "Inwestor wartościowy", if (mood < 50) "kupuje tanio" else "czeka"),
-            Triple("Ola", "Momentum", if (sin(t * 0.9f - 1.2f) > 0) "jedzie z trendem" else "zamyka pozycję"),
-            Triple("Wieloryb", "Wieloryb krypto", if (mood < 30) "skupuje BTC!" else if (mood > 72) "sprzedaje szczyt" else "obserwuje"),
-            Triple("Marek", "Kwant", "czyta księgę"),
-        )
-        bots.forEachIndexed { i, (n, s, act) ->
-            val a = phase(t, 1.2f + i * 0.35f, 1.7f + i * 0.35f)
-            Row(Modifier.padding(horizontal = 24.dp, vertical = 4.dp).fillMaxWidth().alpha(a).offset(x = (30 * (1 - easeOut(a))).dp)
-                .clip(RoundedCornerShape(12.dp)).background(Tv.Card).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Gold.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.SmartToy, null, tint = Tv.Gold, modifier = Modifier.size(20.dp))
-                }
-                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text(n, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(s, color = Tv.Muted, fontSize = 12.sp)
-                }
-                Text(act, color = Tv.Gold, fontSize = 12.sp)
+        SceneText(t, "Gra online", "Jeden rynek dla wszystkich graczy",
+            "Grasz na wspólnym serwerze: Twoje zlecenia spotykają się w księdze z zleceniami innych, a ceny tworzą gracze. Ranking pokazuje, kto zarabia najwięcej.")
+        Spacer(Modifier.height(22.dp))
+        // Ranking, w którym gracze wyprzedzają się na żywo
+        val names = listOf("Ty", "Kamil_PL", "Ania.trader", "HodlerX", "Bartek99")
+        val base = listOf(41_200f, 48_900f, 45_300f, 39_800f, 36_100f)
+        val values = base.mapIndexed { i, v -> v + (if (i == 0) easeOut(phase(t, 1.0f, 5.0f)) * 13_500f else 1_400f * sin(t * 1.3f + i * 1.7f)) }
+        val order = values.indices.sortedByDescending { values[it] }
+        names.indices.forEach { i ->
+            val rank = order.indexOf(i)
+            val a = phase(t, 0.8f + i * 0.2f, 1.3f + i * 0.2f)
+            val me = i == 0
+            Row(
+                Modifier.padding(horizontal = 24.dp).fillMaxWidth().offset(y = (rank * 62 - i * 62).dp).alpha(a)
+                    .padding(vertical = 4.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (me) Tv.Gold.copy(alpha = 0.14f) else Tv.Card)
+                    .border(1.dp, if (me) Tv.Gold else Tv.Line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("#${rank + 1}", color = if (rank == 0) Tv.Gold else Tv.Muted, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(end = 12.dp))
+                Text(names[i], color = Color.White, fontSize = 15.sp, fontWeight = if (me) FontWeight.Bold else FontWeight.Medium,
+                    modifier = Modifier.weight(1f))
+                Text(String.format(java.util.Locale.US, "%,.0f USD", values[i]).replace(',', ' '), color = if (me) Tv.Gold else Tv.Light,
+                    fontSize = 14.sp)
             }
+        }
+        Row(Modifier.padding(horizontal = 24.dp, vertical = 16.dp).alpha(phase(t, 2.5f, 3.0f)), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(Tv.Up))
+            Text("  Serwer online · wspólne sieci kopania · spółki graczy", color = Tv.Muted, fontSize = 12.sp)
         }
     }
 }
@@ -399,7 +391,7 @@ private fun CompanyScene(t: Float) {
 private fun MiningSceneIntro(t: Float) {
     Column(Modifier.fillMaxSize().padding(top = 90.dp)) {
         SceneText(t, "Kopalnia krypto", "Karty graficzne pracują na Ciebie",
-            "Kup ramy i karty, pilnuj prądu i temperatury, wybierz monetę i pulę. Wydobyte monety sprzedasz na giełdzie.")
+            "Wszyscy gracze kopią w tych samych sieciach. Pilnuj prądu i temperatury, wybierz monetę i pulę, a urobek sprzedaj na giełdzie.")
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (i in 0 until 3) {
                 val a = phase(t, 0.9f + i * 0.3f, 1.4f + i * 0.3f)

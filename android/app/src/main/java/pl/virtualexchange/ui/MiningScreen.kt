@@ -115,13 +115,13 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        while (true) { if (Api.offline) reload(); delay(2500) }
+        while (true) { reload(); delay(if (Api.offline) 2500 else 4000) }
     }
 
-    if (!Api.offline) {
+    if (!Api.offline && view == null && error.isNotEmpty()) {
         Column(Modifier.fillMaxSize().background(Tv.Bg).padding(16.dp)) {
             Text("Kopalnia", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            EmptyState("Kopanie działa w trybie offline", "Serwer online dostanie sieci kryptowalut w kolejnym etapie. Przełącz tryb w ustawieniach.")
+            EmptyState("Serwer nie obsługuje jeszcze kopalni", "Zaktualizuj serwer (start_server) – nowa wersja ma wspólne sieci monet dla wszystkich graczy.")
         }
         return
     }
@@ -582,7 +582,7 @@ private fun networkItems(
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 Text("Ty ${String.format(Locale.US, "%.2f", mine / total * 100)}%", color = Tv.Gold, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                if (companies > 0) Text("Firmy ${String.format(Locale.US, "%.1f", companies / total * 100)}%", color = Tv.Blue, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                if (companies > 0) Text(c.optString("others_label", "Firmy") + " ${String.format(Locale.US, "%.1f", companies / total * 100)}%", color = Tv.Blue, fontSize = 11.sp, modifier = Modifier.weight(1f))
                 Text("Sieć ${hashText(total, unit)}", color = Tv.Muted, fontSize = 11.sp)
             }
             TvKv("Nagroda za blok", String.format(Locale.US, "%.6f", c.optDouble("reward")) + " " + c.optString("symbol"), modifier = Modifier.padding(top = 6.dp))

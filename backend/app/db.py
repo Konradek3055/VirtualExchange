@@ -109,6 +109,9 @@ def init_db():
         db.commit()
         from .economy.store import migrate   # additive economy tables + versioned migrations
         migrate(db)
+        from .mining import init_tables as init_mining
+        init_mining(db)
+        db.commit()
 
 @contextmanager
 def transaction():

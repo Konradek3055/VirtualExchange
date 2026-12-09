@@ -23,6 +23,7 @@ class Store {
     var trades by mutableStateOf(listOf<JSONObject>())
     var bots by mutableStateOf(listOf<JSONObject>())
     var sentiment by mutableStateOf<JSONObject?>(null)
+    var leaderboard by mutableStateOf(listOf<JSONObject>())
     var candles by mutableStateOf(listOf<Candle>())
     var selected by mutableStateOf("BTC")
     /** Strona formularza ustawiana z ekranu instrumentu (Kup / Sprzedaj). */
@@ -115,7 +116,9 @@ class Store {
                 selected = assets.first().optString("symbol")
             }
             refreshMarket()
-            bots = try { Api.getArray("bots").objects() } catch (_: Exception) { emptyList() }
+            // Online liczą się gracze (ranking); boty pokazujemy tylko w trybie offline.
+            bots = if (Api.offline) try { Api.getArray("bots").objects() } catch (_: Exception) { emptyList() } else emptyList()
+            leaderboard = if (Api.offline) emptyList() else try { Api.getArray("leaderboard").objects() } catch (_: Exception) { emptyList() }
             sentiment = try { Api.getObject("market/sentiment") } catch (_: Exception) { null }
             try { refreshSparks() } catch (_: Exception) {}
             status = if (Api.offline) "OFFLINE · symulacja z botami" else "ONLINE · wspólny rynek"

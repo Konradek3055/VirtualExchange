@@ -153,6 +153,29 @@ fun TvHomeTab(
             }
         }
 
+        if (store.leaderboard.isNotEmpty()) {
+            item { HorizontalDivider(color = Tv.Line, thickness = 6.dp) }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    TvSection("Ranking graczy")
+                    Text("Wartość portfela wszystkich graczy na serwerze.", color = Tv.Muted, fontSize = 12.sp)
+                    store.leaderboard.take(10).forEach { p ->
+                        val me = p.optInt("id") == store.userId
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (me) Tv.Gold.copy(alpha = 0.12f) else Tv.Card).padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("#${p.optInt("rank")}", color = if (p.optInt("rank") <= 3) Tv.Gold else Tv.Muted, fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold, modifier = Modifier.width(40.dp))
+                            Text(p.optString("username") + if (me) " (Ty)" else "", color = Color.White, fontSize = 14.sp,
+                                fontWeight = if (me) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.weight(1f))
+                            if (p.optBoolean("miner")) Icon(Icons.Outlined.Memory, "Kopie krypto", tint = Tv.Muted,
+                                modifier = Modifier.padding(end = 8.dp).size(16.dp))
+                            Text(fmtCompact(p.optDouble("equity")) + " $", color = Tv.Light, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                        }
+                    }
+                }
+            }
+        }
         store.sentiment?.let { s ->
             item { HorizontalDivider(color = Tv.Line, thickness = 6.dp) }
             item { SentimentCard(s) }
