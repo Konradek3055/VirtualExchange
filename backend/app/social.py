@@ -35,6 +35,9 @@ CHANGELOG = [
         "Drzewa rozwoju firm, nowe wprowadzenie i samouczek",
         "Panel administratora i role nadawane tylko przez właściciela",
         "Bezpieczniejsze konta: silniejsze hasła, limit prób logowania, szyfrowany klucz",
+        "Firmy, produkcja, badania i IPO na serwerze; koparki firm kopią we wspólnej sieci VXC",
+        "Hurtownia sprzętu z magazynem, dostawami i importem; opisy opłacalności z bieżącego rynku",
+        "Prywatność portfela, zmiana hasła, usuwanie konta; reset hasła tylko przez właściciela",
     ]},
 ]
 DEFAULT_SETTINGS = {

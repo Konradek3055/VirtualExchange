@@ -65,7 +65,11 @@ private val LOCAL_CHANGELOG = listOf(
         "Profil gracza, ranking i samouczek z zadaniami",
         "Kopalnia online: wspólne sieci BTC, VXC i KRN",
         "Większe drzewa rozwoju, płynne przesuwanie grafów",
-        "Nowe wprowadzenie przy pierwszym uruchomieniu i ukryte gry",
+        "Nowe wprowadzenie przy pierwszym uruchomieniu",
+        "Firmy, produkcja, badania i IPO działają online; koparki firm kopią we wspólnej sieci",
+        "Hurtownia sprzętu z magazynem, dostawami i importem; opisy opłacalności liczone z rynku",
+        "Prywatność portfela, zmiana hasła i usuwanie konta",
+        "Czytelniejsze listy, zakładki i formularze",
     ),
     "0.8" to listOf(
         "Rynek w czasie rzeczywistym z realistycznymi świecami",
@@ -330,7 +334,13 @@ fun ChangelogScreen(store: Store) {
         LOCAL_CHANGELOG.forEach { (v, items) ->
             TvCard {
                 Text("Wersja $v", color = Tv.Gold, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                items.forEach { Text("•  $it", color = Tv.Light, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
+                // Punktor z wcięciem: zawinięty wiersz zaczyna się pod tekstem, a nie pod kropką.
+                items.forEach {
+                    Row(Modifier.padding(top = 4.dp)) {
+                        Text("•", color = Tv.Gold, fontSize = 13.sp, modifier = Modifier.width(16.dp))
+                        Text(it, color = Tv.Light, fontSize = 13.sp)
+                    }
+                }
             }
         }
     }
