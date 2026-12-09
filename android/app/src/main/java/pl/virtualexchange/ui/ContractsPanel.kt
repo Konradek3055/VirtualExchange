@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -77,7 +78,8 @@ fun ContractsPanel(store: Store, key: String, goodName: (String) -> String) {
     }
     val contracts = d.optJSONArray("contracts").objs()
     val active = contracts.filter { it.optString("status") == "active" }
-    val ended = contracts.filter { it.optString("status") != "active" }.reversed()
+    val pending = contracts.filter { it.optString("status") == "pending" }
+    val ended = contracts.filter { it.optString("status") !in setOf("active", "pending") }.reversed()
     val market = d.optJSONObject("market") ?: JSONObject()
     val partners = d.optJSONArray("partners").objs()
     // Kupując szukamy producentów towaru; sprzedając – firm, które go zużywają.
@@ -197,8 +199,11 @@ fun ContractsPanel(store: Store, key: String, goodName: (String) -> String) {
                                     try {
                                         val body = JSONObject().put("partner", partner.optString("key")).put("good", good)
                                             .put("side", side).put("qty", q).put("price", price.trim().replace(',', '.')).put("hours", hours)
-                                        data = Api.post("companies/$key/contracts", body)
-                                        store.message = "${partner.optString("name")} podpisał umowę."
+                                        val res = Api.post("companies/$key/contracts", body)
+                                        data = res
+                                        // Z firmą innego gracza to tylko propozycja – wiąże po jego akceptacji.
+                                        store.message = if (res.optBoolean("pending")) "Wysłano propozycję do ${partner.optString("name")} – czeka na akceptację właściciela."
+                                            else "${partner.optString("name")} podpisał umowę."
                                         showForm = false; qty = ""
                                     } catch (e: Exception) {
                                         store.message = e.message ?: "Umowa odrzucona"
@@ -214,6 +219,33 @@ fun ContractsPanel(store: Store, key: String, goodName: (String) -> String) {
                         ) { Text("Zaproponuj umowę", color = Color.White, fontWeight = FontWeight.SemiBold) }
                     }
                     if (store.message.isNotBlank()) Text(store.message, color = Tv.Gold, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        }
+        if (pending.isNotEmpty()) item { TvSection("Propozycje (${pending.size})") }
+        items(pending, key = { "p" + it.optInt("id") }) { c ->
+            val mineToDecide = c.optString("awaiting") == key
+            fun decide(op: String, msg: String) {
+                busy = true
+                scope.launch {
+                    try { data = Api.post("companies/$key/contracts/${c.optInt("id")}/$op", JSONObject()); store.message = msg }
+                    catch (e: Exception) { store.message = e.message ?: "Nie udało się" }
+                    finally { busy = false }
+                }
+            }
+            ContractCard(c, key, goodName, true) {}
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (mineToDecide) {
+                    Button(onClick = { decide("accept", "Umowa przyjęta – dostawy ruszają od następnej godziny.") }, enabled = !busy,
+                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Tv.Up)) { Text("Przyjmij", color = Color.White) }
+                    OutlinedButton(onClick = { decide("reject", "Propozycja odrzucona.") }, enabled = !busy,
+                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(6.dp)) { Text("Odrzuć", color = Tv.Down) }
+                } else {
+                    Text("Czeka na akceptację drugiej strony", color = Tv.Gold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text("Wycofaj", color = Tv.Down, fontSize = 12.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Tv.Chip)
+                            .clickable(enabled = !busy) { decide("cancel", "Propozycja wycofana.") }.padding(horizontal = 10.dp, vertical = 5.dp))
                 }
             }
         }
@@ -290,7 +322,8 @@ private fun ContractCard(c: JSONObject, key: String, goodName: (String) -> Strin
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 (if (activeNow) "zostało ${left} h z $total h" else when (c.optString("status")) {
-                    "cancelled" -> "zerwana"; else -> "zakończona"
+                    "cancelled" -> "zerwana"; "pending" -> "propozycja na $total h"; "rejected" -> "odrzucona"
+                    "withdrawn" -> "wycofana"; "terminated" -> "wygasła (firma nie działa)"; else -> "zakończona"
                 }) + " · dostarczono ${qtyText(delivered)}" + (if (failed > 0) " · braki ${qtyText(failed)}" else "") +
                     (if (penalties > 0) " · kary ${fmtUsd(penalties)} USD" else ""),
                 color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f),

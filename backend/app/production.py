@@ -77,6 +77,25 @@ def init_tables(db) -> None:
         created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_player_companies_owner ON player_companies(owner_id);
+    CREATE TABLE IF NOT EXISTS company_contracts(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        seller INTEGER NOT NULL,
+        buyer INTEGER NOT NULL,
+        good TEXT NOT NULL,
+        qty_per_hour REAL NOT NULL,
+        price TEXT NOT NULL,
+        hours_total INTEGER NOT NULL,
+        hours_left INTEGER NOT NULL,
+        delivered_total REAL NOT NULL DEFAULT 0,
+        failed_total REAL NOT NULL DEFAULT 0,
+        penalties TEXT NOT NULL DEFAULT '0',
+        hour_delivered REAL NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        awaiting INTEGER,
+        proposer INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_contracts_status ON company_contracts(status);
     CREATE TABLE IF NOT EXISTS production_meta(
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -980,6 +999,231 @@ def production_action(key: str, account_id: int, op: str, body: dict) -> dict:
         return _production_payload(db, key, st)
 
 
+# ---------------------------------------------------------------- umowy dostaw między firmami
+#
+# Umowa: sprzedawca dostarcza qty_per_hour towaru co godzinę po stałej cenie, kupujący płaci przy dostawie.
+# Niedostarczona część kosztuje sprzedawcę 20% jej wartości (kara dla kupującego) i trochę reputacji.
+# Umowa z firmą INNEGO gracza zaczyna się jako propozycja – wiąże dopiero po akceptacji przez jej właściciela,
+# żeby nikt nie mógł nałożyć obowiązków (i kar) na cudzą firmę. Umowa między własnymi firmami działa od razu.
+
+CONTRACT_PENALTY = D("0.20")
+CANCEL_FEE = D("0.10")
+
+
+def _lvl(n: dict) -> float:
+    return 1.0 + 0.6 * (int(n.get("level", 1)) - 1)
+
+
+def hourly_capacity(st: dict, good: str, produce: bool) -> float:
+    """Szacunkowa produkcja (produce) albo zużycie towaru na godzinę z receptur zakładów firmy."""
+    total = 0.0
+    for n in st.get("network", {}).get("nodes", []):
+        f = FACILITIES.get(n["type"])
+        if not f:
+            continue
+        table = f.get("outputs", {}) if produce else f.get("inputs", {})
+        total += float(table.get(good, 0.0)) * _lvl(n)
+    return round(total, 3)
+
+
+def _contract_row(db, r, names: dict) -> dict:
+    out = dict(r)
+    out["seller"], out["buyer"] = f"BIZ-{r['seller']}", f"BIZ-{r['buyer']}"
+    out["seller_name"], out["buyer_name"] = names.get(r["seller"], "?"), names.get(r["buyer"], "?")
+    out["awaiting"] = f"BIZ-{r['awaiting']}" if r["awaiting"] else ""
+    out["auto_renew"] = False
+    return out
+
+
+def contracts_view(key: str, account_id: int) -> dict:
+    with transaction() as db:
+        init_tables(db)
+        cid, st = _owned(db, key, account_id)
+        return _contracts_payload(db, cid)
+
+
+def _contracts_payload(db, cid: int) -> dict:
+    names, partners = {}, []
+    for r in db.execute("SELECT c.id, c.owner_id, c.state FROM player_companies c JOIN accounts a ON a.id=c.owner_id "
+                        "WHERE a.banned=0 AND a.deleted=0"):
+        o = json.loads(r["state"])
+        names[r["id"]] = o.get("name", f"BIZ-{r['id']}")
+        if r["id"] == cid or o.get("stage") not in ("OPERATING", "IPO_REVIEW", "PUBLIC"):
+            continue
+        produces = [{"good": g, "per_hour": q} for g in GOODS if (q := hourly_capacity(o, g, True)) > 0]
+        needs = [{"good": g, "per_hour": q} for g in GOODS if (q := hourly_capacity(o, g, False)) > 0]
+        if produces or needs:
+            partners.append({"key": f"BIZ-{r['id']}", "name": names[r["id"]], "giant": False,
+                             "description": o.get("description", ""), "produces": produces, "needs": needs,
+                             "reputation": float(o.get("reputation", 50.0))})
+    for r in db.execute("SELECT id,state FROM player_companies"):
+        names.setdefault(r["id"], json.loads(r["state"]).get("name", f"BIZ-{r['id']}"))
+    rows = db.execute("SELECT * FROM company_contracts WHERE seller=? OR buyer=? ORDER BY id", (cid, cid)).fetchall()
+    return {"contracts": [_contract_row(db, r, names) for r in rows], "partners": partners,
+            "market": _market_view(_market(db))}
+
+
+def propose_contract(key: str, account_id: int, body: dict) -> dict:
+    with transaction() as db:
+        init_tables(db)
+        cid, me = _owned(db, key, account_id, operating=True)
+        pid = _company_id(db, str(body.get("partner", "")))
+        if pid is None:
+            raise HTTPException(404, "Nie znaleziono partnera")
+        if pid == cid:
+            raise HTTPException(400, "Nie można zawrzeć umowy z samym sobą")
+        _, other = _load(db, f"BIZ-{pid}")
+        if other.get("stage") not in ("OPERATING", "IPO_REVIEW", "PUBLIC"):
+            raise HTTPException(400, "Partner jeszcze nie działa")
+        owner_row = db.execute("SELECT banned, deleted FROM accounts WHERE id=?", (other["owner_id"],)).fetchone()
+        if owner_row is None or owner_row["banned"] or owner_row["deleted"]:
+            raise HTTPException(400, "Partner nie może zawierać umów")
+        good = str(body.get("good", ""))
+        if good not in GOODS:
+            raise HTTPException(400, "Nieznany towar")
+        side = str(body.get("side", "buy"))
+        if side not in ("buy", "sell"):
+            raise HTTPException(400, "Strona umowy: buy albo sell")
+        qty = _float(body, "qty")
+        hours = _int(body, "hours", 24)
+        try:
+            price = D(str(body.get("price", "0"))).quantize(D("0.01"), rounding=ROUND_HALF_UP)
+        except Exception:
+            raise HTTPException(400, "Nieprawidłowa cena")
+        if not price.is_finite() or price <= 0 or price > D("1000000") or not 0 < qty <= 100000 or not 1 <= hours <= 720:
+            raise HTTPException(400, "Ilość, cena i czas (1–720 h) muszą być dodatnie i rozsądne")
+        seller, buyer = (pid, cid) if side == "buy" else (cid, pid)
+        sst = other if seller == pid else me
+        bst = other if buyer == pid else me
+        # Sens ekonomiczny: sprzedawca naprawdę to produkuje, kupujący zużywa, cena blisko rynku.
+        cap = hourly_capacity(sst, good, True)
+        if cap <= 0:
+            raise HTTPException(400, f"{sst.get('name')} nie produkuje: {GOODS[good]['name']}")
+        if qty > cap * 0.8 + 1e-9:
+            raise HTTPException(400, f"{sst.get('name')} może zakontraktować najwyżej {cap * 0.8:.2f} na godzinę")
+        need = hourly_capacity(bst, good, False) + (1e9 if any(FACILITIES.get(n['type'], {}).get('store_capacity', 0) > 0
+                                                              for n in bst.get('network', {}).get('nodes', [])) and GOODS[good]['consumer'] else 0)
+        if need <= 0:
+            raise HTTPException(400, f"{bst.get('name')} nie zużywa: {GOODS[good]['name']}")
+        market = _price(_market(db), good)
+        if not market * D("0.5") <= price <= market * D("2"):
+            raise HTTPException(400, f"Cena za daleko od rynku ({market} USD) – dopuszczalne 50–200%")
+        if float(me.get("reputation", 50)) < 25:
+            raise HTTPException(400, "Reputacja Twojej firmy jest zbyt niska na umowy")
+        same_owner = other["owner_id"] == account_id
+        db.execute("INSERT INTO company_contracts(seller,buyer,good,qty_per_hour,price,hours_total,hours_left,status,awaiting,"
+                   "proposer,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   (seller, buyer, good, qty, str(price), hours, hours, "active" if same_owner else "pending",
+                    None if same_owner else pid, cid, int(time.time())))
+        if not same_owner:
+            from .social import notify
+            notify(db, other["owner_id"],
+                   f"{me.get('name')} proponuje umowę: {'kupno' if side == 'buy' else 'sprzedaż'} {qty:g}/h {GOODS[good]['name']} "
+                   f"po {price} USD przez {hours} h. Przyjmij w firmie {other.get('name')} → Umowy.", "contract")
+        out = _contracts_payload(db, cid)
+        out["pending"] = not same_owner
+        return out
+
+
+def contract_action(key: str, account_id: int, contract_id: int, op: str) -> dict:
+    with transaction() as db:
+        init_tables(db)
+        cid, me = _owned(db, key, account_id)
+        c = db.execute("SELECT * FROM company_contracts WHERE id=? AND (seller=? OR buyer=?)", (contract_id, cid, cid)).fetchone()
+        if c is None:
+            raise HTTPException(404, "Nie ma takiej umowy")
+        if op in ("accept", "reject"):
+            if c["status"] != "pending" or c["awaiting"] != cid:
+                raise HTTPException(400, "Ta umowa nie czeka na Twoją decyzję")
+            db.execute("UPDATE company_contracts SET status=?, awaiting=NULL WHERE id=?",
+                       ("active" if op == "accept" else "rejected", contract_id))
+        elif op == "cancel":
+            if c["status"] == "pending":
+                db.execute("UPDATE company_contracts SET status='withdrawn', awaiting=NULL WHERE id=?", (contract_id,))
+            elif c["status"] == "active":
+                # Kara za zerwanie: 10% wartości dostaw z najbliższej doby, dla drugiej strony.
+                other_id = c["buyer"] if c["seller"] == cid else c["seller"]
+                fee = _money(D(c["price"]) * D(str(c["qty_per_hour"] * min(24, c["hours_left"]))) * CANCEL_FEE)
+                fee = min(fee, max(D("0"), _dec(me, "cash")))
+                if fee > 0:
+                    ocid, other = _load(db, f"BIZ-{other_id}")
+                    _add(me, "cash", -fee)
+                    _add(other, "cash", fee)
+                    _save(db, ocid, other)
+                    _save(db, cid, me)
+                db.execute("UPDATE company_contracts SET status='cancelled', penalties=? WHERE id=?",
+                           (str(D(c["penalties"]) + fee), contract_id))
+            else:
+                raise HTTPException(400, "Umowa nie jest aktywna")
+        else:
+            raise HTTPException(404, "Nieznana operacja")
+        return _contracts_payload(db, cid)
+
+
+def _contracts_by_buyer(db) -> dict:
+    out: dict = {}
+    for r in db.execute("SELECT * FROM company_contracts WHERE status='active' ORDER BY id"):
+        out.setdefault((r["buyer"], r["good"]), []).append(dict(r))
+    return out
+
+
+def _deliver_contract(c: dict, seller: dict, buyer: dict, good: str, want: float, books) -> float:
+    """Dostawa z magazynu sprzedawcy po cenie z umowy (do limitu godzinowego, w granicach gotówki kupującego)."""
+    price = D(str(c["price"]))
+    quota = c["qty_per_hour"] - c["hour_delivered"]
+    stock = seller["network"].setdefault("stock", {})
+    affordable = float(_dec(buyer, "cash") / price) if price > 0 else 0.0
+    take = min(quota, want, stock.get(good, 0.0), affordable)
+    if take <= 1e-9:
+        return 0.0
+    cost = _money(price * D(str(take)))
+    if cost <= 0 or cost > _dec(buyer, "cash"):
+        return 0.0
+    _add(buyer, "cash", -cost)
+    _add(seller, "cash", cost)
+    if id(buyer) in books:
+        books[id(buyer)]["expense"] += cost
+    if id(seller) in books:
+        books[id(seller)]["revenue"] += cost
+    stock[good] = stock.get(good, 0.0) - take
+    c["hour_delivered"] += take
+    return take
+
+
+def _settle_contracts(db, by_buyer: dict, by_id: dict, books) -> None:
+    """Koniec godziny: reszta kwoty z magazynu sprzedawcy do magazynu kupującego, kary za braki, odliczanie czasu."""
+    for (buyer_id, good), lst in by_buyer.items():
+        for c in lst:
+            seller, buyer = by_id.get(c["seller"]), by_id.get(c["buyer"])
+            if seller is None or buyer is None:
+                # Firma stoi (np. zablokowany właściciel) – umowa wygasa bez kar.
+                db.execute("UPDATE company_contracts SET status='terminated' WHERE id=?", (c["id"],))
+                continue
+            got = _deliver_contract(c, seller, buyer, good, float("inf"), books)
+            if got > 0:
+                bstock = buyer["network"].setdefault("stock", {})
+                bstock[good] = bstock.get(good, 0.0) + got
+            missing = c["qty_per_hour"] - c["hour_delivered"]
+            penalties = D(c["penalties"])
+            failed = c["failed_total"]
+            if missing > 1e-6:
+                failed += missing
+                pen = _money(D(c["price"]) * D(str(missing)) * CONTRACT_PENALTY * D(str(effects(seller)["penalty"])))
+                pen = min(pen, max(D("0"), _dec(seller, "cash")))
+                if pen > 0:
+                    _add(seller, "cash", -pen)
+                    _add(buyer, "cash", pen)
+                    penalties += pen
+                seller["reputation"] = max(0.0, float(seller.get("reputation", 50.0)) - 0.15)
+            left = c["hours_left"] - 1
+            db.execute("UPDATE company_contracts SET delivered_total=delivered_total+?, failed_total=?, penalties=?, "
+                       "hour_delivered=0, hours_left=?, status=? WHERE id=?",
+                       (c["hour_delivered"], failed, str(penalties), left, "active" if left > 0 else "completed", c["id"]))
+    # Historia: trzymamy najwyżej 500 zakończonych umów.
+    db.execute("DELETE FROM company_contracts WHERE status NOT IN ('active','pending') AND id NOT IN "
+               "(SELECT id FROM company_contracts WHERE status NOT IN ('active','pending') ORDER BY id DESC LIMIT 500)")
+
+
 def commodity_market() -> dict:
     with connect() as db:
         return _market_view(_market(db))
@@ -987,8 +1231,8 @@ def commodity_market() -> dict:
 
 # ---------------------------------------------------------------- godzina gospodarki
 
-def _acquire(db, m, buyer, book, good, need, active, books) -> float:
-    """Najpierw własny magazyn, potem inne firmy po cenie hurtowej, na końcu import (surowce)."""
+def _acquire(db, m, buyer, book, good, need, active, books, contracts=None, by_id=None) -> float:
+    """Najpierw własny magazyn, potem dostawy z umów, potem inne firmy po cenie hurtowej, na końcu import (surowce)."""
     if need <= 1e-9:
         return 0.0
     got = 0.0
@@ -1000,6 +1244,12 @@ def _acquire(db, m, buyer, book, good, need, active, books) -> float:
         got += take
     if got >= need - 1e-9:
         return got
+    for c in (contracts or {}).get((buyer.get("_id"), good), []):
+        seller = (by_id or {}).get(c["seller"])
+        if seller is not None:
+            got += _deliver_contract(c, seller, buyer, good, need - got, books)
+        if got >= need - 1e-9:
+            return got
     _track(m, "demand", good, need - got)
     price = _price(m, good)
     for seller in active:
@@ -1090,6 +1340,9 @@ def economy_hour() -> None:
             _pay_households(db, cost)
             books[id(st)]["expense"] += cost
 
+        contracts = _contracts_by_buyer(db)
+        company_by_id = {s["_id"]: s for s in active}
+
         # Produkcja w kolejności łańcucha.
         for st in [s for s in active if s.get("network", {}).get("nodes")]:
             _research_hour(st)
@@ -1158,7 +1411,7 @@ def economy_hour() -> None:
                     for g, need in needs.items():
                         have = min(box.get(g, 0.0), need)
                         if have < need - 1e-9 and n.get("auto_buy", True):
-                            have += _acquire(db, m, st, books, g, need - have, active, books)
+                            have += _acquire(db, m, st, books, g, need - have, active, books, contracts, company_by_id)
                         got[g] = have
                         if need > 1e-9:
                             ratio = min(ratio, have / need)
@@ -1209,6 +1462,8 @@ def economy_hour() -> None:
             st["farm_hash"] = round(book["hashrate"], 3)
             for g in list(stock):
                 stock[g] = min(stock[g], 5000.0 * fx["storage"])
+
+        _settle_contracts(db, contracts, company_by_id, books)
 
         # Sprzedaż detaliczna: ludność kupuje koszyk w sklepach firm.
         budget = (get_balance(db, hid, "USD")[0] * D("0.01")).quantize(D("0.01"), rounding=ROUND_DOWN)

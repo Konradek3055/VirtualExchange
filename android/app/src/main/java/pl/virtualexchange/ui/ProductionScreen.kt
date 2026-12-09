@@ -294,11 +294,7 @@ fun ProductionScreen(store: Store, key: String, startTab: Int = 0, onBack: () ->
                 tab = 0
             }
             3 -> MarketList(data, v)
-            4 -> if (Api.offline) ContractsPanel(store, key) { data.goodName(it) } else TvCard(Modifier.padding(12.dp)) {
-                Text("Umowy dostaw między firmami", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("Na serwerze firmy kupują i sprzedają na wspólnym rynku towarów (zakładka Rynek). Stałe umowy z innymi graczami dojdą w kolejnej wersji serwera.",
-                    color = Tv.Muted, fontSize = 12.sp)
-            }
+            4 -> ContractsPanel(store, key) { data.goodName(it) }
             else -> ReportPanel(data, v, busy) { qty ->
                 act("sell-coins", JSONObject().put("quantity", qty))
             }

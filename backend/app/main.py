@@ -247,6 +247,8 @@ def company_op(symbol:str, op:str, body:dict|None=None, x_api_key:str|None=Heade
     if production.is_player_company(symbol):
         if op == "tech":
             return production.start_research(symbol, account["id"], str(body.get("tech", "")), bool(body.get("speedup")))
+        if op == "contracts":
+            return production.propose_contract(symbol, account["id"], body)
         if op not in ("capital", "staff", "upgrade", "convert", "ipo", "dividend"):
             raise HTTPException(404, "Nieznana operacja")
         return production.company_action(symbol, account["id"], op, body)
@@ -269,6 +271,16 @@ def company_production(symbol:str, x_api_key:str|None=Header(default=None)):
 def company_production_op(symbol:str, op:str, body:dict|None=None, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
     return production.production_action(symbol, account["id"], op, body or {})
+
+@app.get("/companies/{symbol}/contracts")
+def company_contracts(symbol:str, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return production.contracts_view(symbol, account["id"])
+
+@app.post("/companies/{symbol}/contracts/{contract_id}/{op}")
+def company_contract_op(symbol:str, contract_id:int, op:str, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return production.contract_action(symbol, account["id"], contract_id, op)
 
 @app.get("/companies/{symbol}/tech")
 def company_tech(symbol:str, x_api_key:str|None=Header(default=None)):

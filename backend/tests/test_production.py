@@ -221,3 +221,82 @@ def test_admin_overview_counts_companies(client):
     assert stats["companies"] == 1 and stats["companies_operating"] == 1 and stats["companies_cash"] > 0
     assert stats["economy_error"] == ""
     assert client.get("/server/info").json()["companies"] == 1
+
+
+def _producer(client, h, facility, hire):
+    key = _company(client, h)
+    _unlock(key, facility)
+    assert client.post(f"/companies/{key}/staff", json={"action": "hire", "count": hire}, headers=h).status_code == 200
+    r = client.post(f"/companies/{key}/production/build", json={"type": facility}, headers=h)
+    assert r.status_code == 200, r.text
+    return key
+
+
+def test_contract_between_players_needs_acceptance_and_delivers(client):
+    _, hf = _player(client, "Rolnik", usd="200000")
+    farm = _producer(client, hf, "farm", 6)
+    _, hp = _player(client, "Piekarz", usd="200000")
+    plant = _producer(client, hp, "food_plant", 9)
+    price = client.get("/market/commodities").json()["grain"]["price"]
+    # Piekarz proponuje kupno zboża od rolnika – to propozycja, nie zobowiązanie.
+    r = client.post(f"/companies/{plant}/contracts", json={"partner": farm, "good": "grain", "side": "buy",
+                                                          "qty": 10, "price": price, "hours": 5}, headers=hp)
+    assert r.status_code == 200, r.text
+    assert r.json()["pending"] is True
+    c = r.json()["contracts"][0]
+    assert c["status"] == "pending" and c["awaiting"] == farm
+    # Proponujący nie może sam zaakceptować, obcy gracz w ogóle nie widzi umowy.
+    assert client.post(f"/companies/{plant}/contracts/{c['id']}/accept", headers=hp).status_code == 400
+    _, hx = _player(client, "Obcy2")
+    assert client.post(f"/companies/{farm}/contracts/{c['id']}/accept", headers=hx).status_code == 403
+    production.economy_hour()                                                        # w toku propozycji nic się nie dzieje
+    assert client.get(f"/companies/{farm}/contracts", headers=hf).json()["contracts"][0]["delivered_total"] == 0
+    assert client.post(f"/companies/{farm}/contracts/{c['id']}/accept", headers=hf).status_code == 200
+    for _ in range(3):
+        production.economy_hour()
+    c = client.get(f"/companies/{farm}/contracts", headers=hf).json()["contracts"][0]
+    assert c["status"] == "active" and c["delivered_total"] > 0 and c["hours_left"] == 2
+    # Zerwanie kosztuje karę na rzecz drugiej strony.
+    cash = D(client.get(f"/companies/{farm}/development", headers=hf).json()["cash"])
+    r = client.post(f"/companies/{plant}/contracts/{c['id']}/cancel", headers=hp)
+    assert r.status_code == 200 and r.json()["contracts"][0]["status"] == "cancelled"
+    assert D(client.get(f"/companies/{farm}/development", headers=hf).json()["cash"]) > cash
+
+
+def test_contract_validation(client):
+    _, hf = _player(client, "Rolnik2", usd="200000")
+    farm = _producer(client, hf, "farm", 6)
+    _, hp = _player(client, "Piekarz2", usd="200000")
+    plant = _producer(client, hp, "food_plant", 9)
+    price = D(client.get("/market/commodities").json()["grain"]["price"])
+    base = {"partner": farm, "good": "grain", "side": "buy", "qty": 10, "price": str(price), "hours": 5}
+    for bad in [{"qty": 1000}, {"price": str(price * 10)}, {"hours": 0}, {"good": "food"}, {"partner": plant},
+                {"qty": "abc"}, {"price": "nan"}, {"side": "x"}]:
+        r = client.post(f"/companies/{plant}/contracts", json={**base, **bad}, headers=hp)
+        assert r.status_code in (400, 404), (bad, r.status_code, r.text)
+    # Sprzedaż firmie, która towaru nie zużywa – odrzucone.
+    r = client.post(f"/companies/{farm}/contracts", json={"partner": plant, "good": "food", "side": "sell", "qty": 1,
+                                                         "price": "5", "hours": 5}, headers=hf)
+    assert r.status_code == 400
+
+
+def test_own_companies_contract_is_active_and_penalizes_shortfall(client):
+    _, h = _player(client, "Holding", usd="500000")
+    farm = _producer(client, h, "farm", 6)
+    plant = _producer(client, h, "food_plant", 9)
+    price = client.get("/market/commodities").json()["grain"]["price"]
+    r = client.post(f"/companies/{plant}/contracts", json={"partner": farm, "good": "grain", "side": "buy",
+                                                          "qty": 16, "price": price, "hours": 3}, headers=h)
+    assert r.status_code == 200 and r.json()["pending"] is False
+    assert r.json()["contracts"][0]["status"] == "active"
+    # Rolnik z 2 z 5 potrzebnych ludzi produkuje 8/h zamiast 20/h, a magazyn opróżniamy – braki kosztują go kary.
+    client.post(f"/companies/{farm}/staff", json={"action": "fire", "count": 6}, headers=h)
+    cid = int(farm.split("-")[1])
+    with transaction() as db:
+        st = json.loads(db.execute("SELECT state FROM player_companies WHERE id=?", (cid,)).fetchone()["state"])
+        st["network"]["stock"] = {}
+        db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), cid))
+    for _ in range(3):
+        production.economy_hour()
+    c = client.get(f"/companies/{plant}/contracts", headers=h).json()["contracts"][0]
+    assert c["status"] == "completed" and c["failed_total"] > 0 and D(c["penalties"]) > 0
