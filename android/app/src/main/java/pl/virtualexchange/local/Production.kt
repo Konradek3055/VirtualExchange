@@ -56,16 +56,20 @@ object ProdCatalog {
         Good("grain", "Zboże", "t", BigDecimal("2"), importable = true),
         Good("steel", "Stal", "t", BigDecimal("18")),
         Good("chips", "Chipy", "szt.", BigDecimal("55")),
-        Good("fuel", "Paliwo", "l×100", BigDecimal("14"), consumer = true, basket = 0.22),
-        Good("food", "Żywność", "paczka", BigDecimal("7"), consumer = true, basket = 0.38),
-        Good("electronics", "Elektronika", "szt.", BigDecimal("190"), consumer = true, basket = 0.25),
+        Good("litho", "Maszyny litograficzne", "szt.", BigDecimal("90000")),
+        Good("wafers", "Wafle krzemowe 3 nm", "szt.", BigDecimal("140")),
+        Good("fuel", "Paliwo", "l×100", BigDecimal("14"), consumer = true, basket = 0.20),
+        Good("food", "Żywność", "paczka", BigDecimal("7"), consumer = true, basket = 0.35),
+        Good("electronics", "Elektronika", "szt.", BigDecimal("190"), consumer = true, basket = 0.22),
         Good("machines", "Maszyny", "szt.", BigDecimal("260"), consumer = true, basket = 0.15),
+        // Akceleratory AI kupują centra danych i firmy; w koszyku popytu jako osobny segment.
+        Good("gpu", "Akceleratory AI", "szt.", BigDecimal("1800"), consumer = true, basket = 0.08),
     )
     private val goodById = goods.associateBy { it.id }
     fun good(id: String): Good? = goodById[id]
 
     /** Cena prądu z sieci (MWh). Opłata trafia do gospodarstw domowych jako dochód pracowników energetyki. */
-    val GRID_PRICE = BigDecimal("3.20")
+    val GRID_PRICE = BigDecimal("2.20")
     /** Import surowca jest droższy o 35% niż krajowy rynek hurtowy. */
     val IMPORT_PREMIUM = BigDecimal("1.35")
     /** Godzinowa płaca pracownika. */
@@ -84,7 +88,7 @@ object ProdCatalog {
             mapOf("oil" to 4.0), emptyMap(), "Spala ropę i zasila połączone zakłady tańszą energią.",
             makesEnergy = 30.0),
         Facility("smelter", "Huta stali", "🔥", 1, BigDecimal("12000"), 8, 6.0,
-            mapOf("ore" to 10.0), mapOf("steel" to 4.0), "Przetapia rudę na stal."),
+            mapOf("ore" to 10.0), mapOf("steel" to 5.0), "Przetapia rudę na stal."),
         Facility("refinery", "Rafineria", "⛽", 1, BigDecimal("11000"), 6, 4.0,
             mapOf("oil" to 8.0), mapOf("fuel" to 6.0), "Przerabia ropę na paliwo."),
         Facility("chip_fab", "Fabryka chipów", "▦", 1, BigDecimal("30000"), 10, 10.0,
@@ -95,6 +99,15 @@ object ProdCatalog {
             mapOf("chips" to 2.0, "steel" to 1.0), mapOf("electronics" to 1.0), "Składa urządzenia z chipów i stali."),
         Facility("machine_works", "Fabryka maszyn", "⚙", 2, BigDecimal("35000"), 14, 5.0,
             mapOf("steel" to 4.0, "chips" to 1.0), mapOf("machines" to 1.0), "Buduje maszyny ze stali i chipów."),
+        Facility("litho_factory", "Fabryka litografów", "🔬", 2, BigDecimal("120000"), 12, 20.0,
+            mapOf("steel" to 2.0, "chips" to 1.0), mapOf("litho" to 0.004),
+            "Buduje maszyny litograficzne EUV. Bez nich odlewnie nie wytworzą wafli."),
+        Facility("foundry", "Odlewnia półprzewodników", "🏭", 2, BigDecimal("150000"), 25, 30.0,
+            mapOf("silicon" to 12.0, "litho" to 0.004), mapOf("wafers" to 4.0),
+            "Naświetla wafle 3 nm; zużywa krzem i powoli eksploatuje maszyny litograficzne."),
+        Facility("gpu_lab", "Montaż akceleratorów AI", "🧠", 2, BigDecimal("60000"), 12, 3.0,
+            mapOf("wafers" to 3.0), mapOf("gpu" to 1.5),
+            "Projektuje i składa akceleratory AI z wafli odlewni."),
         Facility("store", "Sieć sklepów", "🏪", 3, BigDecimal("3000"), 4, 0.5,
             emptyMap(), emptyMap(), "Sprzedaje towary konsumpcyjne ludziom. Bez sklepu nie ma sprzedaży detalicznej.",
             storeCapacity = 40.0),

@@ -103,6 +103,21 @@ object LocalApi {
 
                 method == "GET" && route == "market/commodities" -> m.commodityMarket().toString()
 
+                method == "GET" && parts[0] == "companies" && parts.size == 3 && parts[2] == "fundamentals" ->
+                    m.companyFundamentals(parts[1]).toString()
+
+                method == "GET" && parts[0] == "companies" && parts.size == 3 && parts[2] == "contracts" ->
+                    m.contractsView(parts[1]).toString()
+
+                method == "POST" && parts[0] == "companies" && parts.size == 3 && parts[2] == "contracts" -> {
+                    val b = body ?: JSONObject()
+                    m.proposeContract(parts[1], b.optString("partner"), b.optString("good"), b.optString("side", "buy"),
+                        b.optDouble("qty", 0.0), b.optString("price"), b.optInt("hours", 24)).toString()
+                }
+
+                method == "POST" && parts[0] == "companies" && parts.size == 5 && parts[2] == "contracts" && parts[4] == "cancel" ->
+                    m.cancelContract(parts[1], parts[3].toIntOrNull() ?: -1).toString()
+
                 method == "GET" && parts[0] == "companies" && parts.size == 3 && parts[2] == "production" ->
                     m.productionView(parts[1]).toString()
 

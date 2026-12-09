@@ -137,3 +137,47 @@ class ProductionEconomyTest {
         assertEquals(1, restored.productionView(id).getJSONObject("network").getJSONArray("nodes").length())
     }
 }
+
+class SupplyChainTest {
+    private fun bd(s: String) = BigDecimal(s)
+
+    @Test fun giantsExistWithProductionAndSeedContracts() {
+        var now = 1_699_999_200_000L
+        val m = OfflineMarket(seed = 5, wallClock = { now })
+        listOf("FERR", "SLCA", "LTHV", "FRMS", "NRVA").forEach { symbol ->
+            val f = m.companyFundamentals(symbol)
+            assertTrue(symbol, f.getBoolean("has_company"))
+            assertTrue(symbol, f.getJSONArray("facilities").length() > 0)
+        }
+        // Formosa jest zależna od maszyn Lithova: aktywna umowa dostaw.
+        val contracts = m.companyFundamentals("FRMS").getJSONArray("contracts")
+        assertTrue((0 until contracts.length()).any { contracts.getJSONObject(it).getString("seller") == "LTHV" })
+        val total = m.economyTotal()
+        repeat(48) { now += OfflineMarket.HOUR_MS / 4; m.step() }
+        assertEquals(0, total.compareTo(m.economyTotal()))
+        m.engine.checkInvariants()
+    }
+
+    @Test fun playerContractDeliversAndPartnerRejectsBelowMarket() {
+        var now = 1_699_999_200_000L
+        val m = OfflineMarket(seed = 5, wallClock = { now })
+        m.engine.grantAsset(m.playerId, "USD", bd("300000"))
+        val id = m.foundPrivateCompany("Chip Test", "Test", "technology", "sp_zoo", bd("250000")).getString("business_id")
+        repeat(24) { now += OfflineMarket.HOUR_MS; m.step() }
+        m.buildFacility(id, "gpu_lab", 0.0, 0.0)
+        m.manageCompanyStaff(id, "hire", 12)
+        try {
+            m.proposeContract(id, "FRMS", "wafers", "buy", 1.0, "1", 24)
+            org.junit.Assert.fail("cena poniżej rynku powinna zostać odrzucona")
+        } catch (_: pl.virtualexchange.local.EngineError) { }
+        val price = m.commodityMarket().getJSONObject("wafers").getString("price")
+        m.proposeContract(id, "FRMS", "wafers", "buy", 1.0, price, 24)
+        val total = m.economyTotal()
+        repeat(12) { now += OfflineMarket.HOUR_MS / 4; m.step() }
+        val c = m.contractsView(id).getJSONArray("contracts").getJSONObject(0)
+        assertTrue(c.getDouble("delivered_total") + c.getDouble("failed_total") > 0.0)
+        assertEquals(0, total.compareTo(m.economyTotal()))
+        val restored = OfflineMarket(seed = 2, restoredState = JSONObject(m.snapshot().toString()), wallClock = { now })
+        assertEquals(1, restored.contractsView(id).getJSONArray("contracts").length())
+    }
+}
