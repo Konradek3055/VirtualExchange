@@ -169,7 +169,12 @@ fun ProductionScreen(store: Store, key: String, startTab: Int = 0, onBack: () ->
             try {
                 val res = Api.post("companies/$key/production/$op", payload)
                 if (res.has("network")) view = res else reload()
-                if (success != null) store.message = success
+                val sale = res.optJSONObject("sale")
+                if (sale != null) {
+                    val unsold = sale.optString("unsold", "0").toDoubleOrNull() ?: 0.0
+                    store.message = "Sprzedano ${sale.optString("sold")} VXC za ${sale.optString("usd")} USD" +
+                        if (unsold > 0) " (niesprzedane ${sale.optString("unsold")} – za mało kupujących)." else "."
+                } else if (success != null) store.message = success
             } catch (e: Exception) {
                 store.message = e.message ?: "Operacja nie powiodła się"
             } finally {
@@ -208,6 +213,12 @@ fun ProductionScreen(store: Store, key: String, startTab: Int = 0, onBack: () ->
         }
         val data = remember(v.toString()) { GraphData(v) }
         SummaryStrip(v)
+        if (error.isNotBlank())
+            Text("Nie udało się odświeżyć (dane mogą być nieaktualne): $error", color = Tv.Down, fontSize = 12.sp, maxLines = 2,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+        if (v.optString("economy_error").isNotBlank())
+            Text(v.optString("economy_error") + " – serwer ponawia; zakłady i koparki firm czekają.", color = Tv.Down,
+                fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
         if (store.message.isNotBlank()) {
             Text(store.message, color = Tv.Gold, fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         }
@@ -286,7 +297,7 @@ fun ProductionScreen(store: Store, key: String, startTab: Int = 0, onBack: () ->
                     color = Tv.Muted, fontSize = 12.sp)
             }
             else -> ReportPanel(data, v, busy) { qty ->
-                act("sell-coins", JSONObject().put("quantity", qty), "Złożono zlecenie sprzedaży VXC.")
+                act("sell-coins", JSONObject().put("quantity", qty))
             }
         }
     }

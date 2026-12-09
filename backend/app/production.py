@@ -12,6 +12,7 @@ Czas gry płynie razem z kopalnią (VE_MINING_TIME_SCALE): godzina gry = jedna g
 from __future__ import annotations
 
 import json
+import logging
 import math
 import random
 import re
@@ -46,6 +47,7 @@ HOUSEHOLDS = "Gospodarstwa domowe"
 HOUSEHOLD_START = D("2000000")
 MAX_COMPANIES = 5
 _rnd = random.Random()
+log = logging.getLogger("virtualexchange.production")
 
 
 def _money(v) -> Decimal:
@@ -137,16 +139,24 @@ def _sweep_treasury(db, st: dict) -> Decimal:
 def mining_farms(db) -> list[tuple[int, int, float]]:
     """(id firmy, rachunek skarbca, moc MH/s) koparek firm, których właściciel może grać."""
     init_tables(db)
+    if _meta(db, "economy_error"):
+        # Gospodarka firm stoi (nie płacą prądu ani płac) – ich koparki nie mogą w tym czasie dostawać nagród.
+        return []
     out = []
     for r in db.execute("SELECT c.id, c.state FROM player_companies c JOIN accounts a ON a.id=c.owner_id "
                         "WHERE a.banned=0 AND a.deleted=0"):
-        st = json.loads(r["state"])
-        h = float(st.get("farm_hash", 0.0) or 0.0)
-        if h > 0 and st.get("stage") in ("OPERATING", "IPO_REVIEW", "PUBLIC"):
-            acc = treasury(db, r["id"], st)
-            if st.get("treasury_account") == acc:
-                db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), r["id"]))
-            out.append((r["id"], acc, h))
+        try:
+            st = json.loads(r["state"])
+            h = float(st.get("farm_hash", 0.0) or 0.0)
+            if h > 0 and math.isfinite(h) and st.get("stage") in ("OPERATING", "IPO_REVIEW", "PUBLIC"):
+                had = st.get("treasury_account")
+                acc = treasury(db, r["id"], st)
+                if had != acc:
+                    db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), r["id"]))
+                out.append((r["id"], acc, h))
+        except Exception:
+            # Jedna uszkodzona firma nie może zatrzymać kopania wszystkim graczom.
+            log.exception("Pomijam koparkę firmy BIZ-%s", r["id"])
     return out
 
 
@@ -172,10 +182,29 @@ def _company_id(db, key: str) -> int | None:
     m = re.fullmatch(r"BIZ-(\d+)", (key or "").upper())
     if m:
         return int(m.group(1))
+    # Ticker wskazuje firmę dopiero po udanym debiucie – zgłoszony lub odrzucony ticker nie przejmuje cudzych tras.
     for r in db.execute("SELECT id,state FROM player_companies"):
-        if (json.loads(r["state"]).get("ipo_symbol") or "").upper() == (key or "").upper() and key:
+        st = json.loads(r["state"])
+        if key and st.get("stage") == "PUBLIC" and (st.get("ipo_symbol") or "").upper() == key.upper():
             return r["id"]
     return None
+
+
+def _int(body: dict, key: str, default: int = 0) -> int:
+    try:
+        return int(body.get(key, default) if body.get(key) is not None else default)
+    except (TypeError, ValueError):
+        raise HTTPException(400, f"Pole {key} musi być liczbą całkowitą")
+
+
+def _float(body: dict, key: str, default: float = 0.0) -> float:
+    try:
+        v = float(body.get(key, default) if body.get(key) is not None else default)
+    except (TypeError, ValueError):
+        raise HTTPException(400, f"Pole {key} musi być liczbą")
+    if not math.isfinite(v):
+        raise HTTPException(400, f"Pole {key} musi być liczbą skończoną")
+    return v
 
 
 def is_player_company(key: str) -> bool:
@@ -604,7 +633,7 @@ def company_action(key: str, account_id: int, op: str, body: dict) -> dict:
         elif op == "staff":
             if st.get("stage") not in ("OPERATING", "IPO_REVIEW", "PUBLIC"):
                 raise HTTPException(400, "Firma musi zakończyć rejestrację")
-            action, count = str(body.get("action", "")), int(body.get("count", 1) or 1)
+            action, count = str(body.get("action", "")), _int(body, "count", 1)
             if action not in ("hire", "fire") or not 1 <= count <= 20:
                 raise HTTPException(400, "Nieprawidłowa operacja kadrowa")
             emp = int(st.get("employees", 1))
@@ -650,8 +679,12 @@ def company_action(key: str, account_id: int, op: str, body: dict) -> dict:
             ticker = str(body.get("symbol", "")).strip().upper()
             if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", ticker) or ticker == "USD":
                 raise HTTPException(400, "Ticker musi mieć 2–10 znaków A-Z/0-9")
-            if db.execute("SELECT 1 FROM assets WHERE symbol=?", (ticker,)).fetchone():
+            if db.execute("SELECT 1 FROM assets WHERE symbol=?", (ticker,)).fetchone() or ticker.startswith("BIZ-"):
                 raise HTTPException(409, "Ticker jest już zajęty")
+            for r in db.execute("SELECT id,state FROM player_companies WHERE id<>?", (cid,)):
+                o = json.loads(r["state"])
+                if o.get("stage") in ("IPO_REVIEW", "PUBLIC") and (o.get("ipo_symbol") or "").upper() == ticker:
+                    raise HTTPException(409, "Ten ticker zarezerwowała już inna firma w trakcie debiutu")
             try:
                 supply = D(str(body.get("total_supply", "0")))
             except Exception:
@@ -706,7 +739,10 @@ def _complete_ipo(db, cid: int, st: dict) -> None:
     ticker, supply = st.get("ipo_symbol", ""), D(str(st.get("ipo_supply") or "0"))
     owner = st["owner_id"]
     if supply <= 0 or db.execute("SELECT 1 FROM assets WHERE symbol=?", (ticker,)).fetchone():
-        st.update(stage="OPERATING", ipo_status="REJECTED", ipo_review_hours=0)
+        # Ticker zajęła w międzyczasie inna emisja: opłata wraca, a rezerwacja tickera wygasa.
+        _add(st, "cash", IPO_FEE)
+        st.update(stage="OPERATING", ipo_status="REJECTED", ipo_review_hours=0, ipo_symbol="", ipo_supply="",
+                  ipo_reject_reason=f"Ticker {ticker} został zajęty przed debiutem. Opłata wróciła do kasy firmy.")
         return
     value = max(D("1000"), _dec(st, "cash") + _dec(st, "invested") + _dec(st, "revenue_total") * 2)
     price = max(D("0.01"), (value / supply).quantize(D("0.01") if value / supply >= 1 else D("0.000001"), rounding=ROUND_HALF_UP))
@@ -810,6 +846,7 @@ def _production_payload(db, key: str, st: dict) -> dict:
         "reputation": float(st.get("reputation", 50.0)), "last_revenue": st.get("last_revenue", "0"),
         "last_expense": st.get("last_expense", "0"),
         **{k: int(st.get(k, 0)) for k in ("research_level", "marketing_level", "logistics_level", "office_level")},
+        "economy_error": _meta(db, "economy_error"),
         "network": net, "coins": coins, "coin_price": coin_price, "coin": COIN, "farm_hash": float(st.get("farm_hash", 0.0) or 0.0),
         "mining_revenue_total": st.get("mining_revenue_total", "0"), "grid_price": str(GRID_PRICE), "wage": str(WAGE),
         "market": _market_view(m),
@@ -828,19 +865,27 @@ def sell_coins(key: str, account_id: int, body: dict) -> dict:
     if not qty.is_finite() or qty <= 0:
         raise HTTPException(400, "Ilość musi być dodatnia")
     qty = qty.quantize(D("0.00000001"), rounding=ROUND_DOWN)
+    if qty <= 0:
+        raise HTTPException(400, "Ilość jest zbyt mała (min. 0,00000001)")
     with transaction() as db:
         cid, st = _owned(db, key, account_id)
         acc = st.get("treasury_account")
         have = get_balance(db, acc, COIN)[0] if acc else D("0")
         if qty > have:
             raise HTTPException(400, f"Firma ma tylko {have.normalize()} {COIN}")
-    place_order(acc, OrderIn(symbol=COIN, side="sell", order_type="market", quantity=str(qty)))
+    res = place_order(acc, OrderIn(symbol=COIN, side="sell", order_type="market", quantity=str(qty)))
+    sold = qty - D(str(res.get("remaining", "0") or "0"))
     with transaction() as db:
         cid, st = _owned(db, key, account_id)
         got = _sweep_treasury(db, st)
-        st.setdefault("events", []).insert(0, f"Sprzedano {qty.normalize()} {COIN} za {got} USD")
+        if sold <= 0:
+            _save(db, cid, st)
+            raise HTTPException(409, f"Brak kupujących {COIN} na rynku – nic nie sprzedano")
+        st.setdefault("events", []).insert(0, f"Sprzedano {sold.normalize()} z {qty.normalize()} {COIN} za {got} USD")
         _save(db, cid, st)
-        return _production_payload(db, key, st)
+        out = _production_payload(db, key, st)
+        out["sale"] = {"sold": str(sold.normalize()), "unsold": str((qty - sold).normalize()), "usd": str(got)}
+        return out
 
 
 def production_action(key: str, account_id: int, op: str, body: dict) -> dict:
@@ -852,12 +897,12 @@ def production_action(key: str, account_id: int, op: str, body: dict) -> dict:
         nodes = {n["id"]: n for n in net["nodes"]}
 
         def node(field="node") -> dict:
-            n = nodes.get(int(body.get(field, -1) or -1))
+            n = nodes.get(_int(body, field, -1))
             if n is None:
                 raise HTTPException(404, "Nie ma takiego zakładu")
             return n
 
-        clamp = lambda v: max(0.0, min(4000.0, float(v or 0)))
+        clamp = lambda field, dflt=0.0: max(0.0, min(4000.0, _float(body, field, dflt)))
         if op == "build":
             ftype = str(body.get("type", ""))
             f = FACILITIES.get(ftype)
@@ -873,7 +918,7 @@ def production_action(key: str, account_id: int, op: str, body: dict) -> dict:
             _pay_households(db, cost)
             _add(st, "invested", cost)
             net["seq"] = int(net.get("seq", 0)) + 1
-            net["nodes"].append({"id": net["seq"], "type": ftype, "level": 1, "x": clamp(body.get("x", 40)), "y": clamp(body.get("y", 40)), "auto_buy": True})
+            net["nodes"].append({"id": net["seq"], "type": ftype, "level": 1, "x": clamp("x", 40.0), "y": clamp("y", 40.0), "auto_buy": True})
         elif op == "upgrade":
             n = node()
             f = FACILITIES[n["type"]]
@@ -906,14 +951,14 @@ def production_action(key: str, account_id: int, op: str, body: dict) -> dict:
             if not added:
                 raise HTTPException(400, "Te zakłady są już połączone")
         elif op == "unlink":
-            fr, to = int(body.get("from", -1)), int(body.get("to", -1))
+            fr, to = _int(body, "from", -1), _int(body, "to", -1)
             before = len(net["links"])
             net["links"] = [l for l in net["links"] if not (l["from"] == fr and l["to"] == to)]
             if len(net["links"]) == before:
                 raise HTTPException(400, "Nie ma takiego połączenia")
         elif op == "move":
             n = node()
-            n["x"], n["y"] = clamp(body.get("x")), clamp(body.get("y"))
+            n["x"], n["y"] = clamp("x"), clamp("y")
             _save(db, cid, st)
             return {"ok": True}
         elif op == "autobuy":
@@ -999,7 +1044,9 @@ def economy_hour() -> None:
     with transaction() as db:
         init_tables(db)
         m = _market(db)
-        rows = db.execute("SELECT id,owner_id,state FROM player_companies").fetchall()
+        # Firmy zablokowanych i usuniętych graczy stoją (nie produkują, nie płacą, nie kopią).
+        rows = db.execute("SELECT c.id,c.owner_id,c.state FROM player_companies c JOIN accounts a ON a.id=c.owner_id "
+                          "WHERE a.banned=0 AND a.deleted=0").fetchall()
         comps = []
         for r in rows:
             st = json.loads(r["state"])
@@ -1257,13 +1304,26 @@ def ipo_float_orders() -> None:
 
 
 def tick(game_minutes: float) -> None:
-    """Wołane z pętli serwera: co pełną godzinę gry jedna godzina gospodarki firm."""
+    """Wołane z pętli serwera: co pełną godzinę gry jedna godzina gospodarki firm.
+
+    Licznik minut przesuwa się dopiero po udanej godzinie, więc awaria nie „zjada” czasu gry.
+    Dopóki godzina się nie udaje, flaga economy_error wstrzymuje nagrody koparek firm i jest widoczna w aplikacji."""
     with transaction() as db:
         init_tables(db)
         acc = float(_meta(db, "minutes", "0")) + game_minutes
-        hours = int(acc // 60)
-        _set_meta(db, "minutes", str(acc - hours * 60))
-    for _ in range(min(hours, 48)):
-        economy_hour()
+        _set_meta(db, "minutes", str(acc))
+    hours = 0
+    while acc >= 60 and hours < 48:
+        try:
+            economy_hour()
+        except Exception as error:
+            with transaction() as db:
+                _set_meta(db, "economy_error", f"Gospodarka firm wstrzymana: {type(error).__name__}")
+            raise
+        hours += 1
+        acc -= 60
+        with transaction() as db:
+            _set_meta(db, "minutes", str(acc))
+            _set_meta(db, "economy_error", "")
     if hours:
         ipo_float_orders()

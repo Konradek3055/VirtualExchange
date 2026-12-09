@@ -43,6 +43,8 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
     var creating by remember { mutableStateOf(false) }
     var privateCompanies by remember { mutableStateOf(listOf<JSONObject>()) }
     var developments by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+    var devErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var privateError by remember { mutableStateOf("") }
     var busyCompany by remember { mutableStateOf("") }
     var busyPrivateAction by remember { mutableStateOf("") }
     var productionKey by remember { mutableStateOf<String?>(null) }
@@ -81,23 +83,29 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
 
     LaunchedEffect(store.assets, store.userId) {
         val loaded = mutableMapOf<String, JSONObject>()
+        val errors = mutableMapOf<String, String>()
         for (asset in mine) {
             val ticker = asset.optString("symbol")
             try { loaded[ticker] = Api.getObject("companies/" + ticker + "/development", auth = true) }
-            catch (_: Exception) { }
+            catch (e: Exception) {
+                // Zostaw ostatnie dane (z nimi wejście do produkcji i badań) i powiedz, że się nie odświeżyły.
+                developments[ticker]?.let { loaded[ticker] = it }
+                errors[ticker] = "Nie udało się odświeżyć danych spółki: ${e.message ?: "błąd"}"
+            }
         }
         developments = loaded
+        devErrors = errors
         if (Api.loggedIn) {
-            try { privateCompanies = Api.getArray("companies/private", auth = true).objects() }
-            catch (_: Exception) { /* Zachowaj ostatnią listę, jeśli chwilowo nie ma odpowiedzi. */ }
+            try { privateCompanies = Api.getArray("companies/private", auth = true).objects(); privateError = "" }
+            catch (e: Exception) { privateError = "Lista Twoich firm się nie odświeżyła: ${e.message ?: "błąd"}" }
         }
     }
     LaunchedEffect(store.userId, Api.offline) {
         if (Api.loggedIn) {
             while (true) {
                 delay(10_000)
-                try { privateCompanies = Api.getArray("companies/private", auth = true).objects() }
-                catch (_: Exception) { }
+                try { privateCompanies = Api.getArray("companies/private", auth = true).objects(); privateError = "" }
+                catch (e: Exception) { privateError = "Lista Twoich firm się nie odświeżyła: ${e.message ?: "błąd"}" }
             }
         }
     }
@@ -130,6 +138,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                     color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
             }
         }
+        if (privateError.isNotBlank()) item { Text(privateError, color = Tv.Down, fontSize = 12.sp) }
         if (Api.loggedIn) {
         item {
             TvCard {
@@ -300,6 +309,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
             items(mine, key = { it.optString("symbol") }) { asset ->
                 val ticker = asset.optString("symbol")
                 CompanyListingCard(asset, store, true)
+                devErrors[ticker]?.let { Text(it, color = Tv.Down, fontSize = 11.sp) }
                 // Produkcję mają firmy zbudowane od zera (offline zawsze; online – te, które przeszły IPO z firmy prywatnej).
                 val hasProduction = Api.offline || developments[ticker]?.has("business_id") == true
                 if (hasProduction) ProductionEntry { productionKey = ticker }

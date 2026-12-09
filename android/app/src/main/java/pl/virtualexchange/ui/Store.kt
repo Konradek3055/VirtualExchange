@@ -62,6 +62,7 @@ class Store {
         get() = assets.firstOrNull { it.optString("symbol") == selected }?.optString("last_price", "0") ?: "0"
 
     private var liveFailures = 0
+    private val OFFLINE_MSG = "Brak połączenia z serwerem – dane mogą być nieaktualne, ponawiam w tle."
 
     suspend fun refreshLive() {
         // Rynek i konto odświeżane niezależnie: awaria arkusza zleceń nie może zamrozić salda.
@@ -78,9 +79,10 @@ class Store {
         }
         refreshAccount()
         if (marketOk) {
+            if (liveFailures >= 3 && message == OFFLINE_MSG) message = "Połączenie z serwerem wróciło."
             liveFailures = 0
-        } else if (++liveFailures == 3) {
-            message = "Brak połączenia z serwerem – dane mogą być nieaktualne, ponawiam w tle."
+        } else if (++liveFailures >= 3 && message != OFFLINE_MSG) {
+            message = OFFLINE_MSG
         }
     }
 

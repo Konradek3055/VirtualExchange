@@ -241,3 +241,17 @@ def test_hidden_portfolio(client):
     mine = client.get("/profile/Skryty", headers=hp).json()
     assert mine["equity"] is not None
     assert all(e["username"] != "Skryty" for e in client.get("/leaderboard").json())
+
+
+def test_squatting_deleted_name_cannot_block_deletion(client):
+    p = _reg(client, "Ofiara2")
+    for i in range(1, 8):
+        client.post("/auth/register", json={"username": f"usuniety_{i}", "password": "sekret123"})
+    r = client.post("/auth/delete", json={"password": "sekret123", "confirm": "USUŃ"}, headers={"X-API-Key": p["api_key"]})
+    assert r.status_code == 200
+
+
+def test_hidden_profile_hides_rank(client):
+    p = _reg(client, "SkrytyRank")
+    client.post("/auth/privacy", json={"hide_portfolio": True}, headers={"X-API-Key": p["api_key"]})
+    assert client.get("/profile/SkrytyRank").json()["rank"] is None

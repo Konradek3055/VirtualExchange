@@ -142,3 +142,70 @@ def test_ipo_then_listed_company_pays_dividend(client):
         got = get_balance(db, b_id, "USD")[0] - usd_before
         assert got == D("333.33")                                             # 250k z 750k akcji poza emitentem
     assert client.post("/companies/DEBI/dividend", json={"amount": "1000"}, headers=hb).status_code == 403
+
+
+def test_bad_inputs_are_400_not_500(client):
+    p, h = _player(client, "Psotnik")
+    key = _company(client, h)
+    assert client.post(f"/companies/{key}/staff", json={"action": "hire", "count": "abc"}, headers=h).status_code == 400
+    for op, body in [("upgrade", {"node": "abc"}), ("move", {"node": 1, "x": "x"}), ("unlink", {"from": "x", "to": 1}),
+                     ("build", {"type": "farm", "x": [1]}), ("sell-coins", {"quantity": "0.000000001"}),
+                     ("sell-coins", {"quantity": "nan"})]:
+        r = client.post(f"/companies/{key}/production/{op}", json=body, headers=h)
+        assert r.status_code in (400, 404), (op, r.status_code, r.text)
+
+
+def test_sell_coins_without_buyers_sells_nothing(client):
+    p, h = _player(client, "BezKupca")
+    key = _company(client, h)
+    cid = int(key.split("-")[1])
+    with transaction() as db:
+        st = json.loads(db.execute("SELECT state FROM player_companies WHERE id=?", (cid,)).fetchone()["state"])
+        acc = production.treasury(db, cid, st)
+        db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), cid))
+        set_balance(db, acc, "VXC", D("5"), D("0"))
+        db.execute("DELETE FROM orders WHERE symbol='VXC'")
+    r = client.post(f"/companies/{key}/production/sell-coins", json={"quantity": "5"}, headers=h)
+    assert r.status_code == 409
+    assert D(client.get(f"/companies/{key}/production", headers=h).json()["coins"]) == D("5")
+
+
+def test_pending_ticker_does_not_hijack_other_company(client):
+    p, h = _player(client, "Rezerwujacy")
+    key = _company(client, h)
+    cid = int(key.split("-")[1])
+    with transaction() as db:
+        st = json.loads(db.execute("SELECT state FROM player_companies WHERE id=?", (cid,)).fetchone()["state"])
+        st.update(revenue_total="5000", expense_total="1000", reputation=60.0, operating_hours=100)
+        db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), cid))
+    assert client.post(f"/companies/{key}/ipo", json={"symbol": "ACME", "total_supply": "1000"}, headers=h).status_code == 200
+    assert not production.is_player_company("ACME")                         # dopiero po debiucie
+    _, h2 = _player(client, "Drugi")
+    key2 = _company(client, h2)
+    cid2 = int(key2.split("-")[1])
+    with transaction() as db:
+        st = json.loads(db.execute("SELECT state FROM player_companies WHERE id=?", (cid2,)).fetchone()["state"])
+        st.update(revenue_total="5000", expense_total="1000", reputation=60.0, operating_hours=100)
+        db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), cid2))
+    assert client.post(f"/companies/{key2}/ipo", json={"symbol": "ACME", "total_supply": "1000"}, headers=h2).status_code == 409
+    # Ktoś inny zajmuje ticker przed debiutem: IPO odrzucone, opłata zwrócona, rezerwacja zwolniona.
+    with connect() as db:
+        db.execute("INSERT INTO assets(symbol,name,last_price) VALUES('ACME','Inna','1')")
+        db.commit()
+    for _ in range(production.IPO_REVIEW_HOURS):
+        production.economy_hour()
+    dev = client.get(f"/companies/{key}/development", headers=h).json()
+    assert dev["ipo_status"] == "REJECTED" and dev["ipo_symbol"] == "" and "Opłata" in dev["ipo_reject_reason"]
+    assert not production.is_player_company("ACME")
+
+
+def test_banned_owner_company_is_frozen(client):
+    p, h = _player(client, "Zamrozony")
+    key = _company(client, h)
+    before = client.get(f"/companies/{key}/development", headers=h).json()["operating_hours"]
+    with transaction() as db:
+        db.execute("UPDATE accounts SET banned=1 WHERE id=?", (p["id"],))
+    production.economy_hour()
+    with transaction() as db:
+        db.execute("UPDATE accounts SET banned=0 WHERE id=?", (p["id"],))
+    assert client.get(f"/companies/{key}/development", headers=h).json()["operating_hours"] == before

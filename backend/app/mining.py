@@ -413,7 +413,11 @@ def _deliver(farm: dict, now_min: float) -> None:
         if "eta" in d and d["eta"] <= now_min:
             del d["eta"]
             _place(farm, d, _loc(farm))
-            _event(farm, now_min, f"Dostawa z importu: {HW[d['model']]['name']}.")
+            if HW[d["model"]]["kind"] in ("rig", "asic") and not d.get("installed"):
+                _event(farm, now_min, f"Dostawa: {HW[d['model']]['name']} czeka w magazynie – brak wolnego gniazda. "
+                                      "Zwolnij miejsce albo przenieś farmę i zamontuj sprzęt.", "bad")
+            else:
+                _event(farm, now_min, f"Dostawa z importu: {HW[d['model']]['name']}.")
 
 
 def _throttle(t: float) -> float:
@@ -514,6 +518,7 @@ def step(game_minutes: float) -> None:
             if not farm["devices"]:
                 continue
             _deliver(farm, now_min)
+            farm["last_step"] = time.time()
             player_hash[acc] = _farm_hour(db, acc, farm, hours, now_min, power_acc)
         mined_usd: dict[int, float] = {}
         # Koparki firm graczy (zakład „Koparka VXC”) kopią w tej samej sieci co gracze i reszta świata.
@@ -638,7 +643,8 @@ def active_miners(db) -> int:
     n = 0
     for r in db.execute("SELECT f.state FROM mining_farms f JOIN accounts a ON a.id=f.account_id WHERE a.banned=0 AND a.deleted=0"):
         st = json.loads(r["state"])
-        if any(v > 0 for v in st.get("active_hash", {}).values()) and not st.get("tripped") and not st.get("no_power"):
+        fresh = not st.get("last_step") or time.time() - float(st["last_step"]) <= 90.0
+        if fresh and any(v > 0 for v in st.get("active_hash", {}).values()) and not st.get("tripped") and not st.get("no_power"):
             n += 1
     return n
 
@@ -744,7 +750,10 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
                       cooling_next_cost=0.0 if int(farm["cooling"].get(l["id"], 0)) >= 3 else cooling_cost(l, int(farm["cooling"].get(l["id"], 0))))
                  for l in LOCATIONS]
     level = int(farm["cooling"].get(loc["id"], 0))
+    # Pętla serwera nie liczy kroków (awaria albo wyłączona kopalnia) – nie udajemy, że farma pracuje.
+    stale = bool(farm.get("last_step")) and time.time() - float(farm["last_step"]) > 90.0
     return dict(
+        stale=stale,
         game_time=_time_label(now_min), game_day=int(now_min // 1440) + 1,
         location=dict(id=loc["id"], name=loc["name"], slots=loc["slots"], used_slots=sum(1 for d in farm["devices"] if d.get("installed")),
                       max_kw=loc["max_kw"], power_kw=power_kw, cooling_kw=_cooling_kw(farm), cooling_level=level,
@@ -755,8 +764,9 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         cash=float(_usd(db, account_id)), coins=coins, devices=devices, shop=shop, shop_info=shop_info, locations=locations,
         history=farm["history"], events=farm["events"], cooling_names=COOLING_NAMES,
         installed_kw=sum(u["watts"] for u in units) / 1000.0,
-        running=not stopped and bool(my_hash),
-        status="Wybity bezpiecznik" if farm["tripped"] else "Brak środków na prąd" if farm["no_power"] else ("Pracuje" if my_hash else "Stoi"),
+        running=not stopped and bool(my_hash) and not stale,
+        status=("Serwer kopalni nie odpowiada" if stale else "Wybity bezpiecznik" if farm["tripped"] else
+                "Brak środków na prąd" if farm["no_power"] else ("Pracuje" if my_hash else "Stoi")),
         players=active_miners(db),
     )
 
@@ -799,7 +809,9 @@ def action(account_id: int, op: str, body: dict) -> dict:
                     stock -= 1
                 else:
                     unit_price = _shop_price(db, hw, stock) * IMPORT_PREMIUM
-                if hw["kind"] in ("rig", "asic") and used >= loc["slots"] and not imported:
+                # Sprzęt w drodze też zajmie gniazdo po dostawie – liczymy go od razu, żeby import nie przyjechał „donikąd”.
+                in_transit = sum(1 for x in farm["devices"] if "eta" in x and HW[x["model"]]["kind"] in ("rig", "asic"))
+                if hw["kind"] in ("rig", "asic") and used + (in_transit if imported else 0) >= loc["slots"]:
                     raise MiningError(f"{loc['name']}: brak wolnych miejsc ({loc['slots']}). Kup większą lokalizację.")
                 _transfer_usd(db, account_id, shop, Decimal(str(round(unit_price, 2))))
                 farm["seq"] += 1
@@ -817,6 +829,14 @@ def action(account_id: int, op: str, body: dict) -> dict:
                                   f"{' – dostawa za ' + str(IMPORT_ETA_MINUTES // 60) + ' h gry' if imported else ''}.")
         elif op == "install":
             d = device()
+            if HW[d["model"]]["kind"] in ("rig", "asic"):
+                # Rama lub ASIC z magazynu (np. dostarczony, gdy nie było miejsca) – do wolnego gniazda.
+                if d.get("installed"):
+                    raise MiningError("Ten sprzęt już pracuje")
+                if not _place(farm, d, loc):
+                    raise MiningError(f"{loc['name']}: brak wolnych miejsc ({loc['slots']}).")
+                _save_farm(db, account_id, farm)
+                return _view(db, account_id, farm, _networks(db), now_min)
             rig = next((r for r in farm["devices"] if r["id"] == int(body.get("rig", 0) or 0) and HW[r["model"]]["kind"] == "rig"), None)
             if rig is None:
                 raise MiningError("Wybierz ramę")

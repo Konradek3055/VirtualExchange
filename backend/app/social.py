@@ -418,7 +418,8 @@ def profile(username: str, viewer_id: int | None = None) -> dict:
     return {
         "id": acc["id"], "username": acc["username"], "role": acc["role"], "created_at": acc["created_at"],
         "last_seen": acc["last_seen"], "hide_portfolio": bool(acc["hide_portfolio"]),
-        "equity": None if acc["hide_portfolio"] and viewer_id != acc["id"] else float(eq.get(acc["id"], Decimal(0))), "rank": rank, "players": len(ranked),
+        "equity": None if acc["hide_portfolio"] and viewer_id != acc["id"] else float(eq.get(acc["id"], Decimal(0))),
+        "rank": None if acc["hide_portfolio"] and viewer_id != acc["id"] else rank, "players": len(ranked),
         "holdings": holdings[:8], "trades": trades, "companies": created, "chat_messages": messages,
         "mining": None if mining is None else {
             "devices": len(mining.get("devices", [])), "mined_usd_total": mining.get("mined_usd_total", 0.0),
@@ -450,7 +451,8 @@ def cancel_open_orders(db, account_id: int) -> int:
 def anonymize_account(db, account_id: int) -> None:
     """Miękkie usunięcie: konto nie loguje się, dane osobowe znikają, historia giełdy zostaje (wykresy i rozliczenia)."""
     cancel_open_orders(db, account_id)
-    name = f"usuniety_{account_id}"
+    # Myślnik jest poza alfabetem rejestracji – nikt nie zajmie tej nazwy wcześniej i nie zablokuje usunięcia.
+    name = f"usuniety-{account_id}-{secrets.token_hex(3)}"
     db.execute("UPDATE accounts SET username=?, api_key=?, password_hash=NULL, role='player', banned=1, deleted=1, "
                "hide_portfolio=1 WHERE id=?", (name, f"sys-deleted-{secrets.token_hex(12)}", account_id))
     db.execute("UPDATE chat_messages SET username='Usunięty gracz' WHERE account_id=?", (account_id,))

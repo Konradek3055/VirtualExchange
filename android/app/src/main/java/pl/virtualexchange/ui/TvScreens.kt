@@ -933,15 +933,16 @@ private fun AccountSecurity(store: Store, scope: CoroutineScope, onLoggedOut: ()
     var open by remember { mutableStateOf(false) }
     var oldPw by remember { mutableStateOf("") }
     var newPw by remember { mutableStateOf("") }
-    var hide by remember { mutableStateOf(false) }
+    var hide by remember { mutableStateOf<Boolean?>(null) }
     var deletePw by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(store.username) {
-        if (store.username.isNotBlank()) hide = runCatching {
-            Api.getObject("profile/${store.username}", auth = true).optBoolean("hide_portfolio")
-        }.getOrDefault(false)
+        if (store.username.isNotBlank()) {
+            hide = try { Api.getObject("profile/${store.username}", auth = true).optBoolean("hide_portfolio") }
+            catch (e: Exception) { info = "Nie udało się wczytać ustawienia prywatności: ${e.message ?: "błąd"}"; null }
+        }
     }
     Text(if (open) "Bezpieczeństwo konta ▲" else "Bezpieczeństwo konta ▼", color = Tv.Blue, fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { open = !open }.padding(vertical = 4.dp))
@@ -968,7 +969,7 @@ private fun AccountSecurity(store: Store, scope: CoroutineScope, onLoggedOut: ()
                 Text("Ukryj mój portfel", color = Color.White, fontSize = 14.sp)
                 Text("Inni nie zobaczą twoich aktywów, majątku ani kopalni; znikasz z rankingu.", color = Tv.Muted, fontSize = 12.sp)
             }
-            Switch(checked = hide, enabled = !busy, onCheckedChange = { v ->
+            Switch(checked = hide == true, enabled = !busy && hide != null, onCheckedChange = { v ->
                 busy = true
                 scope.launch {
                     info = try { Api.setPrivacy(v); hide = v; if (v) "Portfel ukryty" else "Portfel znów publiczny" }

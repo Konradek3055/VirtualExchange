@@ -209,3 +209,15 @@ def test_shop_descriptions_follow_the_market(client):
         db.commit()
     s19 = next(s for s in client.get("/mining", headers=h).json()["shop"] if s["id"] == "hf_s19")
     assert s19["outlook"]["profit_day"] < 0 and "nie opłaca" in s19["note"]
+
+
+def test_import_needs_a_free_slot(client):
+    acc = _account(client, "importer")
+    h = {"X-API-Key": acc["api_key"]}
+    with connect() as db:
+        set_balance(db, acc["id"], "USD", D("100000"), D("0"))
+        db.commit()
+    # Pokój ma 2 gniazda: dwie ramy zajmują wszystko, import trzeciej musi zostać odrzucony od razu.
+    assert client.post("/mining/buy", json={"model": "rig6", "qty": 2}, headers=h).status_code == 200
+    r = client.post("/mining/buy", json={"model": "rig6", "import": True}, headers=h)
+    assert r.status_code == 400 and "miejsc" in r.json()["detail"]

@@ -165,7 +165,7 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
             }
             when (tab) {
                 0 -> farmItems(this, v, devices, coins, onDevice = { detail = it }, onShop = { tab = 1 },
-                    onInstall = { gpu, rig -> act("install", JSONObject().put("device", gpu).put("rig", rig), "Karta zamontowana.") },
+                    onInstall = { gpu, rig -> act("install", JSONObject().put("device", gpu).put("rig", rig), "Sprzęt zamontowany.") },
                     onSecret = { arcade = true })
                 1 -> shopItems(this, v, coins, loc, busy) { model, imported ->
                     act("buy", JSONObject().put("model", model).put("import", imported),
@@ -232,6 +232,7 @@ private fun MiningHeader(v: JSONObject, loc: JSONObject, busy: Boolean, onResetB
         Text("Łącznie wydobyto ${fmtUsd(v.optDouble("mined_usd_total"))} USD · prąd ${fmtUsd(v.optDouble("power_cost_total"))} USD",
             color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         when {
+            v.optBoolean("stale") -> Alert("Serwer kopalni nie liczy teraz kolejnych godzin – wydobycie i rachunki stoją. Zgłoś to administratorowi.", null, busy) {}
             v.optBoolean("tripped") -> Alert("Wybił bezpiecznik – sprzęt pobiera więcej niż przyłącze ${n1(maxKw)} kW.", "Włącz ponownie", busy, onResetBreaker)
             v.optBoolean("no_power") -> Alert("Brak pieniędzy na prąd. Koparki stoją, dopóki nie zasilisz konta (np. sprzedając monety).", null, busy) {}
             temp > 80 -> Alert("Przegrzanie: sprzęt zwalnia do ${(v.optDouble("throttle", 1.0) * 100).toInt()}% i szybciej się zużywa. Rozbuduj chłodzenie albo przełącz ramy na Eco.", null, busy) {}
@@ -274,7 +275,7 @@ private fun farmItems(
     val units = devices.filter { it.optBoolean("installed") }
     val loc = v.optJSONObject("location") ?: JSONObject()
     val temp = v.optDouble("temperature", 20.0)
-    val running = !v.optBoolean("tripped") && !v.optBoolean("no_power")
+    val running = !v.optBoolean("tripped") && !v.optBoolean("no_power") && !v.optBoolean("stale")
     item {
         Text("Miejsca: ${loc.optInt("used_slots")} / ${loc.optInt("slots")} · ${loc.optString("cooling_name")}",
             color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
@@ -298,24 +299,36 @@ private fun farmItems(
         if (u.optString("kind") == "rig") RigCard(u, devices, temp, running, onDevice, onShop)
         else AsicCard(u, temp, running, onDevice)
     }
-    val spare = devices.filter { it.optString("kind") == "gpu" && it.optInt("rig") == 0 }
+    // Magazyn: karty poza ramą, ramy/ASIC-i bez gniazda i sprzęt w drodze z importu.
+    val spare = devices.filter {
+        (it.optString("kind") == "gpu" && it.optInt("rig") == 0) || (it.optString("kind") != "gpu" && !it.optBoolean("installed"))
+    }
+    val freeSlots = loc.optInt("slots") - loc.optInt("used_slots")
     if (spare.isNotEmpty()) {
         item { TvSection("Magazyn", Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
         items(spare, key = { "s" + it.optInt("id") }) { g ->
+            val inTransit = g.optString("status").startsWith("W drodze")
+            val gpu = g.optString("kind") == "gpu"
             val freeRig = units.firstOrNull { r ->
                 r.optString("kind") == "rig" && devices.count { it.optInt("rig") == r.optInt("id") } < r.optInt("slots")
             }
-            Row(Modifier.fillMaxWidth().clickable { onDevice(g.optInt("id")) }.padding(horizontal = 16.dp, vertical = 10.dp),
+            Row(Modifier.fillMaxWidth().clickable(enabled = !inTransit) { onDevice(g.optInt("id")) }.padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Fan(28.dp, spinning = false, color = Tv.Muted)
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text(g.optString("name"), color = Color.White, fontSize = 14.sp)
-                    Text("stan ${g.optDouble("condition").toInt()}% · ${if (g.optBoolean("broken")) "uszkodzona" else "sprawna"}", color = Tv.Muted, fontSize = 11.sp)
+                    Text(if (inTransit) g.optString("status")
+                        else "stan ${g.optDouble("condition").toInt()}% · ${if (g.optBoolean("broken")) "uszkodzony" else "sprawny"}",
+                        color = if (inTransit) Tv.Gold else Tv.Muted, fontSize = 11.sp)
                 }
-                if (freeRig != null) {
-                    Text("Zamontuj", color = Tv.Gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                when {
+                    inTransit -> {}
+                    gpu && freeRig != null -> Text("Zamontuj", color = Tv.Gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clickable { onInstall(g.optInt("id"), freeRig.optInt("id")) }.padding(6.dp))
-                } else Text("brak miejsca w ramach", color = Tv.Muted, fontSize = 11.sp)
+                    !gpu && freeSlots > 0 -> Text("Zamontuj", color = Tv.Gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { onInstall(g.optInt("id"), 0) }.padding(6.dp))
+                    else -> Text(if (gpu) "brak miejsca w ramach" else "brak wolnego gniazda", color = Tv.Muted, fontSize = 11.sp)
+                }
             }
         }
     }
