@@ -22,6 +22,7 @@ class Store {
     var asks by mutableStateOf(listOf<Level>())
     var trades by mutableStateOf(listOf<JSONObject>())
     var bots by mutableStateOf(listOf<JSONObject>())
+    var sentiment by mutableStateOf<JSONObject?>(null)
     var candles by mutableStateOf(listOf<Candle>())
     var selected by mutableStateOf("BTC")
     /** Strona formularza ustawiana z ekranu instrumentu (Kup / Sprzedaj). */
@@ -115,6 +116,7 @@ class Store {
             }
             refreshMarket()
             bots = try { Api.getArray("bots").objects() } catch (_: Exception) { emptyList() }
+            sentiment = try { Api.getObject("market/sentiment") } catch (_: Exception) { null }
             try { refreshSparks() } catch (_: Exception) {}
             status = if (Api.offline) "OFFLINE · symulacja z botami" else "ONLINE · wspólny rynek"
         } catch (error: Exception) {

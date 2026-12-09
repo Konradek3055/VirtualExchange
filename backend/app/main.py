@@ -217,6 +217,10 @@ def bots():
         return []
     return market_bots.bot_overview()
 
+@app.get("/market/sentiment")
+def market_sentiment():
+    return market_bots.crypto_sentiment()
+
 async def notify(symbol):
     symbol = symbol.upper()
     payload = {"type":"update","symbol":symbol}

@@ -51,6 +51,7 @@ object LocalApi {
                     .toString()
 
                 method == "GET" && route == "bots" -> m.botOverview().toString()
+                method == "GET" && route == "market/sentiment" -> m.cryptoSentiment().toString()
 
                 method == "GET" && route == "companies/private" ->
                     m.listPrivateCompanies().toString()

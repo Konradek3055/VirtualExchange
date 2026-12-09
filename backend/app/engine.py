@@ -204,7 +204,8 @@ def seed():
             ("TSLA","Tesla","250"),("AMD","Advanced Micro Devices","160"),
             ("INTC","Intel","30"),("JPM","JPMorgan Chase","225"),
             ("KO","Coca-Cola","63"),("DIS","Disney","105"),
-            ("NFLX","Netflix","900"),("ORCL","Oracle","170")
+            ("NFLX","Netflix","900"),("ORCL","Oracle","170"),
+            ("VXC","VirtualCoin","40"),("KRN","Kryon","0.85")
         ]:
             db.execute(
                 "INSERT OR IGNORE INTO assets(symbol,name,last_price) VALUES(?,?,?)",

@@ -3,6 +3,8 @@ package pl.virtualexchange.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -12,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Factory
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Visibility
@@ -21,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -149,29 +153,92 @@ fun TvHomeTab(
             }
         }
 
+        store.sentiment?.let { s ->
+            item { HorizontalDivider(color = Tv.Line, thickness = 6.dp) }
+            item { SentimentCard(s) }
+        }
         if (store.bots.isNotEmpty()) {
             item { HorizontalDivider(color = Tv.Line, thickness = 6.dp) }
             item {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    TvSection("Sygnały botów")
-                    store.bots.take(5).forEach { bot ->
-                        val decision = bot.optString("decision", "OBSERWUJ")
-                        val tone = when (decision) { "KUPUJ" -> Tv.Up; "SPRZEDAJ" -> Tv.Down; else -> Tv.Muted }
-                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(bot.optString("name") + " · " + bot.optString("symbol"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text(bot.optString("strategy") + " — " + bot.optString("reason"), color = Tv.Muted, fontSize = 11.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
-                                Text(
-                                    when (decision) { "KUPUJ" -> "Kupuje"; "SPRZEDAJ" -> "Sprzedaje"; else -> "Czeka" },
-                                    color = tone, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                                )
-                                Text("pewność ${bot.optDouble("confidence").toInt()}%", color = Tv.Muted, fontSize = 10.sp)
-                            }
-                        }
-                    }
+                    TvSection("Boty na rynku")
+                    Text("Każdy bot gra własnym kontem i własną strategią. Reszta ruchu to tłum.", color = Tv.Muted, fontSize = 12.sp)
+                    store.bots.take(6).forEach { bot -> BotCard(bot, onOpen = { sym -> store.selected = sym; onOpen() }) }
+                }
+            }
+        }
+    }
+}
+
+/** Indeks nastrojów krypto (strach ↔ chciwość) jako półokrągły wskaźnik. */
+@Composable
+private fun SentimentCard(s: JSONObject) {
+    val v = s.optDouble("value", 50.0)
+    val color = when { v < 25 -> Tv.Down; v < 45 -> Color(0xFFE8833A); v < 55 -> Tv.Light; v < 75 -> Color(0xFF7BD88F); else -> Tv.Up }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(104.dp, 64.dp), contentAlignment = Alignment.BottomCenter) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = 10.dp.toPx()
+                val arc = androidx.compose.ui.geometry.Size(size.width - stroke, (size.width - stroke))
+                val tl = Offset(stroke / 2, stroke / 2)
+                val segs = listOf(Tv.Down, Color(0xFFE8833A), Color(0xFF5E6673), Color(0xFF7BD88F), Tv.Up)
+                segs.forEachIndexed { i, c ->
+                    drawArc(c.copy(alpha = 0.85f), 180f + i * 36f + 1.5f, 33f, false, tl, arc, style = Stroke(stroke))
+                }
+                val ang = Math.toRadians(180.0 + v / 100.0 * 180.0)
+                val c = Offset(size.width / 2, stroke / 2 + arc.height / 2)
+                val r = arc.width / 2 - stroke * 1.2f
+                drawLine(Color.White, c, Offset(c.x + (kotlin.math.cos(ang) * r).toFloat(), c.y + (kotlin.math.sin(ang) * r).toFloat()), 3.dp.toPx())
+                drawCircle(Color.White, 4.dp.toPx(), c)
+            }
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text("Nastroje krypto", color = Tv.Muted, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(v.toInt().toString(), color = color, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                Text("  " + s.optString("label"), color = color, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+            }
+            Text("Strach: wieloryby skupują, tłum panikuje. Chciwość: FOMO i realizacja zysków.", color = Tv.Muted, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun BotCard(bot: JSONObject, onOpen: (String) -> Unit) {
+    val decision = bot.optString("decision", "OBSERWUJ")
+    val tone = when (decision) { "KUPUJ" -> Tv.Up; "SPRZEDAJ" -> Tv.Down; else -> Tv.Muted }
+    val pnl = bot.optDouble("pnl")
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(12.dp)).background(Tv.Card).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tone.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.SmartToy, null, tint = tone, modifier = Modifier.size(20.dp))
+            }
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text(bot.optString("name"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(bot.optString("strategy"), color = Tv.Gold, fontSize = 11.sp)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(fmtCompact(bot.optDouble("equity")) + " $", color = Color.White, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                Text((if (pnl >= 0) "+" else "") + fmtCompact(pnl) + " $", color = if (pnl >= 0) Tv.Up else Tv.Down, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+        Text(bot.optString("reason"), color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(when (decision) { "KUPUJ" -> "Chce kupić"; "SPRZEDAJ" -> "Chce sprzedać"; else -> "Czeka" } + " " + bot.optString("symbol"),
+                color = tone, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onOpen(bot.optString("symbol")) }
+                    .background(tone.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 3.dp))
+            Text("  pewność ${bot.optDouble("confidence").toInt()}%", color = Tv.Muted, fontSize = 11.sp)
+        }
+        val recent = bot.optJSONArray("recent")
+        if (recent != null && recent.length() > 0) {
+            Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (i in 0 until minOf(recent.length(), 5)) {
+                    val r = recent.getJSONObject(i)
+                    val buy = r.optString("side") == "buy"
+                    Text((if (buy) "▲ " else "▼ ") + r.optString("symbol") + " " + fmtCompact(r.optDouble("usd")) + "$",
+                        color = if (buy) Tv.Up else Tv.Down, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Tv.Bg).padding(horizontal = 6.dp, vertical = 3.dp))
                 }
             }
         }

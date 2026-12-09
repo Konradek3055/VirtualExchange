@@ -79,6 +79,19 @@ class OfflineMarket(
     private var marketTs = wallClock()
     /** Ukryta „prawdziwa” wartość aktywa: boty obserwują ją z szumem, a cena za nią podąża. */
     private val fundamentals = HashMap<String, Double>()
+    /** Wspólny szok rynku krypto na bieżący krok (losowany raz na krok dla wszystkich monet). */
+    private var cryptoShock = 0.0
+    private var cryptoJump = 0.0
+    private val personas = listOf(
+        Persona("Inwestor wartościowy", "Kupuje poniżej wartości, sprzedaje drogo; woli spółki", 0.15, 0.40),
+        Persona("Swing / momentum", "Wsiada w trend i wychodzi, gdy słabnie", 0.30, 0.30),
+        Persona("Wieloryb krypto", "Duże zlecenia na skrajnych nastrojach: kupuje strach, sprzedaje chciwość", 0.40, 0.05),
+        Persona("Kwant / przepływ zleceń", "Gra na przewagę w księdze i powrót do średniej, zleceniami limit", 0.15, 0.25),
+    )
+
+    private class BotTrade(val at: Long, val symbol: String, val side: String, val usd: Double)
+    private val botTrades = HashMap<Int, ArrayDeque<BotTrade>>()
+
     /** Kopalnia gracza i sieci kryptowalut. Musi powstać przed blokiem init. */
     private val mining = MiningState()
 
@@ -1101,10 +1114,62 @@ class OfflineMarket(
         fundamentalTarget(symbol)?.let { (target, kappa) ->
             if (target > 0.0) lf += min(1.0, kappa * dtSec) * (ln(target) - lf)
         }
-        lf += sigma * sqrt(dtSec) * rnd.nextGaussian()
+        if (isCrypto(symbol)) {
+            // Krypto porusza się razem: wspólny czynnik rynku (korelacja ~0,75) + własny szum monety,
+            // a wiadomości dla całego rynku krypto uderzają we wszystkie monety (altcoiny mocniej).
+            lf += sigma * sqrt(dtSec) * (CRYPTO_RHO * cryptoShock + sqrt(1 - CRYPTO_RHO * CRYPTO_RHO) * rnd.nextGaussian())
+            lf += cryptoJump * (p.vol / profile("BTC").vol)
+        } else {
+            lf += sigma * sqrt(dtSec) * rnd.nextGaussian()
+        }
         // Wiadomości: średnio ok. 2 na dobę na instrument, typowa skala ~1/3 dziennej zmienności.
         if (rnd.nextDouble() < 2.0 * dtSec / 86_400.0) lf += rnd.nextGaussian() * p.vol * 0.35
         fundamentals[symbol] = exp(lf)
+    }
+
+    private fun isCrypto(symbol: String) = symbol == "BTC" || symbol == "ETH" || symbol in MiningCatalog.coinSymbols
+
+
+    private fun drawCryptoShock(dtSec: Double) {
+        cryptoShock = rnd.nextGaussian()
+        // Wiadomości z rynku krypto (regulacje, ETF, hakerzy): ok. 0,7 na dobę.
+        cryptoJump = if (rnd.nextDouble() < 0.7 * dtSec / 86_400.0) rnd.nextGaussian() * profile("BTC").vol * 0.5 else 0.0
+    }
+
+    /**
+     * Indeks nastrojów krypto 0–100 (strach ↔ chciwość): odchylenie BTC i koszyka monet od średniej
+     * z ostatnich godzin, wygładzone. Wpływa na tłum (FOMO / panika) i decyzje wieloryba.
+     */
+    private fun updateSentiment(dtSec: Double) {
+        val btc = fundamentalOf("BTC").takeIf { it > 0.0 } ?: return
+        val basket = listOf("BTC", "ETH", "VXC", "KRN").mapNotNull { s -> fundamentalOf(s).takeIf { it > 0.0 }?.let { s to ln(it) } }
+        val k = min(1.0, dtSec / (6 * 3600.0))
+        var score = 0.0
+        basket.forEach { (s, lv) ->
+            val key = "~ema:$s"
+            val ema = fundamentals[key] ?: lv
+            fundamentals[key] = ema + k * (lv - ema)
+            score += (lv - ema) / (profile(s).vol * 1.5)
+        }
+        if (basket.isEmpty() || btc <= 0.0) return
+        val target = 50.0 + 50.0 * kotlin.math.tanh(score / basket.size)
+        val prev = fundamentals["~sentiment"] ?: 50.0
+        fundamentals["~sentiment"] = prev + min(1.0, dtSec / 900.0) * (target - prev)
+    }
+
+    private fun sentiment(): Double = fundamentals["~sentiment"] ?: 50.0
+
+    @Synchronized
+    fun cryptoSentiment(): JSONObject {
+        val v = sentiment()
+        val label = when {
+            v < 20 -> "Skrajny strach"; v < 40 -> "Strach"; v < 60 -> "Neutralnie"; v < 80 -> "Chciwość"; else -> "Skrajna chciwość"
+        }
+        return JSONObject().put("value", v).put("label", label)
+            .put("coins", JSONArray().also { a -> listOf("BTC", "ETH", "VXC", "KRN").forEach { s ->
+                val ema = fundamentals["~ema:$s"]; val f = fundamentalOf(s)
+                if (ema != null && f > 0.0) a.put(JSONObject().put("symbol", s).put("vs_avg", exp(ln(f) - ema) - 1.0))
+            } })
     }
 
     /** Trwały wpływ zlecenia na wartość (duże zakupy gracza lub wyprzedaż górników przesuwają rynek na dłużej). */
@@ -1131,7 +1196,9 @@ class OfflineMarket(
         marketTs = target
         engine.clock = { marketTs }
         val universe = botUniverse()
+        drawCryptoShock(dt)
         universe.forEach { evolveFundamental(it, dt) }
+        updateSentiment(dt)
         cancelStaleTraderOrders()
         universe.forEach { symbol ->
             // Makerzy odświeżają kwotowania co kilka sekund albo gdy któraś strona księgi się wyczerpała.
@@ -1155,7 +1222,9 @@ class OfflineMarket(
             val dt = (next - t) / 1000.0
             marketTs = t + (next - t) / 2
             val universe = botUniverse()
+            drawCryptoShock(dt)
             universe.forEach { evolveFundamental(it, dt) }
+            updateSentiment(dt)
             universe.forEach { symbol ->
                 requote(makers[rnd.nextInt(makers.size)], symbol)
                 // W trybie nadrabiania kilka transakcji na minutę wystarcza na pełne świece z knotami.
@@ -1271,40 +1340,66 @@ class OfflineMarket(
         return BotSignal(signal.coerceIn(-0.25, 0.25), short, long, gap, imbalance)
     }
 
+    /** Osobowości botów-traderów (kolejność = kolejność kont w [traders]). */
+    private class Persona(val strategy: String, val reason: String, val cryptoWeight: Double, val stockWeight: Double)
+
+    private fun rememberBotTrade(trader: Int, symbol: String, side: String, usd: Double) {
+        val q = botTrades.getOrPut(trader) { ArrayDeque() }
+        q.addFirst(BotTrade(marketTs, symbol, side, usd))
+        while (q.size > 6) q.removeLast()
+    }
+
+    private fun equityOf(id: Int): Double {
+        val acct = engine.accounts[id] ?: return 0.0
+        var total = 0.0
+        engine.assets.keys.forEach { s ->
+            val b = acct.bal(s)
+            val q = b.available.add(b.locked).toDouble()
+            if (q > 0.0) total += q * (engine.assets[s]?.lastPrice?.toDouble() ?: 0.0)
+        }
+        val usd = acct.bal(LocalEngine.USD)
+        return total + usd.available.add(usd.locked).toDouble()
+    }
+
     @Synchronized
     fun botOverview(): JSONArray {
         val out = JSONArray()
+        val mood = sentiment()
         traders.forEachIndexed { index, id ->
-            val best = botUniverse().map { it to signalFor(id, it) }
-                .maxByOrNull { kotlin.math.abs(it.second.value) }
+            val persona = personas.getOrNull(index) ?: personas.last()
+            val universe = botUniverse().filter { s -> if (index == 2) isCrypto(s) else true }
+            val best = universe.map { it to signalFor(id, it) }.maxByOrNull { kotlin.math.abs(it.second.value) }
             val symbol = best?.first ?: "BTC"
             val signal = best?.second ?: BotSignal(0.0, 0.0, 0.0, 0.0, 0.0)
-            val decision = when { signal.value > 0.001 -> "KUPUJ"; signal.value < -0.001 -> "SPRZEDAJ"; else -> "OBSERWUJ" }
-            val strategy = when (index) {
-                0 -> "Inwestor wartościowy"
-                1 -> "Momentum / trend"
-                2 -> "Kontrarianin"
-                else -> "Fundusz / przepływ zleceń"
-            }
-            val reason = when (index) {
-                0 -> "Porównuje kurs z wartością odniesienia i długim trendem"
-                1 -> "Szuka potwierdzenia krótkiego i średniego momentum"
-                2 -> "Reaguje przeciwnie do mocnych ruchów ceny"
-                else -> "Ocenia trend, przewagę kupujących i płynność księgi"
-            }
-            out.put(JSONObject().put("name", engine.accounts[id]?.name ?: "Bot ${index + 1}")
-                .put("strategy", strategy).put("symbol", symbol).put("decision", decision)
-                .put("signal", signal.value).put("confidence", (kotlin.math.abs(signal.value) / 0.02 * 100.0).coerceIn(0.0, 100.0))
+            val value = if (index == 2) ((50.0 - mood) / 250.0).coerceIn(-0.25, 0.25) else signal.value
+            val decision = when { value > 0.001 -> "KUPUJ"; value < -0.001 -> "SPRZEDAJ"; else -> "OBSERWUJ" }
+            val equity = equityOf(id)
+            val baseKey = "~base:$id"
+            val base = fundamentals[baseKey] ?: equity.also { fundamentals[baseKey] = it }
+            val acct = engine.accounts[id]
+            val top = engine.assets.keys.mapNotNull { s ->
+                val b = acct?.bal(s) ?: return@mapNotNull null
+                val q = b.available.add(b.locked).toDouble()
+                val v = q * (engine.assets[s]?.lastPrice?.toDouble() ?: 0.0)
+                if (v > 0.0) s to v else null
+            }.sortedByDescending { it.second }.take(3)
+            out.put(JSONObject().put("name", acct?.name ?: "Bot ${index + 1}")
+                .put("strategy", persona.strategy).put("symbol", symbol).put("decision", decision)
+                .put("signal", value).put("confidence", (kotlin.math.abs(value) / 0.02 * 100.0).coerceIn(0.0, 100.0))
                 .put("short_trend", signal.shortTrend).put("long_trend", signal.longTrend)
-                .put("value_gap", signal.valueGap).put("book_imbalance", signal.bookImbalance).put("reason", reason))
+                .put("value_gap", signal.valueGap).put("book_imbalance", signal.bookImbalance).put("reason", persona.reason)
+                .put("equity", equity).put("pnl", equity - base).put("pnl_pct", if (base > 0) (equity / base - 1) * 100 else 0.0)
+                .put("cash", acct?.bal(LocalEngine.USD)?.available?.toDouble() ?: 0.0)
+                .put("top", JSONArray().also { a -> top.forEach { (s, v) -> a.put(JSONObject().put("symbol", s).put("usd", v)) } })
+                .put("recent", JSONArray().also { a -> botTrades[id]?.forEach { tr ->
+                    a.put(JSONObject().put("symbol", tr.symbol).put("side", tr.side).put("usd", tr.usd).put("at", tr.at)) } }))
         }
         return out
     }
 
     /**
-     * Zlecenie bota-tradera na danym instrumencie. Mieszanka strategii jak w symulatorach agentowych (ABIDES):
-     * szum (losowa strona, zlecenia market i limit przy cenie), inwestorzy wartości (fundament z szumem)
-     * i momentum (krótki trend). Strona i wielkość wynikają z sygnału, nie z losowania świecy.
+     * Zlecenie na danym instrumencie. Połowa ruchu to tłum (szum, na krypto podatny na FOMO i panikę),
+     * reszta to cztery boty z osobowościami: inwestor wartości, momentum, wieloryb krypto i kwant.
      */
     private fun traderAction(symbol: String) {
         if (traders.isEmpty()) return
@@ -1314,44 +1409,85 @@ class OfflineMarket(
         if (last <= 0.0) return
         val p = profile(symbol)
         val sigmaMin = p.vol / sqrt(1440.0)
-        val roll = rnd.nextDouble()
+        val crypto = isCrypto(symbol)
+        val mood = sentiment()
         var limitOffset: Double? = null
+        var persona = -1
         val side: String
-        val usd: Double
-        when {
-            roll < 0.30 -> {
-                // Inwestor wartości: obserwuje fundament z błędem ~0,3% i gra na lukę.
-                val gap = (f * (1.0 + rnd.nextGaussian() * 0.003) - last) / last
-                if (kotlin.math.abs(gap) < sigmaMin * 0.6) return
-                side = if (gap > 0) "buy" else "sell"
-                usd = p.levelUsd * min(2.5, 0.3 + kotlin.math.abs(gap) / sigmaMin * 0.25)
-            }
-            roll < 0.45 -> {
-                // Momentum: kontynuacja ruchu z ostatnich ~30 transakcji.
-                val recent = engine.recentTrades(symbol, 30)
-                if (recent.size < 6) return
-                val trend = recent.first().price.toDouble() / recent.last().price.toDouble() - 1.0
-                if (kotlin.math.abs(trend) < sigmaMin * 0.5) return
-                side = if (trend > 0) "buy" else "sell"
-                usd = p.levelUsd * (0.2 + rnd.nextDouble() * 0.5)
-            }
-            else -> {
-                // Szum: losowa strona, rozkład wielkości z grubym ogonem; część jako limit przy cenie.
-                side = if (rnd.nextBoolean()) "buy" else "sell"
-                usd = p.levelUsd * min(3.0, 0.08 * exp(rnd.nextGaussian() * 1.0))
-                if (rnd.nextDouble() < 0.35) limitOffset = sigmaMin * (rnd.nextDouble() * 1.2 - 0.3)
+        var usd: Double
+        if (rnd.nextDouble() < 0.5) {
+            // Tłum: losowa strona (na krypto przechylona przez nastroje), gruby ogon wielkości.
+            val buyProb = if (crypto) (0.5 + (mood - 50.0) / 220.0).coerceIn(0.3, 0.7) else 0.5
+            side = if (rnd.nextDouble() < buyProb) "buy" else "sell"
+            usd = p.levelUsd * min(3.0, 0.08 * exp(rnd.nextGaussian() * 1.0))
+            if (rnd.nextDouble() < 0.35) limitOffset = sigmaMin * (rnd.nextDouble() * 1.2 - 0.3)
+        } else {
+            val weights = personas.map { if (crypto) it.cryptoWeight else it.stockWeight }
+            var r = rnd.nextDouble() * weights.sum()
+            persona = weights.indices.first { r -= weights[it]; r <= 0 || it == weights.size - 1 }
+            if (persona >= traders.size) return
+            when (persona) {
+                0 -> {
+                    val gap = (f * (1.0 + rnd.nextGaussian() * 0.003) - last) / last
+                    if (kotlin.math.abs(gap) < sigmaMin * 0.6) return
+                    side = if (gap > 0) "buy" else "sell"
+                    usd = p.levelUsd * min(2.5, 0.3 + kotlin.math.abs(gap) / sigmaMin * 0.25)
+                }
+                1 -> {
+                    val recent = engine.recentTrades(symbol, 30)
+                    if (recent.size < 6) return
+                    val trend = recent.first().price.toDouble() / recent.last().price.toDouble() - 1.0
+                    if (kotlin.math.abs(trend) < sigmaMin * 0.5) return
+                    side = if (trend > 0) "buy" else "sell"
+                    usd = p.levelUsd * min(1.5, 0.2 + kotlin.math.abs(trend) / sigmaMin * 0.12)
+                }
+                2 -> {
+                    if (crypto) {
+                        // Wieloryb: rzadko, ale dużo – kupuje skrajny strach, sprzedaje skrajną chciwość.
+                        when {
+                            mood < 28 -> { side = "buy"; usd = p.levelUsd * (2.0 + rnd.nextDouble() * 3.0) }
+                            mood > 74 -> { side = "sell"; usd = p.levelUsd * (2.0 + rnd.nextDouble() * 3.0) }
+                            rnd.nextDouble() < 0.25 -> {
+                                val gap = (f - last) / last
+                                side = if (gap >= 0) "buy" else "sell"; usd = p.levelUsd * (0.6 + rnd.nextDouble())
+                                limitOffset = sigmaMin * 0.4
+                            }
+                            else -> return
+                        }
+                    } else {
+                        val gap = (f - last) / last
+                        if (kotlin.math.abs(gap) < sigmaMin * 2) return
+                        side = if (gap > 0) "buy" else "sell"; usd = p.levelUsd * 1.5
+                    }
+                }
+                else -> {
+                    // Kwant: przewaga w księdze + powrót krótkiego ruchu do średniej, zleceniem limit przy najlepszej cenie.
+                    val (bids, asks) = engine.orderBook(symbol, 5)
+                    val bq = bids.sumOf { it.quantity.toDouble() }; val aq = asks.sumOf { it.quantity.toDouble() }
+                    val imb = if (bq + aq > 0) (bq - aq) / (bq + aq) else 0.0
+                    val recent = engine.recentTrades(symbol, 12)
+                    val short = if (recent.size >= 4) recent.first().price.toDouble() / recent.last().price.toDouble() - 1.0 else 0.0
+                    val s = imb * 0.6 - (short / sigmaMin) * 0.4
+                    if (kotlin.math.abs(s) < 0.15) return
+                    side = if (s > 0) "buy" else "sell"
+                    usd = p.levelUsd * (0.3 + min(1.0, kotlin.math.abs(s)) * 0.6)
+                    limitOffset = sigmaMin * 0.05
+                }
             }
         }
         if (usd <= 0.0) return
         val qty = BigDecimal.valueOf(usd / last).setScale(4, RoundingMode.DOWN)
         if (qty.signum() <= 0) return
-        // Wybór konta, które stać na zlecenie (boty nie mają nieskończonych pieniędzy ani akcji).
-        val start = rnd.nextInt(traders.size)
-        val trader = (0 until traders.size).map { traders[(start + it) % traders.size] }.firstOrNull { id ->
-            val acct = engine.accounts[id] ?: return@firstOrNull false
-            if (side == "buy") acct.bal(LocalEngine.USD).available.toDouble() > usd * 1.05
-            else acct.bal(symbol).available >= qty
-        } ?: return
+        fun affords(id: Int): Boolean {
+            val acct = engine.accounts[id] ?: return false
+            return if (side == "buy") acct.bal(LocalEngine.USD).available.toDouble() > usd * 1.05 else acct.bal(symbol).available >= qty
+        }
+        // Bot z osobowością gra własnym kontem; tłum korzysta z dowolnego konta, które stać na zlecenie.
+        val trader = if (persona >= 0) traders[persona].takeIf { affords(it) } ?: return
+        else {
+            val start = rnd.nextInt(traders.size)
+            (0 until traders.size).map { traders[(start + it) % traders.size] }.firstOrNull { affords(it) } ?: return
+        }
         try {
             val off = limitOffset
             if (off != null) {
@@ -1360,6 +1496,7 @@ class OfflineMarket(
             } else {
                 engine.placeOrder(trader, symbol, side, "market", qty, null)
             }
+            if (persona >= 0) rememberBotTrade(trader, symbol, side, usd)
         } catch (_: EngineError) {
             // Brak płynności lub środków nie tworzy sztucznego obrotu.
         }
@@ -2829,6 +2966,7 @@ class OfflineMarket(
         const val BACKFILL_MS = 3 * 3_600_000L
         /** 2: zegar giełdy = prawdziwy czas (wcześniej przyspieszony razem z grą). */
         const val MARKET_VERSION = 2
+        private const val CRYPTO_RHO = 0.75
         const val HOUR_MS = 3_600_000L
         const val GAME_STEP_MS = 15 * 60 * 1000L
         const val REGISTRATION_HOURS = 4

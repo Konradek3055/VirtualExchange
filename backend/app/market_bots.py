@@ -37,15 +37,24 @@ STARTER_REF_PRICES: dict[str, Decimal] = {
     "DIS": D("105"),
     "NFLX": D("900"),
     "ORCL": D("170"),
+    "VXC": D("40"),
+    "KRN": D("0.85"),
 }
+
+CRYPTO = ("BTC", "ETH", "VXC", "KRN")
+CRYPTO_VOL = {"BTC": 0.030, "ETH": 0.038, "VXC": 0.060, "KRN": 0.060}
 
 MAKER_NAMES = ("MM-Alfa", "MM-Beta")
 TRADER_PROFILES = (
     ("Kuba", "Inwestor wartościowy", "Porównuje kurs z wartością odniesienia i długim trendem"),
     ("Ola", "Momentum / trend", "Szuka potwierdzenia krótkiego i średniego momentum"),
-    ("Wieloryb", "Kontrarianin", "Reaguje przeciwnie do mocnych ruchów ceny"),
-    ("Marek", "Fundusz / przepływ zleceń", "Ocenia trend, przewagę kupujących i płynność księgi"),
+    ("Wieloryb", "Wieloryb krypto", "Duże zlecenia na skrajnych nastrojach: kupuje strach, sprzedaje chciwość"),
+    ("Marek", "Kwant / przepływ zleceń", "Gra na przewagę w księdze i powrót do średniej"),
 )
+
+# Ostatnie transakcje botów i bazowa wartość portfela (do wyniku), trzymane w pamięci serwera.
+_recent_bot_trades: dict[int, list[dict]] = {}
+_base_equity: dict[int, float] = {}
 
 _rnd = random.Random()
 
@@ -255,6 +264,57 @@ def _signal_for(profile_idx: int, symbol: str) -> dict:
     }
 
 
+def crypto_sentiment() -> dict:
+    """Indeks nastrojów krypto 0–100: odchylenie ostatniej ceny od średniej z ostatnich ~200 transakcji."""
+    import math
+    coins = []
+    score = 0.0
+    for sym in CRYPTO:
+        prices = _recent_prices(sym, 200)
+        if len(prices) < 10:
+            continue
+        avg = sum(math.log(p) for p in prices) / len(prices)
+        dev = math.log(prices[-1]) - avg
+        score += dev / (CRYPTO_VOL[sym] * 0.5)
+        coins.append({"symbol": sym, "vs_avg": math.exp(dev) - 1.0})
+    value = 50.0 + 50.0 * math.tanh(score / len(coins)) if coins else 50.0
+    if value < 20: label = "Skrajny strach"
+    elif value < 40: label = "Strach"
+    elif value < 60: label = "Neutralnie"
+    elif value < 80: label = "Chciwość"
+    else: label = "Skrajna chciwość"
+    return {"value": value, "label": label, "coins": coins}
+
+
+def _remember(trader_id: int, symbol: str, side: str, usd: float) -> None:
+    rows = _recent_bot_trades.setdefault(trader_id, [])
+    rows.insert(0, {"symbol": symbol, "side": side, "usd": usd, "at": int(time.time() * 1000)})
+    del rows[6:]
+
+
+def _equity(trader_id: int) -> tuple[float, float, list[dict]]:
+    with connect() as db:
+        rows = db.execute(
+            "SELECT b.symbol AS symbol, b.available, b.locked, a.last_price FROM balances b "
+            "LEFT JOIN assets a ON a.symbol=b.symbol WHERE b.account_id=?", (trader_id,)
+        ).fetchall()
+    total = 0.0
+    cash = 0.0
+    holdings = []
+    for r in rows:
+        qty = float(D(r["available"] or "0") + D(r["locked"] or "0"))
+        if r["symbol"] == "USD":
+            cash = float(D(r["available"] or "0"))
+            total += qty
+            continue
+        value = qty * float(D(r["last_price"] or "0"))
+        total += value
+        if value > 0:
+            holdings.append({"symbol": r["symbol"], "usd": value})
+    holdings.sort(key=lambda h: h["usd"], reverse=True)
+    return total, cash, holdings[:3]
+
+
 def _trader_action(traders: list[int], universe: list[str], forced_symbol: str | None = None, always_act: bool = False) -> str | None:
     if not traders or not universe:
         return None
@@ -279,6 +339,18 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
         symbol, sig = chosen
 
     val = sig["value"]
+    whale = False
+    if symbol in CRYPTO and not always_act:
+        mood = crypto_sentiment()["value"]
+        if profile_idx == 2:
+            # Wieloryb: kupuje skrajny strach, sprzedaje skrajną chciwość, dużymi zleceniami.
+            if mood < 28:
+                val, whale = 0.02, True
+            elif mood > 74:
+                val, whale = -0.02, True
+        else:
+            # Tłum na krypto: FOMO przy chciwości, panika przy strachu.
+            val += (mood - 50.0) / 50.0 * 0.002
     if abs(val) < 0.0008:
         if not always_act and _rnd.random() > 0.20:
             return None
@@ -295,8 +367,9 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
         usd_av, _ = get_balance(db, trader_id, "USD")
         sym_av, _ = get_balance(db, trader_id, symbol)
 
-    risk = D("0.04") if profile_idx == 3 else D("0.015")
-    notional_f = max(250.0, min(40000.0 if profile_idx == 3 else 12000.0, 300.0 + abs(val) * 100000.0))
+    risk = D("0.04") if profile_idx == 3 or whale else D("0.015")
+    cap = 80000.0 if whale else (40000.0 if profile_idx == 3 else 12000.0)
+    notional_f = max(250.0, min(cap, 300.0 + abs(val) * (300000.0 if whale else 100000.0)))
     notional = D(str(round(notional_f, 2)))
 
     if side == "buy":
@@ -312,6 +385,7 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
     try:
         res = place_order(trader_id, OrderIn(symbol=symbol, side=side, order_type="market", quantity=str(qty)))
         if res.get("trades"):
+            _remember(trader_id, symbol, side, float(qty * price))
             return symbol
     except Exception:
         pass
@@ -389,7 +463,13 @@ def bot_overview() -> list[dict]:
                 best_sym = s
                 best_sig = sg
         val = best_sig["value"]
+        if idx == 2:
+            val = max(-0.25, min(0.25, (50.0 - crypto_sentiment()["value"]) / 250.0))
+            best_sym = "BTC"
         decision = "KUPUJ" if val > 0.001 else ("SPRZEDAJ" if val < -0.001 else "OBSERWUJ")
+        trader_id = traders[idx] if idx < len(traders) else None
+        equity, cash, top = _equity(trader_id) if trader_id is not None else (0.0, 0.0, [])
+        base = _base_equity.setdefault(trader_id, equity) if trader_id is not None else equity
         out.append({
             "name": name,
             "strategy": strategy,
@@ -402,6 +482,12 @@ def bot_overview() -> list[dict]:
             "value_gap": best_sig["value_gap"],
             "book_imbalance": best_sig["book_imbalance"],
             "reason": reason,
+            "equity": equity,
+            "cash": cash,
+            "pnl": equity - base,
+            "pnl_pct": (equity / base - 1.0) * 100.0 if base > 0 else 0.0,
+            "top": top,
+            "recent": _recent_bot_trades.get(trader_id, []) if trader_id is not None else [],
         })
     return out
 
