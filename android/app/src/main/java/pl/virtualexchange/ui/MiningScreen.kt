@@ -201,7 +201,7 @@ private fun MiningHeader(v: JSONObject, loc: JSONObject, busy: Boolean, onResetB
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Kopalnia", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                Text(loc.optString("name") + " · prąd ${String.format(Locale.US, "%.2f", loc.optDouble("power_price"))} USD/kWh",
+                Text(loc.optString("name") + " · prąd ${String.format(Locale.US, "%.2f", loc.optDouble("power_price")).replace('.', ',')} USD/kWh",
                     color = Tv.Muted, fontSize = 12.sp)
             }
             Text(v.optString("game_time"), color = Tv.Light, fontSize = 12.sp,
