@@ -346,6 +346,53 @@ def _units(farm: dict) -> list:
     return out
 
 
+def hardware_outlook(h: dict, per_unit_day: dict, coin_of_algo: dict, power_price: float, price: float) -> dict:
+    """Opłacalność sprzętu TERAZ: najlepsza moneta, przychód, prąd, zysk, zwrot i próg ceny prądu.
+
+    Liczone z bieżącej trudności sieci, ceny monet i ceny prądu w lokalizacji gracza – opis w sklepie zmienia się
+    razem z rynkiem zamiast stałego „opłaca się / nie opłaca”."""
+    if not h["hash"]:
+        return {}
+    best = max(h["hash"], key=lambda a: h["hash"][a] * per_unit_day.get(a, 0.0))
+    revenue = h["hash"][best] * per_unit_day.get(best, 0.0)
+    kwh_day = h["watts"] / 1000.0 * 24.0
+    power = kwh_day * power_price
+    profit = revenue - power
+    return dict(best_algo=best, best_coin=coin_of_algo.get(best, ""), revenue_day=round(revenue, 2),
+                power_day=round(power, 2), profit_day=round(profit, 2),
+                payback_days=round(price / profit, 1) if profit > 0 else None,
+                breakeven_power=round(revenue / kwh_day, 3) if kwh_day > 0 else None,
+                watts_per_unit=round(h["watts"] / h["hash"][best], 2) if h["hash"][best] > 0 else None)
+
+
+def _pl(x: float, digits: int = 2) -> str:
+    return f"{x:,.{digits}f}".replace(",", " ").replace(".", ",")
+
+
+def _outlook_note(h: dict, o: dict, rank: int, peers: int, power_price: float) -> str:
+    if not o:
+        return f"{h.get('slots', 0)} gniazd na karty, zasilacz {int(h.get('psu', 0))} W. " + (
+            "Wystarczy na mocne karty (NX 3080/4090)." if h.get("psu", 0) >= 1500 else "Na NX 4090/3080 może zabraknąć mocy zasilacza.")
+    unit = "TH/s" if o["best_algo"] == "SHA-256" else "MH/s"
+    if o["profit_day"] <= 0:
+        head = "Teraz się nie opłaca."
+    elif rank == 0:
+        head = "Teraz najszybszy zwrot w swojej klasie."
+    elif rank == peers - 1:
+        head = "Teraz najwolniejszy zwrot w swojej klasie."
+    else:
+        head = f"Zwrot: {rank + 1}. miejsce z {peers} w swojej klasie."
+    parts = [head, f"Najlepiej kopie {o['best_coin']} ({_pl(o['watts_per_unit'])} W na 1 {unit})."]
+    if o["profit_day"] > 0:
+        parts.append(f"Przy Twoim prądzie ({_pl(power_price)} USD/kWh) zysk ok. {_pl(o['profit_day'])} USD na dobę gry"
+                     + (f", zwrot po ~{o['payback_days']:.0f} dniach." if o["payback_days"] else "."))
+    else:
+        parts.append(f"Przy Twoim prądzie ({_pl(power_price)} USD/kWh) strata {_pl(abs(o['profit_day']))} USD na dobę gry.")
+    if o["breakeven_power"] is not None:
+        parts.append(f"Na plusie, dopóki prąd jest tańszy niż {_pl(o['breakeven_power'])} USD/kWh.")
+    return " ".join(parts)
+
+
 def _place(farm: dict, d: dict, loc: dict) -> int:
     """Ustawia nowy sprzęt: rama/ASIC do wolnego gniazda, karta do ramy z wolnym miejscem. Zwraca zajęte gniazda."""
     hw = HW[d["model"]]
@@ -469,13 +516,20 @@ def step(game_minutes: float) -> None:
             _deliver(farm, now_min)
             player_hash[acc] = _farm_hour(db, acc, farm, hours, now_min, power_acc)
         mined_usd: dict[int, float] = {}
+        # Koparki firm graczy (zakład „Koparka VXC”) kopią w tej samej sieci co gracze i reszta świata.
+        from . import production
+        company_farms = production.mining_farms(db)
         for c in COINS:
             sym = c["symbol"]
             net = nets[sym]
             mine_by = {acc: h.get(sym, 0.0) for acc, h in player_hash.items() if h.get(sym, 0.0) > 0}
             players = sum(mine_by.values())
             net["player_hash"] = players
-            total = net["npc_hash"] + players
+            farms_here = [(cid, acc, h) for cid, acc, h in company_farms if sym == production.COIN]
+            companies = sum(h for _, _, h in farms_here)
+            net["company_hash"] = companies
+            to_company: dict[int, float] = {}
+            total = net["npc_hash"] + players + companies
             blocks = _poisson(game_minutes / c["block_minutes"] * total / max(1e-9, net["difficulty_hash"]))
             payout: dict[int, float] = {}
             to_npc = 0.0
@@ -489,7 +543,13 @@ def step(game_minutes: float) -> None:
                 # Pula graczy: wypłata proporcjonalna do mocy co blok, 2% prowizji operatora.
                 for acc, h in pool_by.items():
                     payout[acc] = payout.get(acc, 0.0) + r * h / total * 0.98
-                rest = r * (1.0 - pool_share) + r * pool_share * 0.02
+                # Firmy dostają udział proporcjonalny do mocy (własna pula, bez prowizji).
+                for _, tacc, h in farms_here:
+                    to_company[tacc] = to_company.get(tacc, 0.0) + r * h / total
+                company_share = companies / total if total > 0 else 0.0
+                rest = r * (1.0 - pool_share - company_share) + r * pool_share * 0.02
+                if farms_here and who == "sieć" and _rnd.random() < company_share / max(1e-9, 1.0 - pool_share):
+                    who = "firmy"
                 if pool_by and _rnd.random() < pool_share:
                     who = "pula graczy"
                 # Reszta nagrody: blok znalazł ktoś z sieci albo gracz kopiący solo.
@@ -529,6 +589,8 @@ def step(game_minutes: float) -> None:
                     net["minted"] += got
             if to_npc > 0:
                 net["minted"] += _mint(db, miners, sym, to_npc)
+            for tacc, amt in to_company.items():
+                net["minted"] += _mint(db, tacc, sym, amt)
         # Godzinowe podsumowania farm
         for acc, farm in farms.items():
             if acc not in player_hash and not farm["devices"]:
@@ -615,7 +677,7 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
     for c in COINS:
         net = nets[c["symbol"]]
         price = _price(db, c["symbol"])
-        total = net["npc_hash"] + net.get("player_hash", 0.0)
+        total = net["npc_hash"] + net.get("player_hash", 0.0) + net.get("company_hash", 0.0)
         per_unit_day = net["reward"] * (1440.0 / c["block_minutes"]) * price / total if total > 0 else 0.0
         mine = my_hash.get(c["symbol"], 0.0)
         if total > 0:
@@ -626,8 +688,8 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
                           next_halving=c["halving"] - net["height"] % c["halving"], network_hash=total,
                           npc_hash=net["npc_hash"], player_hash=mine, installed_hash=installed_hash.get(c["symbol"], 0.0),
                           last_hour_mined=farm.get("last_hour_mined", {}).get(c["symbol"], 0.0),
-                          company_hash=max(0.0, net.get("player_hash", 0.0) - mine),
-                          others_label="Inni gracze",
+                          company_hash=net.get("company_hash", 0.0),
+                          others_hash=max(0.0, net.get("player_hash", 0.0) - mine),
                           difficulty_hash=net["difficulty_hash"], usd_per_unit_day=per_unit_day,
                           mode=farm["pool"].get(c["symbol"], "pool"), mined_total=farm["mined_total"].get(c["symbol"], 0.0),
                           blocks=net["log"]))
@@ -652,12 +714,24 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
                             temp=d.get("temp", farm["temperature"]), temp_source="server",
                             algo=(rig_unit or unit or {}).get("algo", ""), resale=_resale(d), repair_cost=_repair(d)))
     sst = _shop_state(db, now_min)
+    per_algo = {}
+    for cv in coins:
+        per_algo[cv["algo"]] = max(per_algo.get(cv["algo"], 0.0), cv["usd_per_unit_day"])
+    coin_of_algo = {a: max((cv for cv in coins if cv["algo"] == a), key=lambda cv: cv["usd_per_unit_day"])["symbol"] for a in per_algo}
+    prices = {h["id"]: _shop_price(db, h, int(sst["stock"][h["id"]])) for h in HARDWARE}
+    outlooks = {h["id"]: hardware_outlook(h, per_algo, coin_of_algo, loc["power"], prices[h["id"]]) for h in HARDWARE}
     shop = []
     for h in HARDWARE:
         stock = int(sst["stock"][h["id"]])
-        price = _shop_price(db, h, stock)
+        price = prices[h["id"]]
+        o = outlooks[h["id"]]
+        # Ranking po czasie zwrotu (strata = na końcu): zmienia się z trudnością, kursem i ceną sprzętu.
+        peers = sorted((x for x in HARDWARE if x["kind"] == h["kind"] and outlooks[x["id"]]),
+                       key=lambda x: outlooks[x["id"]]["payback_days"] or float("inf"))
+        rank = next((i for i, x in enumerate(peers) if x["id"] == h["id"]), 0)
         shop.append(dict(id=h["id"], kind=h["kind"], name=h["name"], watts=h["watts"], price=price, list_price=h["price"],
-                         note=h["note"], slots=h.get("slots", 0), psu=h.get("psu", 0.0), hash=h["hash"],
+                         note=_outlook_note(h, o, rank, len(peers), loc["power"]), outlook=o,
+                         slots=h.get("slots", 0), psu=h.get("psu", 0.0), hash=h["hash"],
                          vendor={"gpu": "NRVA", "asic": "SLCA"}.get(h["kind"], ""), in_stock=stock > 0, stock=stock,
                          stock_max=SHOP_STOCK[h["kind"]], import_price=round(price * IMPORT_PREMIUM, 2),
                          import_hours=IMPORT_ETA_MINUTES / 60.0))
@@ -826,8 +900,17 @@ async def run_loop(interval: float = 5.0) -> None:
     """Pętla serwera: co [interval] s mija interval × skala minut gry."""
     while True:
         await asyncio.sleep(interval)
+        minutes = interval * time_scale() / 60.0
         try:
-            await asyncio.to_thread(step, interval * time_scale() / 60.0)
+            # Najpierw gospodarka firm (ustala moc koparek firmowych), potem bloki w sieciach.
+            from . import production
+            await asyncio.to_thread(production.tick, minutes)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Production tick failed")
+        try:
+            await asyncio.to_thread(step, minutes)
         except asyncio.CancelledError:
             raise
         except Exception:

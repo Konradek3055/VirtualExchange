@@ -2070,7 +2070,7 @@ class OfflineMarket(
                         val hash = f.hashrate * ProdCatalog.levelMult(node.level) * min(1.0, energyRatio) * min(1.0, staffing)
                         book.hashrate += hash
                         rep.efficiency = min(1.0, energyRatio) * min(1.0, staffing)
-                        rep.status = if (hash > 0) "Moc ${hash.r3()} TH/s" else "Brak prądu"
+                        rep.status = if (hash > 0) "Moc ${(hash * COMPANY_FARM_MH).r3()} MH/s w sieci VXC" else "Brak prądu"
                     }
                     else -> {
                         // Wejścia: z połączeń, potem własny magazyn, rynek hurtowy i import (jeśli autozakup).
@@ -2133,7 +2133,7 @@ class OfflineMarket(
             }
             net.json.put("report", reports)
             // Koparki firm (VexHash) zgłaszają moc do sieci VXC; nagrody rozdziela sieć w miningTick.
-            state.put("farm_hash", book.hashrate * 15.0)
+            state.put("farm_hash", book.hashrate * COMPANY_FARM_MH)
             // Magazyn ma ograniczoną pojemność; nadwyżka się marnuje (koszt złego planowania).
             net.stock.keys.toList().forEach { g -> net.stock[g] = min(net.stock[g] ?: 0.0, 5000.0 * fx.storage) }
         }
@@ -2813,11 +2813,23 @@ class OfflineMarket(
                 .put("resale", resaleValue(d).toDouble()).put("repair_cost", repairCost(d).toDouble()))
         }
         val shop = JSONArray()
+        val perAlgo = HashMap<String, Double>()
+        val coinOfAlgo = HashMap<String, String>()
+        for (i in 0 until coins.length()) {
+            val c = coins.getJSONObject(i)
+            val a = c.optString("algo")
+            val v = c.optDouble("usd_per_unit_day", 0.0)
+            if (v >= (perAlgo[a] ?: -1.0)) { perAlgo[a] = v; coinOfAlgo[a] = c.optString("symbol") }
+        }
+        val prices = MiningCatalog.hardware.associate { it.id to hardwarePrice(it).toDouble() }
+        val outlook = MiningOutlook.shop(prices, perAlgo, coinOfAlgo, loc.power)
         MiningCatalog.hardware.forEach { hw ->
             val stock = vendorStock(hw)
             val (vendor, _, _) = vendorOf(hw)
+            val (note, o) = outlook[hw.id] ?: (hw.note to null)
             shop.put(JSONObject().put("id", hw.id).put("kind", hw.kind).put("name", hw.name).put("watts", hw.watts)
-                .put("price", hardwarePrice(hw).toDouble()).put("note", hw.note).put("slots", hw.slots).put("psu", hw.psu)
+                .put("price", hardwarePrice(hw).toDouble()).put("note", note).put("slots", hw.slots).put("psu", hw.psu)
+                .put("outlook", o?.toJson() ?: JSONObject.NULL)
                 .put("hash", JSONObject().also { o -> hw.hash.forEach { (k, v) -> o.put(k, v) } })
                 .put("vendor", vendor).put("in_stock", hw.kind == "rig" || stock >= hw.units)
                 .put("import_price", hardwarePrice(hw).multiply(ProdCatalog.IMPORT_PREMIUM).setScale(2, RoundingMode.HALF_UP).toDouble()))
@@ -2995,6 +3007,8 @@ class OfflineMarket(
         const val IPO_MIN_OPERATING_HOURS = 72
         const val IPO_REVIEW_HOURS = 12
         val IPO_FEE = BigDecimal("500")
+        /** 1 jednostka mocy zakładu „Koparka VXC” = 150 MH/s VexHash – tak samo jak na serwerze. */
+        const val COMPANY_FARM_MH = 150.0
         val CONVERSION_FEE = BigDecimal("1200")
         val IPO_MIN_REVENUE = BigDecimal("500")
         val IPO_MIN_PROFIT = BigDecimal("200")

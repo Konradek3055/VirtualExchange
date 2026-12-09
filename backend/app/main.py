@@ -6,6 +6,7 @@ from .schemas import CreateAccount,OrderIn,AssetCreate
 from .engine import place_order,cancel_order,seed
 from .assets import asset_info, create_user_asset, report_asset
 from .economy.api import router as economy_router
+from . import production
 from .economy import scheduler as economy_scheduler
 from . import market_bots
 from . import mining
@@ -215,30 +216,64 @@ def add_asset(body:AssetCreate,x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
     return create_user_asset(account["id"],body)
 
+# ---- firmy: prywatne firmy graczy (BIZ-n, po IPO także ich ticker) obsługuje production.py,
+# ---- dawne spółki z /assets – companies.py. Każda operacja sprawdza właściciela po stronie serwera.
+
+@app.get("/companies/private")
+def companies_private(x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return production.list_companies(account["id"])
+
+@app.post("/companies/private")
+def companies_found(body:dict, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return production.found_company(account["id"], account["username"], body or {})
+
+@app.get("/market/commodities")
+def market_commodities():
+    return production.commodity_market()
+
 @app.get("/companies/{symbol}/development")
 def company_development(symbol:str,x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
+    if production.is_player_company(symbol):
+        return production.company_view(symbol, account["id"])
     return get_company_development(account["id"],symbol.upper())
 
-@app.post("/companies/{symbol}/upgrade")
-def company_upgrade(symbol:str,body:dict,x_api_key:str|None=Header(default=None)):
+@app.post("/companies/{symbol}/{op}")
+def company_op(symbol:str, op:str, body:dict|None=None, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
-    return upgrade_company(account["id"],symbol.upper(),str(body.get("branch", "")))
+    body = body or {}
+    if production.is_player_company(symbol):
+        if op == "tech":
+            return production.start_research(symbol, account["id"], str(body.get("tech", "")), bool(body.get("speedup")))
+        if op not in ("capital", "staff", "upgrade", "convert", "ipo", "dividend"):
+            raise HTTPException(404, "Nieznana operacja")
+        return production.company_action(symbol, account["id"], op, body)
+    if op == "upgrade":
+        return upgrade_company(account["id"],symbol.upper(),str(body.get("branch", "")))
+    if op == "capital":
+        return fund_company(account["id"],symbol.upper(),body.get("amount"))
+    if op == "dividend":
+        return withdraw_company(account["id"],symbol.upper(),body.get("amount"))
+    if op == "staff":
+        return manage_company_staff(account["id"],symbol.upper(),str(body.get("action", "")),body.get("count", 1))
+    raise HTTPException(404, "Nieznana operacja")
 
-@app.post("/companies/{symbol}/capital")
-def company_capital(symbol:str,body:dict,x_api_key:str|None=Header(default=None)):
+@app.get("/companies/{symbol}/production")
+def company_production(symbol:str, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
-    return fund_company(account["id"],symbol.upper(),body.get("amount"))
+    return production.production_view(symbol, account["id"])
 
-@app.post("/companies/{symbol}/dividend")
-def company_dividend(symbol:str,body:dict,x_api_key:str|None=Header(default=None)):
+@app.post("/companies/{symbol}/production/{op}")
+def company_production_op(symbol:str, op:str, body:dict|None=None, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
-    return withdraw_company(account["id"],symbol.upper(),body.get("amount"))
+    return production.production_action(symbol, account["id"], op, body or {})
 
-@app.post("/companies/{symbol}/staff")
-def company_staff(symbol:str,body:dict,x_api_key:str|None=Header(default=None)):
+@app.get("/companies/{symbol}/tech")
+def company_tech(symbol:str, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
-    return manage_company_staff(account["id"],symbol.upper(),str(body.get("action", "")),body.get("count", 1))
+    return production.tech_view(symbol, account["id"])
 
 @app.get("/bots")
 def bots():

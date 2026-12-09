@@ -155,7 +155,7 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
             item { MiningHeader(v, loc, busy, onResetBreaker = { act("reset_breaker", ok = "Bezpiecznik włączony.") }) }
             item {
                 Column {
-                    TvTabs(listOf("Farma", "Sklep", "Sieci", "Lokalizacje", "Dziennik"), tab, { tab = it },
+                    TvTabs(listOf("Farma", "Sklep", "Sieci", "Miejsca", "Dziennik"), tab, { tab = it },
                         Modifier.padding(horizontal = 16.dp), big = true)
                     HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
                     if (message.isNotBlank()) {
@@ -519,7 +519,7 @@ private fun shopItems(
                     if (kind != "rig") Fan(34.dp, spinning = false, color = Tv.Light)
                     Column(Modifier.weight(1f).padding(start = if (kind != "rig") 10.dp else 0.dp)) {
                         Text(item.optString("name"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(item.optString("note"), color = Tv.Muted, fontSize = 11.sp)
+                        if (kind == "rig") Text(item.optString("note"), color = Tv.Muted, fontSize = 11.sp)
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(fmtUsd(price) + " USD", color = Color.White, fontSize = 14.sp, fontFamily = Mono)
@@ -548,11 +548,14 @@ private fun shopItems(
                             Text("${item.optDouble("watts").toInt()} W", color = Tv.Light, fontSize = 12.sp, fontFamily = Mono)
                         }
                     }
+                    // Opis liczy serwer (albo symulacja offline) z bieżącej trudności, kursu i Twojej ceny prądu.
+                    val outlook = item.optJSONObject("outlook")
+                    val good = (outlook?.optDouble("profit_day") ?: profit) > 0
                     Text(
-                        "Na ${best?.let { bestCoin[it] } ?: "—"}: ≈ ${fmtUsd(revenue)} USD/dobę gry, prąd ${fmtUsd(powerDay)} → " +
-                            (if (profit >= 0) "zysk " else "strata ") + fmtUsd(kotlin.math.abs(profit)) +
-                            if (profit > 0) " (zwrot ~${(price / profit).toInt()} dni gry)" else "",
-                        color = if (profit >= 0) Tv.Up else Tv.Down, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
+                        item.optString("note").ifBlank {
+                            "Na ${best?.let { bestCoin[it] } ?: "—"}: ≈ ${fmtUsd(revenue)} USD/dobę gry, prąd ${fmtUsd(powerDay)}"
+                        },
+                        color = if (good) Tv.Up else Tv.Down, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp),
                     )
                 }
                 Button(onClick = { onBuy(item.optString("id"), !inStock) }, enabled = !busy, shape = RoundedCornerShape(6.dp),
@@ -581,6 +584,7 @@ private fun networkItems(
         val total = c.optDouble("network_hash").coerceAtLeast(1e-9)
         val mine = c.optDouble("player_hash")
         val companies = c.optDouble("company_hash")
+        val others = c.optDouble("others_hash", 0.0)
         val unit = c.optString("unit")
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Card).padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -591,16 +595,19 @@ private fun networkItems(
                 }
                 Text(fmtPx(c.optDouble("price")), color = Color.White, fontSize = 14.sp, fontFamily = Mono)
             }
-            // Udział w mocy sieci: Ty / firmy / reszta świata.
+            // Udział w mocy sieci: Ty / inni gracze / firmy / reszta świata.
             Row(Modifier.fillMaxWidth().padding(top = 10.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Tv.Chip)) {
-                val fm = (mine / total).toFloat(); val fc = (companies / total).toFloat()
+                val fm = (mine / total).toFloat(); val fo = (others / total).toFloat(); val fc = (companies / total).toFloat()
                 if (fm > 0.001f) Box(Modifier.fillMaxHeight().weight(fm).background(Tv.Gold))
+                if (fo > 0.001f) Box(Modifier.fillMaxHeight().weight(fo).background(Tv.Up))
                 if (fc > 0.001f) Box(Modifier.fillMaxHeight().weight(fc).background(Tv.Blue))
-                Box(Modifier.fillMaxHeight().weight((1f - fm - fc).coerceAtLeast(0.001f)).background(Color(0xFF3A4049)))
+                Box(Modifier.fillMaxHeight().weight((1f - fm - fo - fc).coerceAtLeast(0.001f)).background(Color(0xFF3A4049)))
             }
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                Text("Ty ${String.format(Locale.US, "%.2f", mine / total * 100)}%", color = Tv.Gold, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                if (companies > 0) Text(c.optString("others_label", "Firmy") + " ${String.format(Locale.US, "%.1f", companies / total * 100)}%", color = Tv.Blue, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Ty ${String.format(Locale.US, "%.2f", mine / total * 100)}%", color = Tv.Gold, fontSize = 11.sp)
+                if (others > 0) Text("Gracze ${String.format(Locale.US, "%.1f", others / total * 100)}%", color = Tv.Up, fontSize = 11.sp)
+                if (companies > 0) Text("Firmy ${String.format(Locale.US, "%.1f", companies / total * 100)}%", color = Tv.Blue, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
                 Text("Sieć ${hashText(total, unit)}", color = Tv.Muted, fontSize = 11.sp)
             }
             TvKv("Nagroda za blok", String.format(Locale.US, "%.6f", c.optDouble("reward")) + " " + c.optString("symbol"), modifier = Modifier.padding(top = 6.dp))
@@ -798,7 +805,11 @@ private fun GpuPowerCard(devices: List<JSONObject>, temp: Double, running: Boole
             if (asics.isNotEmpty()) PowerStat("ASIC", hashText(th, "TH/s"), "${asics.size} szt.", Tv.Blue, Modifier.weight(1f))
             else PowerStat("Temp. farmy", "${temp.toInt()}°C", "otoczenie", tempColor(temp), Modifier.weight(1f))
         }
-        gpus.sortedByDescending { it.optDouble("unit_hash") }.forEach { g ->
+        // Lista kart jest zwinięta – te same karty widać niżej w ramach; tu tylko na żądanie, do porównania.
+        var expanded by remember { mutableStateOf(false) }
+        if (gpus.isNotEmpty()) Text(if (expanded) "Ukryj porównanie kart ▲" else "Porównaj karty (${gpus.size}) ▼",
+            color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp).clickable { expanded = !expanded })
+        if (expanded) gpus.sortedByDescending { it.optDouble("unit_hash") }.forEach { g ->
             val h = g.optDouble("unit_hash")
             val w = g.optDouble("unit_watts")
             val core = deviceTemp(g, temp, w, g.optDouble("condition", 100.0), running && !g.optBoolean("broken"))

@@ -196,3 +196,15 @@ def test_network_starts_near_equilibrium():
     for c in mining.COINS:
         ratio = c["reward"] * 1440 / c["block_minutes"] * mining.START_PRICE[c["symbol"]] / c["npc_start"] / c["npc_cost"]
         assert 1.2 < ratio < 2.5, (c["symbol"], ratio)
+
+
+def test_shop_descriptions_follow_the_market(client):
+    acc = _account(client, "analityk")
+    h = {"X-API-Key": acc["api_key"]}
+    s19 = next(s for s in client.get("/mining", headers=h).json()["shop"] if s["id"] == "hf_s19")
+    assert s19["outlook"]["profit_day"] > 0 and "zysk" in s19["note"]
+    with connect() as db:
+        db.execute("UPDATE assets SET last_price='20000' WHERE symbol='BTC'")    # krach BTC
+        db.commit()
+    s19 = next(s for s in client.get("/mining", headers=h).json()["shop"] if s["id"] == "hf_s19")
+    assert s19["outlook"]["profit_day"] < 0 and "nie opłaca" in s19["note"]

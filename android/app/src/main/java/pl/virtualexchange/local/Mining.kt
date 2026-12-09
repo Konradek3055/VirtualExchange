@@ -297,3 +297,69 @@ class MiningState {
         fun clampGrowth(x: Double) = min(0.015, max(-0.02, x))
     }
 }
+
+/**
+ * Opłacalność sprzętu w tej chwili (to samo co serwer w mining.hardware_outlook): najlepsza moneta,
+ * zysk na dobę przy cenie prądu gracza, zwrot i próg ceny prądu. Opis w sklepie wynika z rynku, nie z katalogu.
+ */
+object MiningOutlook {
+    class Outlook(
+        val bestAlgo: String, val bestCoin: String, val revenueDay: Double, val powerDay: Double,
+        val profitDay: Double, val paybackDays: Double?, val breakevenPower: Double?, val wattsPerUnit: Double?,
+    ) {
+        fun toJson(): JSONObject = JSONObject().put("best_algo", bestAlgo).put("best_coin", bestCoin)
+            .put("revenue_day", revenueDay).put("power_day", powerDay).put("profit_day", profitDay)
+            .put("payback_days", paybackDays ?: JSONObject.NULL).put("breakeven_power", breakevenPower ?: JSONObject.NULL)
+            .put("watts_per_unit", wattsPerUnit ?: JSONObject.NULL)
+    }
+
+    fun of(hw: MiningCatalog.Hardware, perAlgo: Map<String, Double>, coinOfAlgo: Map<String, String>,
+           powerPrice: Double, price: Double): Outlook? {
+        if (hw.hash.isEmpty()) return null
+        val best = hw.hash.keys.maxByOrNull { (hw.hash[it] ?: 0.0) * (perAlgo[it] ?: 0.0) } ?: return null
+        val rate = hw.hash[best] ?: 0.0
+        val revenue = rate * (perAlgo[best] ?: 0.0)
+        val kwhDay = hw.watts / 1000.0 * 24.0
+        val power = kwhDay * powerPrice
+        val profit = revenue - power
+        return Outlook(best, coinOfAlgo[best] ?: "", revenue, power, profit,
+            if (profit > 0) price / profit else null,
+            if (kwhDay > 0) revenue / kwhDay else null,
+            if (rate > 0) hw.watts / rate else null)
+    }
+
+    private fun pl(x: Double) = String.format(java.util.Locale.US, "%.2f", x).replace('.', ',')
+
+    fun note(hw: MiningCatalog.Hardware, o: Outlook?, rank: Int, peers: Int, powerPrice: Double): String {
+        if (o == null) return "${hw.slots} gniazd na karty, zasilacz ${hw.psu.toInt()} W. " +
+            if (hw.psu >= 1500) "Wystarczy na mocne karty (NX 3080/4090)." else "Na NX 4090/3080 może zabraknąć mocy zasilacza."
+        val unit = if (o.bestAlgo == "SHA-256") "TH/s" else "MH/s"
+        val head = when {
+            o.profitDay <= 0 -> "Teraz się nie opłaca."
+            rank == 0 -> "Teraz najszybszy zwrot w swojej klasie."
+            rank == peers - 1 -> "Teraz najwolniejszy zwrot w swojej klasie."
+            else -> "Zwrot: ${rank + 1}. miejsce z $peers w swojej klasie."
+        }
+        val sb = StringBuilder(head).append(" Najlepiej kopie ${o.bestCoin} (${pl(o.wattsPerUnit ?: 0.0)} W na 1 $unit).")
+        if (o.profitDay > 0) {
+            sb.append(" Przy Twoim prądzie (${pl(powerPrice)} USD/kWh) zysk ok. ${pl(o.profitDay)} USD na dobę gry")
+            sb.append(o.paybackDays?.let { ", zwrot po ~${it.toInt()} dniach." } ?: ".")
+        } else {
+            sb.append(" Przy Twoim prądzie (${pl(powerPrice)} USD/kWh) strata ${pl(-o.profitDay)} USD na dobę gry.")
+        }
+        o.breakevenPower?.let { sb.append(" Na plusie, dopóki prąd jest tańszy niż ${pl(it)} USD/kWh.") }
+        return sb.toString()
+    }
+
+    /** Opisy dla całego sklepu: ranking zwrotu w obrębie rodzaju sprzętu (strata = na końcu). */
+    fun shop(prices: Map<String, Double>, perAlgo: Map<String, Double>, coinOfAlgo: Map<String, String>,
+             powerPrice: Double): Map<String, Pair<String, Outlook?>> {
+        val outlooks = MiningCatalog.hardware.associate { it.id to of(it, perAlgo, coinOfAlgo, powerPrice, prices[it.id] ?: it.price) }
+        return MiningCatalog.hardware.associate { hw ->
+            val peers = MiningCatalog.hardware.filter { it.kind == hw.kind && outlooks[it.id] != null }
+                .sortedBy { outlooks[it.id]?.paybackDays ?: Double.MAX_VALUE }
+            val rank = peers.indexOfFirst { it.id == hw.id }.coerceAtLeast(0)
+            hw.id to (note(hw, outlooks[hw.id], rank, peers.size, powerPrice) to outlooks[hw.id])
+        }
+    }
+}

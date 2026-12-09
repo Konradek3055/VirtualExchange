@@ -102,6 +102,54 @@ def households(db) -> int:
     return cur.lastrowid
 
 
+COIN = "VXC"
+# 1 jednostka „hashrate” zakładu = 150 MH/s VexHash. Koparka poziomu 1 (15 000 MH/s) ma koszt prądu z sieci
+# zbliżony do przychodu przy równowadze sieci – opłaca się dopiero z własną elektrownią albo po badaniach energii.
+FARM_HASH_PER_UNIT = 150.0
+
+
+def treasury(db, cid: int, st: dict) -> int:
+    """Rachunek giełdowy firmy: tu trafiają wykopane monety i stąd są sprzedawane na rynku."""
+    acc = st.get("treasury_account")
+    if acc and db.execute("SELECT 1 FROM accounts WHERE id=?", (acc,)).fetchone():
+        return int(acc)
+    cur = db.execute("INSERT INTO accounts(username,api_key) VALUES(?,?)",
+                     (f"Firma BIZ-{cid}", f"sys-biz-{secrets.token_hex(12)}"))
+    st["treasury_account"] = cur.lastrowid
+    return cur.lastrowid
+
+
+def _sweep_treasury(db, st: dict) -> Decimal:
+    """USD ze sprzedaży monet: z rachunku giełdowego do kasy firmy (pełne centy)."""
+    acc = st.get("treasury_account")
+    if not acc:
+        return D("0")
+    av, lk = get_balance(db, acc, "USD")
+    usd = av.quantize(D("0.01"), rounding=ROUND_DOWN)
+    if usd > 0:
+        set_balance(db, acc, "USD", av - usd, lk)
+        _add(st, "cash", usd)
+        _add(st, "revenue_total", usd)
+        _add(st, "mining_revenue_total", usd)
+    return usd
+
+
+def mining_farms(db) -> list[tuple[int, int, float]]:
+    """(id firmy, rachunek skarbca, moc MH/s) koparek firm, których właściciel może grać."""
+    init_tables(db)
+    out = []
+    for r in db.execute("SELECT c.id, c.state FROM player_companies c JOIN accounts a ON a.id=c.owner_id "
+                        "WHERE a.banned=0 AND a.deleted=0"):
+        st = json.loads(r["state"])
+        h = float(st.get("farm_hash", 0.0) or 0.0)
+        if h > 0 and st.get("stage") in ("OPERATING", "IPO_REVIEW", "PUBLIC"):
+            acc = treasury(db, r["id"], st)
+            if st.get("treasury_account") == acc:
+                db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), r["id"]))
+            out.append((r["id"], acc, h))
+    return out
+
+
 def _pay_households(db, amount: Decimal) -> None:
     if amount <= 0:
         return
@@ -119,11 +167,28 @@ def _from_households(db, amount: Decimal) -> bool:
     return True
 
 
+def _company_id(db, key: str) -> int | None:
+    """Firma gracza po kluczu BIZ-n albo po tickerze, pod którym zadebiutowała."""
+    m = re.fullmatch(r"BIZ-(\d+)", (key or "").upper())
+    if m:
+        return int(m.group(1))
+    for r in db.execute("SELECT id,state FROM player_companies"):
+        if (json.loads(r["state"]).get("ipo_symbol") or "").upper() == (key or "").upper() and key:
+            return r["id"]
+    return None
+
+
+def is_player_company(key: str) -> bool:
+    with connect() as db:
+        init_tables(db)
+        return _company_id(db, key) is not None
+
+
 def _load(db, key: str) -> tuple[int, dict]:
-    m = re.fullmatch(r"BIZ-(\d+)", key or "")
-    if not m:
+    cid = _company_id(db, key)
+    if cid is None:
         raise HTTPException(404, "Nie znaleziono firmy")
-    row = db.execute("SELECT id,owner_id,state FROM player_companies WHERE id=?", (int(m.group(1)),)).fetchone()
+    row = db.execute("SELECT id,owner_id,state FROM player_companies WHERE id=?", (cid,)).fetchone()
     if row is None:
         raise HTTPException(404, "Nie znaleziono firmy")
     st = json.loads(row["state"])
@@ -457,13 +522,24 @@ def _payload(cid: int, st: dict) -> dict:
     return out
 
 
+def company_view(key: str, account_id: int) -> dict:
+    with transaction() as db:
+        init_tables(db)
+        cid, st = _owned(db, key, account_id)
+        return _payload(cid, st)
+
+
 def list_companies(account_id: int) -> list:
-    with connect() as db:
+    with transaction() as db:
+        init_tables(db)
         rows = db.execute("SELECT id,state FROM player_companies WHERE owner_id=? ORDER BY id", (account_id,)).fetchall()
-    return [_payload(r["id"], json.loads(r["state"])) for r in rows]
+    # Po debiucie firma jest spółką notowaną (lista „Twoje spółki”, pod tickerem) – nie dublujemy jej tutaj.
+    return [_payload(r["id"], st) for r in rows if (st := json.loads(r["state"])).get("stage") != "PUBLIC"]
 
 
 def found_company(account_id: int, owner_name: str, body: dict) -> dict:
+    with transaction() as db:
+        init_tables(db)
     name = str(body.get("name", "")).strip()
     description = str(body.get("description", "")).strip()
     sector = str(body.get("sector", "services"))
@@ -560,6 +636,8 @@ def company_action(key: str, account_id: int, op: str, body: dict) -> dict:
             _pay_households(db, cost)
             _add(st, "invested", cost)
             st[k] = lvl + 1
+        elif op == "dividend":
+            _pay_dividend(db, st, body)
         elif op == "convert":
             if st.get("legal_form") != "jdg" or st.get("stage") != "OPERATING":
                 raise HTTPException(400, "Przekształcić można tylko działającą JDG")
@@ -587,6 +665,41 @@ def company_action(key: str, account_id: int, op: str, body: dict) -> dict:
             raise HTTPException(404, "Nieznana operacja")
         _save(db, cid, st)
         return _payload(cid, st)
+
+
+def _pay_dividend(db, st: dict, body: dict) -> None:
+    """Dywidenda spółki notowanej: kasa firmy → wszyscy akcjonariusze proporcjonalnie (co do centa)."""
+    if st.get("stage") != "PUBLIC":
+        raise HTTPException(400, "Prywatna firma nie wypłaca dywidendy giełdowej – najpierw IPO")
+    try:
+        amount = D(str(body.get("amount", "0")))
+    except Exception:
+        raise HTTPException(400, "Nieprawidłowa kwota")
+    if not amount.is_finite() or amount <= 0 or amount > D("1000000000") or amount != amount.quantize(D("0.01")):
+        raise HTTPException(400, "Kwota: od 0,01 do 1 000 000 000 USD, maks. 2 miejsca po przecinku")
+    if _dec(st, "cash") < amount:
+        raise HTTPException(400, "Za mało środków w kasie spółki")
+    ticker, escrow = st.get("ipo_symbol"), st.get("ipo_escrow_account")
+    holders = []
+    for r in db.execute("SELECT account_id, available, locked FROM balances WHERE symbol=?", (ticker,)):
+        shares = D(r["available"]) + D(r["locked"])
+        if shares > 0 and r["account_id"] != escrow:
+            holders.append((r["account_id"], shares))
+    total = sum((s for _, s in holders), D("0"))
+    if total <= 0:
+        raise HTTPException(400, "Spółka nie ma akcjonariuszy")
+    cents = int(amount * 100)
+    alloc = [(a, int(D(cents) * s / total), D(cents) * s / total % 1) for a, s in holders]
+    left = cents - sum(c for _, c, _ in alloc)
+    extra = {a for a, _, _ in sorted(alloc, key=lambda x: (-x[2], x[0]))[:left]}
+    for a, c, _ in alloc:
+        pay = D(c + (1 if a in extra else 0)) / 100
+        if pay > 0:
+            av, lk = get_balance(db, a, "USD")
+            set_balance(db, a, "USD", av + pay, lk)
+    _add(st, "cash", -amount)
+    _add(st, "dividends_total", amount)
+    st.setdefault("events", []).insert(0, f"Dywidenda {amount} USD dla {len(holders)} akcjonariuszy")
 
 
 def _complete_ipo(db, cid: int, st: dict) -> None:
@@ -685,6 +798,10 @@ def production_view(key: str, account_id: int) -> dict:
 
 def _production_payload(db, key: str, st: dict) -> dict:
     m = _market(db)
+    acc = st.get("treasury_account")
+    coins = str(get_balance(db, acc, COIN)[0].normalize()) if acc else "0"
+    row = db.execute("SELECT last_price FROM assets WHERE symbol=?", (COIN,)).fetchone()
+    coin_price = row["last_price"] if row else "0"
     net = st.setdefault("network", {"seq": 0, "nodes": [], "links": [], "stock": {}})
     return {
         "key": key, "name": st.get("name", key), "stage": st.get("stage"), "cash": st.get("cash", "0"),
@@ -693,13 +810,42 @@ def _production_payload(db, key: str, st: dict) -> dict:
         "reputation": float(st.get("reputation", 50.0)), "last_revenue": st.get("last_revenue", "0"),
         "last_expense": st.get("last_expense", "0"),
         **{k: int(st.get(k, 0)) for k in ("research_level", "marketing_level", "logistics_level", "office_level")},
-        "network": net, "coins": "0", "coin_price": "0", "grid_price": str(GRID_PRICE), "wage": str(WAGE),
+        "network": net, "coins": coins, "coin_price": coin_price, "coin": COIN, "farm_hash": float(st.get("farm_hash", 0.0) or 0.0),
+        "mining_revenue_total": st.get("mining_revenue_total", "0"), "grid_price": str(GRID_PRICE), "wage": str(WAGE),
         "market": _market_view(m),
         "catalog": {"goods": [{k: v for k, v in g.items() if k != "basket"} for g in CATALOG["goods"]], "facilities": CATALOG["facilities"]},
     }
 
 
+def sell_coins(key: str, account_id: int, body: dict) -> dict:
+    """Sprzedaż wykopanych monet firmy zleceniem rynkowym; wpływ trafia do kasy firmy."""
+    from .engine import place_order
+    from .schemas import OrderIn
+    try:
+        qty = D(str(body.get("quantity", "0")))
+    except Exception:
+        raise HTTPException(400, "Nieprawidłowa ilość")
+    if not qty.is_finite() or qty <= 0:
+        raise HTTPException(400, "Ilość musi być dodatnia")
+    qty = qty.quantize(D("0.00000001"), rounding=ROUND_DOWN)
+    with transaction() as db:
+        cid, st = _owned(db, key, account_id)
+        acc = st.get("treasury_account")
+        have = get_balance(db, acc, COIN)[0] if acc else D("0")
+        if qty > have:
+            raise HTTPException(400, f"Firma ma tylko {have.normalize()} {COIN}")
+    place_order(acc, OrderIn(symbol=COIN, side="sell", order_type="market", quantity=str(qty)))
+    with transaction() as db:
+        cid, st = _owned(db, key, account_id)
+        got = _sweep_treasury(db, st)
+        st.setdefault("events", []).insert(0, f"Sprzedano {qty.normalize()} {COIN} za {got} USD")
+        _save(db, cid, st)
+        return _production_payload(db, key, st)
+
+
 def production_action(key: str, account_id: int, op: str, body: dict) -> dict:
+    if op == "sell-coins":
+        return sell_coins(key, account_id, body)
     with transaction() as db:
         cid, st = _owned(db, key, account_id, operating=op in ("build", "upgrade"))
         net = st.setdefault("network", {"seq": 0, "nodes": [], "links": [], "stock": {}})
@@ -717,8 +863,6 @@ def production_action(key: str, account_id: int, op: str, body: dict) -> dict:
             f = FACILITIES.get(ftype)
             if f is None:
                 raise HTTPException(400, "Nieznany typ zakładu")
-            if f.get("hashrate", 0) > 0:
-                raise HTTPException(400, "Koparki firmowe działają w trybie offline; online użyj zakładki Kopalnia")
             if len(net["nodes"]) >= 24:
                 raise HTTPException(400, "Limit 24 zakładów na firmę")
             lock = facility_lock(st, ftype)
@@ -872,11 +1016,18 @@ def economy_hour() -> None:
                     st["stage"] = "OPERATING"
         active = [st for st in comps if st.get("stage") in ("OPERATING", "IPO_REVIEW", "PUBLIC")]
         _rnd.shuffle(active)
-        books = {id(st): {"revenue": D("0"), "expense": D("0"), "sold": 0.0, "shortage": False, "retail": 0.0} for st in active}
+        books = {id(st): {"revenue": D("0"), "expense": D("0"), "sold": 0.0, "shortage": False, "retail": 0.0, "hashrate": 0.0}
+                 for st in active}
+        active_ids = {id(s) for s in active}
+        for st in comps:
+            if id(st) not in active_ids:
+                st["farm_hash"] = 0.0
         hid = households(db)
 
         # Firmy bez zakładów: uproszczony model usług (przychód z budżetu ludności).
         service = [st for st in active if not st.get("network", {}).get("nodes")]
+        for st in service:
+            st["farm_hash"] = 0.0
         hh_usd = get_balance(db, hid, "USD")[0]
         service_budget = (hh_usd * D("0.002")).quantize(D("0.01"), rounding=ROUND_DOWN)
         capacity = {id(st): _hourly_rates(st)[0] for st in service}
@@ -946,7 +1097,13 @@ def economy_hour() -> None:
                     rep["efficiency"] = min(1.0, staffing * e_ratio)
                     rep["status"] = f"Sprzedaż do {round(cap, 1)} szt./h" if cap > 0 else "Brak personelu lub prądu"
                 elif f.get("hashrate", 0) > 0:
-                    rep["status"] = "Koparki firmowe tylko offline"
+                    # Koparka firmy zgłasza moc do wspólnej sieci VXC; bloki i nagrody liczy kopalnia serwera.
+                    eff = min(1.0, e_ratio) * min(1.0, staffing)
+                    h = f["hashrate"] * lvl_mult * eff * FARM_HASH_PER_UNIT
+                    book["hashrate"] += h
+                    rep["efficiency"] = eff
+                    rep["status"] = f"Moc {round(h, 1)} MH/s w sieci {COIN}" if h > 0 else (
+                        "Brak prądu (zbyt mało gotówki)" if e_ratio < 0.999 else "Za mało pracowników")
                 else:
                     ratio = min(1.0, e_ratio)
                     needs = {g: q * mult * research for g, q in f.get("inputs", {}).items()}
@@ -1002,6 +1159,7 @@ def economy_hour() -> None:
                             stock[g] = stock.get(g, 0.0) + left
                 reports[str(n["id"])] = rep
             net["report"] = reports
+            st["farm_hash"] = round(book["hashrate"], 3)
             for g in list(stock):
                 stock[g] = min(stock[g], 5000.0 * fx["storage"])
 

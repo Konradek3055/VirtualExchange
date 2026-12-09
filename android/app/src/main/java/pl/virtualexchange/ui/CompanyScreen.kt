@@ -66,10 +66,10 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                     store.message = "$success Saldo nie odświeżyło się — odśwież ekran."
                 }
 
-                if (Api.offline) {
-                    try {
-                        privateCompanies = Api.getArray("companies/private", auth = true).objects()
-                    } catch (_: Exception) { }
+                try {
+                    privateCompanies = Api.getArray("companies/private", auth = true).objects()
+                } catch (refreshError: Exception) {
+                    store.message = "$success Lista firm nie odświeżyła się — odśwież ekran."
                 }
             } catch (error: Exception) {
                 store.message = error.message ?: "Nie udało się wykonać operacji spółki."
@@ -87,13 +87,13 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
             catch (_: Exception) { }
         }
         developments = loaded
-        if (Api.offline) {
+        if (Api.loggedIn) {
             try { privateCompanies = Api.getArray("companies/private", auth = true).objects() }
             catch (_: Exception) { /* Zachowaj ostatnią listę, jeśli chwilowo nie ma odpowiedzi. */ }
         }
     }
     LaunchedEffect(store.userId, Api.offline) {
-        if (Api.offline) {
+        if (Api.loggedIn) {
             while (true) {
                 delay(10_000)
                 try { privateCompanies = Api.getArray("companies/private", auth = true).objects() }
@@ -130,7 +130,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                     color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
             }
         }
-        if (Api.offline) {
+        if (Api.loggedIn) {
         item {
             TvCard {
                 Text("Najpierw zbuduj przedsiębiorstwo", color = Color.White, fontSize = 18.sp,
@@ -281,8 +281,8 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
         } else {
             item {
                 TvCard {
-                    Text("Cykl prywatna firma → IPO", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Ten proces jest na razie dostępny w trybie offline. W trybie online nadal możesz przeglądać notowane spółki; serwer wymaga osobnej migracji, zanim obsłuży prywatne firmy i IPO.",
+                    Text("Zaloguj się, żeby założyć firmę", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Firmy, zakłady, badania i IPO działają na serwerze – zaloguj się w Ustawieniach.",
                         color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
                 }
             }
@@ -300,7 +300,9 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
             items(mine, key = { it.optString("symbol") }) { asset ->
                 val ticker = asset.optString("symbol")
                 CompanyListingCard(asset, store, true)
-                if (Api.offline) ProductionEntry { productionKey = ticker }
+                // Produkcję mają firmy zbudowane od zera (offline zawsze; online – te, które przeszły IPO z firmy prywatnej).
+                val hasProduction = Api.offline || developments[ticker]?.has("business_id") == true
+                if (hasProduction) ProductionEntry { productionKey = ticker }
                 developments[ticker]?.let { development ->
                     CompanyDevelopmentCard(
                         development,
@@ -309,7 +311,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                         onFund = { amount -> runCompanyAction(ticker, "capital", JSONObject().put("amount", amount), "Zasilono kasę spółki " + ticker + ".") },
                         onWithdraw = { amount -> runCompanyAction(ticker, "dividend", JSONObject().put("amount", amount), "Wypłacono środki ze spółki " + ticker + ".") },
                         onStaff = { action, count -> runCompanyAction(ticker, "staff", JSONObject().put("action", action).put("count", count), "Zaktualizowano zatrudnienie w " + ticker + ".") },
-                        researchKey = if (Api.offline) ticker else null,
+                        researchKey = if (hasProduction) ticker else null,
                         onOpenTree = { productionTab = 1; productionKey = ticker },
                     )
                 }
@@ -538,7 +540,7 @@ private fun CompanyDevelopmentCard(
                 Text("Zatrudnij +1", color = Color(0xFF181A20), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        if (researchKey != null && Api.offline) {
+        if (researchKey != null) {
             ResearchSummary(researchKey, onOpenTree)
         } else {
         Row(

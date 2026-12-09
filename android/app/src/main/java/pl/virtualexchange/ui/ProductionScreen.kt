@@ -201,13 +201,6 @@ fun ProductionScreen(store: Store, key: String, startTab: Int = 0, onBack: () ->
                 Text(fmtUsd(cash) + " $", color = Color.White, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
             }
         }
-        if (!Api.offline) {
-            TvCard(Modifier.padding(12.dp)) {
-                Text("Produkcja działa na razie w trybie OFFLINE.", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("Serwer online dostanie tę samą ekonomię w kolejnym etapie.", color = Tv.Muted, fontSize = 12.sp)
-            }
-            return@Column
-        }
         val v = view
         if (v == null) {
             Text(if (error.isNotEmpty()) error else "Wczytywanie…", color = Tv.Muted, modifier = Modifier.padding(16.dp))
@@ -287,7 +280,11 @@ fun ProductionScreen(store: Store, key: String, startTab: Int = 0, onBack: () ->
                 tab = 0
             }
             3 -> MarketList(data, v)
-            4 -> ContractsPanel(store, key) { data.goodName(it) }
+            4 -> if (Api.offline) ContractsPanel(store, key) { data.goodName(it) } else TvCard(Modifier.padding(12.dp)) {
+                Text("Umowy dostaw między firmami", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Na serwerze firmy kupują i sprzedają na wspólnym rynku towarów (zakładka Rynek). Stałe umowy z innymi graczami dojdą w kolejnej wersji serwera.",
+                    color = Tv.Muted, fontSize = 12.sp)
+            }
             else -> ReportPanel(data, v, busy) { qty ->
                 act("sell-coins", JSONObject().put("quantity", qty), "Złożono zlecenie sprzedaży VXC.")
             }
