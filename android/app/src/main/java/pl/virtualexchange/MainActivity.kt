@@ -1,5 +1,11 @@
 package pl.virtualexchange
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -141,7 +147,21 @@ fun ExchangeApp() {
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize().background(Tv.Bg)) {
-            when (overlay) {
+          // Przejścia: ekran nakładki wjeżdża z prawej, powrót odjeżdża w prawo, zakładki przenikają się.
+          AnimatedContent(
+            targetState = overlay to tab,
+            transitionSpec = {
+                val from = if (initialState.first == null) 0 else 1
+                val to = if (targetState.first == null) 0 else 1
+                when {
+                    to > from -> (slideInHorizontally(tween(260)) { it / 5 } + fadeIn(tween(220))) togetherWith fadeOut(tween(160))
+                    to < from -> fadeIn(tween(220)) togetherWith (slideOutHorizontally(tween(240)) { it / 5 } + fadeOut(tween(200)))
+                    else -> (fadeIn(tween(220, delayMillis = 60)) + scaleIn(tween(260), initialScale = 0.985f)) togetherWith fadeOut(tween(140))
+                }
+            },
+            label = "ekran",
+          ) { (ov, tb) ->
+            when (ov) {
                 Overlay.INSTRUMENT -> InstrumentScreen(
                     store,
                     onBack = { overlay = null },
@@ -180,7 +200,7 @@ fun ExchangeApp() {
                     TvBackHeader("Gospodarka serwera", onBack = { overlay = Overlay.SETTINGS })
                     TvEconomyTab(store, scope)
                 }
-                null -> when (tab) {
+                null -> when (tb) {
                     Tab.HOME -> TvHomeTab(
                         store,
                         onMarket = { tab = Tab.MARKETS },
@@ -211,6 +231,7 @@ fun ExchangeApp() {
                     )
                 }
             }
+          }
         }
     }
 }

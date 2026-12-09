@@ -915,6 +915,14 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
         SettingsRow("Czat graczy", "Kanały: ogólny, handel, kopalnie") { onOpen("chat") }
         SettingsRow("Powiadomienia", if (store.unread > 0) "${store.unread} nowych" else "Ogłoszenia i zdarzenia") { onOpen("notifications") }
         SettingsRow("Co nowego", "Wersja $APP_VERSION i lista zmian") { onOpen("changelog") }
+        var startSound by remember { mutableStateOf(IntroSound.enabled(ctx)) }
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Dźwięk przy starcie", color = Color.White, fontSize = 14.sp)
+                Text("Muzyka intro i krótki dźwięk otwarcia (milczy, gdy telefon jest wyciszony)", color = Tv.Muted, fontSize = 12.sp)
+            }
+            Switch(checked = startSound, onCheckedChange = { IntroSound.setEnabled(ctx, it); startSound = it })
+        }
         if (store.isAdmin) SettingsRow("Panel administratora", "Gracze, ogłoszenia, ustawienia serwera") { onOpen("admin") }
         if (devMode || Api.isStaff) SettingsRow("Panel diagnostyczny", if (Api.isStaff) "Narzędzia testowe i diagnostyka" else "Informacje o aplikacji") { onOpen("dev") }
         SettingsRow("Gospodarka serwera", "Regiony, gospodarstwa, księgowość (tryb online)", onEconomy)
@@ -982,7 +990,8 @@ private fun AccountSecurity(store: Store, scope: CoroutineScope, onLoggedOut: ()
 
         HorizontalDivider(color = Tv.Line)
         Text("Usuń konto", color = Tv.Down, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text("Nieodwracalne: zlecenia zostaną anulowane, kopalnia zamknięta, nazwa zwolniona. Historia transakcji zostaje na wykresach bez twojej nazwy.",
+        Text("Nieodwracalne: zlecenia zostaną anulowane, kopalnia zamknięta, nazwa zwolniona. Prywatne firmy zostaną zlikwidowane " +
+            "(gotówka wraca do gospodarki), spółki giełdowe działają dalej dla akcjonariuszy. Historia transakcji zostaje na wykresach bez twojej nazwy.",
             color = Tv.Muted, fontSize = 12.sp)
         if (!confirmDelete) {
             OutlinedButton(onClick = { confirmDelete = true }, shape = RoundedCornerShape(6.dp)) { Text("Usuń konto…", color = Tv.Down) }

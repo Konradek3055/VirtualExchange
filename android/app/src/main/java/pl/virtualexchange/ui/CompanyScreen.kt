@@ -360,6 +360,8 @@ private fun PrivateBusinessCard(
         "OPERATING" -> "DZIAŁA PRYWATNIE"
         "IPO_REVIEW" -> "PRZEGLĄD IPO"
         "CONVERTING" -> "PRZEKSZTAŁCENIE"
+        "PUBLIC" -> if (state.optBoolean("ownerless")) "GIEŁDA · BEZ WŁAŚCICIELA" else "NA GIEŁDZIE"
+        "LIQUIDATED" -> "ZLIKWIDOWANA"
         else -> stage
     }
     val cash = state.optString("cash", "0").toDoubleOrNull() ?: 0.0
@@ -373,7 +375,7 @@ private fun PrivateBusinessCard(
                 Text("$legal • ${state.optString("sector").uppercase(Locale.ROOT)}",
                     color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
-            Text(stageLabel, color = if (stage == "IPO_REVIEW") Tv.Blue else Tv.Up,
+            Text(stageLabel, color = when (stage) { "IPO_REVIEW" -> Tv.Blue; "LIQUIDATED" -> Tv.Down; else -> Tv.Up },
                 fontSize = 9.sp, fontWeight = FontWeight.Bold)
         }
         Text(state.optString("description"), color = Tv.Muted, fontSize = 11.sp,

@@ -32,6 +32,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -379,15 +381,30 @@ fun TvBottomBar(tab: Int, onTab: (Int) -> Unit) {
     )
     Column(Modifier.fillMaxWidth().background(Tv.Bar).navigationBarsPadding()) {
         HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
-        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        // Złota kreska nad wybraną sekcją płynnie przesuwa się między zakładkami.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(2.dp)) {
+            val slot = maxWidth / items.size
+            val x by androidx.compose.animation.core.animateDpAsState(slot * tab.coerceIn(0, items.size - 1),
+                androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f), label = "wskaznik")
+            Box(Modifier.offset(x = x + slot * 0.3f).width(slot * 0.4f).fillMaxHeight()
+                .clip(RoundedCornerShape(1.dp)).background(Tv.Gold))
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
             items.forEachIndexed { i, (label, icon) ->
                 val sel = tab == i
+                val tint by androidx.compose.animation.animateColorAsState(if (sel) Tv.Gold else Tv.Muted,
+                    androidx.compose.animation.core.tween(220), label = "ikona")
+                val textColor by androidx.compose.animation.animateColorAsState(if (sel) Color.White else Tv.Muted,
+                    androidx.compose.animation.core.tween(220), label = "napis")
+                val lift by androidx.compose.animation.core.animateFloatAsState(if (sel) 1.08f else 1f,
+                    androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 400f), label = "skala")
                 Column(
                     Modifier.weight(1f).clickable { onTab(i) }.padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(icon, contentDescription = label, tint = if (sel) Tv.Gold else Tv.Muted, modifier = Modifier.size(23.dp))
-                    Text(label, color = if (sel) Color.White else Tv.Muted, fontSize = 10.sp, maxLines = 1,
+                    Icon(icon, contentDescription = label, tint = tint,
+                        modifier = Modifier.size(23.dp).graphicsLayer { scaleX = lift; scaleY = lift })
+                    Text(label, color = textColor, fontSize = 10.sp, maxLines = 1,
                         fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
                 }
             }

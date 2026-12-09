@@ -25,11 +25,14 @@ import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -50,11 +53,14 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.sin
+import pl.virtualexchange.R
 
 /** Zapamiętuje, czy użytkownik widział już pełne intro. */
 object IntroPrefs {
@@ -74,6 +80,9 @@ fun rememberSeconds(): Float {
     }
     return t
 }
+
+/** Puls w rytm muzyki intro (120 BPM): 1 tuż po uderzeniu, potem szybko gaśnie. */
+private fun beat(t: Float): Float = kotlin.math.exp(-((t * 2f) % 1f) * 6f)
 
 private fun phase(t: Float, from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
 private fun easeOut(x: Float) = 1f - (1f - x) * (1f - x) * (1f - x)
@@ -160,8 +169,8 @@ private fun DrawScope.backdrop(t: Float, glow: Float) {
     var y = 0f
     while (y < size.height) { drawLine(Color(0xFF151A20), Offset(0f, y), Offset(size.width, y), 1f); y += step }
     val c = Offset(size.width / 2, size.height * 0.38f)
-    val r = size.minDimension * (0.55f + 0.05f * sin(t * 1.6f))
-    drawCircle(Brush.radialGradient(listOf(Tv.Gold.copy(alpha = 0.16f * glow), Color.Transparent), c, r), r, c)
+    val r = size.minDimension * (0.55f + 0.05f * sin(t * 1.6f) + 0.02f * beat(t))
+    drawCircle(Brush.radialGradient(listOf(Tv.Gold.copy(alpha = (0.16f + 0.05f * beat(t)) * glow), Color.Transparent), c, r), r, c)
 }
 
 /**
@@ -171,6 +180,15 @@ private fun DrawScope.backdrop(t: Float, glow: Float) {
 @Composable
 fun FirstLaunchIntro(onDone: () -> Unit) {
     var scene by remember { mutableIntStateOf(0) }
+    // Muzyka w pętli przez całe intro; wycisza się płynnie po „Zaczynamy” albo „Pomiń”.
+    val ctx = LocalContext.current
+    val preview = LocalInspectionMode.current
+    var track by remember { mutableStateOf<IntroSound.Track?>(null) }
+    var muted by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        if (!preview) track = IntroSound.play(ctx, R.raw.intro_music, loop = true, volume = 0.6f, fadeInMs = 1500)
+        onDispose { track?.stop(700) }
+    }
     val count = 6
     val durations = listOf(5.5f, 6f, 6f, 6.5f, 6f, 99f)
     Box(
@@ -179,7 +197,17 @@ fun FirstLaunchIntro(onDone: () -> Unit) {
                 if (scene < count - 1) scene++
             }
     ) {
-        androidx.compose.animation.Crossfade(scene, animationSpec = tween(450), label = "intro") { s ->
+        androidx.compose.animation.AnimatedContent(
+            scene,
+            transitionSpec = {
+                val dir = if (targetState > initialState) 1 else -1
+                (androidx.compose.animation.slideInHorizontally(tween(480)) { dir * it / 4 } +
+                    androidx.compose.animation.fadeIn(tween(420, delayMillis = 60))) togetherWith
+                    (androidx.compose.animation.slideOutHorizontally(tween(420)) { -dir * it / 6 } +
+                        androidx.compose.animation.fadeOut(tween(300)))
+            },
+            label = "intro",
+        ) { s ->
             val t = rememberSeconds()
             LaunchedEffect(t >= durations[s]) { if (t >= durations[s] && scene == s && s < count - 1) scene = s + 1 }
             when (s) {
@@ -194,10 +222,22 @@ fun FirstLaunchIntro(onDone: () -> Unit) {
         // Kropki postępu i przyciski
         Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (i in 0 until count) {
-                Box(Modifier.size(if (i == scene) 22.dp else 7.dp, 7.dp).clip(RoundedCornerShape(4.dp))
-                    .background(if (i == scene) Tv.Gold else Tv.Line))
+                val w by androidx.compose.animation.core.animateDpAsState(if (i == scene) 22.dp else 7.dp, tween(300), label = "kropka")
+                val col by androidx.compose.animation.animateColorAsState(if (i <= scene) Tv.Gold else Tv.Line, tween(300), label = "kolor")
+                Box(Modifier.size(w, 7.dp).clip(RoundedCornerShape(4.dp)).background(if (i == scene) col else col.copy(alpha = if (i < scene) 0.5f else 1f)))
             }
         }
+        // Przełącznik muzyki (zapamiętywany: wyłączenie tu wycisza też dźwięk przy kolejnych startach).
+        Text(if (track != null && !muted) "♪ Muzyka: wł." else "♪ Muzyka: wył.", color = Tv.Muted, fontSize = 13.sp,
+            modifier = Modifier.align(Alignment.TopStart).padding(top = 36.dp, start = 16.dp).clip(RoundedCornerShape(8.dp))
+                .clickable {
+                    val t = track
+                    when {
+                        t == null -> { IntroSound.setEnabled(ctx, true); track = IntroSound.play(ctx, R.raw.intro_music, true, 0.6f); muted = false }
+                        muted -> { t.mute(false); muted = false; IntroSound.setEnabled(ctx, true) }
+                        else -> { t.mute(true); muted = true; IntroSound.setEnabled(ctx, false) }
+                    }
+                }.padding(horizontal = 10.dp, vertical = 6.dp))
         if (scene < count - 1) {
             Text("Pomiń", color = Tv.Muted, fontSize = 13.sp,
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 36.dp, end = 16.dp).clip(RoundedCornerShape(8.dp))
@@ -490,6 +530,13 @@ private fun Pillar(icon: ImageVector, title: String, sub: String, a: Float) {
 /** Każde kolejne uruchomienie: krótki znak i nazwa (~1,4 s), potem płynne zniknięcie. */
 @Composable
 fun QuickSplash(holdForPreview: Boolean = false, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val preview = holdForPreview || LocalInspectionMode.current
+    // Krótki dźwięk startu (ok. 1,9 s); kończy się sam, przy szybkim zamknięciu wycisza się.
+    DisposableEffect(Unit) {
+        val jingle = if (preview) null else IntroSound.play(ctx, R.raw.splash_jingle, loop = false, volume = 0.45f, fadeInMs = 0)
+        onDispose { jingle?.stop(400) }
+    }
     val t = if (holdForPreview) 0.9f else rememberSeconds()
     LaunchedEffect(t >= 1.45f) { if (t >= 1.45f) onDone() }
     val out = 1f - phase(t, 1.05f, 1.45f)
@@ -500,7 +547,9 @@ fun QuickSplash(holdForPreview: Boolean = false, onDone: () -> Unit) {
         }
         Column(Modifier.align(Alignment.Center).offset(y = (-30).dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val a = phase(t, 0f, 0.35f)
-            VeLogoMark(72.dp, phase(t, 0.1f, 0.65f), Modifier.scale(0.85f + 0.15f * easeOut(a)).alpha(a))
+            // Lekkie „uderzenie” logo w takt dźwięku startu (bęben po 0,5 s).
+            val hit = if (t > 0.5f) 0.06f * kotlin.math.exp(-((t - 0.5f) / 0.09f).let { it * it }) else 0f
+            VeLogoMark(72.dp, phase(t, 0.1f, 0.65f), Modifier.scale(0.85f + 0.15f * easeOut(a) + hit).alpha(a))
             Spacer(Modifier.height(14.dp))
             Wordmark(t, 0.25f, 24)
             Box(Modifier.padding(top = 14.dp).size(120.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(Tv.Chip)) {

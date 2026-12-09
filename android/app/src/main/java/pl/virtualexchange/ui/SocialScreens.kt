@@ -70,6 +70,9 @@ private val LOCAL_CHANGELOG = listOf(
         "Hurtownia sprzętu z magazynem, dostawami i importem; opisy opłacalności liczone z rynku",
         "Prywatność portfela, zmiana hasła i usuwanie konta",
         "Czytelniejsze listy, zakładki i formularze",
+        "Umowy dostaw między firmami graczy",
+        "Muzyka w intro (wyłączysz w Ustawieniach), płynniejsze przejścia między ekranami",
+        "Kopalnia online pokazuje tylko dane z serwera – bez szacunków telefonu",
     ),
     "0.8" to listOf(
         "Rynek w czasie rzeczywistym z realistycznymi świecami",

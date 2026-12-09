@@ -325,7 +325,7 @@ private fun ContractCard(c: JSONObject, key: String, goodName: (String) -> Strin
             Text(
                 (if (activeNow) "zostało ${left} h z $total h" else when (c.optString("status")) {
                     "cancelled" -> "zerwana"; "pending" -> "propozycja na $total h"; "rejected" -> "odrzucona"
-                    "withdrawn" -> "wycofana"; "terminated" -> "wygasła (firma nie działa)"; else -> "zakończona"
+                    "withdrawn" -> "wycofana"; "terminated" -> "wygasła bez kar (firma nie działa)"; else -> "zakończona"
                 }) + " · dostarczono ${qtyText(delivered)}" + (if (failed > 0) " · braki ${qtyText(failed)}" else "") +
                     (if (penalties > 0) " · kary ${fmtUsd(penalties)} USD" else ""),
                 color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f),

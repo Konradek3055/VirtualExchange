@@ -38,6 +38,10 @@ CHANGELOG = [
         "Firmy, produkcja, badania i IPO na serwerze; koparki firm kopią we wspólnej sieci VXC",
         "Hurtownia sprzętu z magazynem, dostawami i importem; opisy opłacalności z bieżącego rynku",
         "Prywatność portfela, zmiana hasła, usuwanie konta; reset hasła tylko przez właściciela",
+        "Umowy dostaw między firmami graczy z karami za braki",
+        "Firmy usuniętych kont: prywatne likwidowane, spółki giełdowe działają dalej dla akcjonariuszy",
+        "Kod resetu hasła ważny 24 h; stabilniejszy serwer po zamknięciu aplikacji",
+        "Muzyka w intro, płynniejsze przejścia między ekranami",
     ]},
 ]
 DEFAULT_SETTINGS = {

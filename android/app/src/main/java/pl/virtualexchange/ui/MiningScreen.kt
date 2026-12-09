@@ -64,10 +64,31 @@ private fun tempColor(t: Double): Color = when {
     else -> Tv.Down
 }
 
-/** Temperatura rdzenia karty: otoczenie farmy + ciepło z poboru mocy, zużyta karta grzeje się mocniej. */
-/** Temperatura z serwera (model cieplny w kroku symulacji), a gdy jej brak – szacunek po stronie telefonu. */
-private fun deviceTemp(d: JSONObject, farm: Double, watts: Double, condition: Double, running: Boolean): Double =
-    if (d.has("temp")) d.optDouble("temp", farm) else cardTemp(farm, watts, condition, running)
+/**
+ * Liczba z odpowiedzi serwera albo null. W trybie online serwer jest jedynym źródłem prawdy: brakujące pole
+ * oznacza „brak danych” (i ostrzeżenie w logu), a nie wartość domyślną czy wyliczenie po stronie telefonu.
+ */
+private fun JSONObject.serverNum(key: String): Double? {
+    val v = if (has(key) && !isNull(key)) optDouble(key, Double.NaN) else Double.NaN
+    if (v.isNaN()) {
+        if (!Api.offline) android.util.Log.w("VirtualExchange", "Serwer kopalni nie przysłał pola '$key'")
+        return null
+    }
+    return v
+}
+
+private const val NO_DATA = "brak danych"
+
+/**
+ * Temperatura karty z serwera (model cieplny w kroku symulacji). Tylko gra offline liczy ją w telefonie,
+ * online brak pola daje null – ekran pokaże „—”, zamiast mieszać szacunek telefonu z danymi serwera.
+ */
+private fun deviceTemp(d: JSONObject, farm: Double, watts: Double, condition: Double, running: Boolean): Double? =
+    if (d.has("temp") && !d.isNull("temp")) d.optDouble("temp", farm)
+    else if (Api.offline) cardTemp(farm, watts, condition, running)
+    else d.serverNum("temp")
+
+/** Temperatura rdzenia karty w grze offline: otoczenie farmy + ciepło z poboru mocy, zużyta karta grzeje się mocniej. */
 
 private fun cardTemp(farm: Double, watts: Double, condition: Double, running: Boolean): Double =
     if (!running) farm else (farm + 4 + watts * 0.035 + (100 - condition) * 0.05).coerceAtMost(105.0)
@@ -192,11 +213,14 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
 
 @Composable
 private fun MiningHeader(v: JSONObject, loc: JSONObject, busy: Boolean, onResetBreaker: () -> Unit) {
-    val temp = v.optDouble("temperature", 20.0)
+    val tempOrNull = v.serverNum("temperature")
+    val temp = tempOrNull ?: 20.0
     val powerKw = loc.optDouble("power_kw")
     val maxKw = loc.optDouble("max_kw", 1.0)
-    val rev = v.optDouble("hour_revenue")
-    val cost = v.optDouble("hour_cost")
+    val revOrNull = v.serverNum("hour_revenue")
+    val costOrNull = v.serverNum("hour_cost")
+    val rev = revOrNull ?: 0.0
+    val cost = costOrNull ?: 0.0
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -210,22 +234,24 @@ private fun MiningHeader(v: JSONObject, loc: JSONObject, busy: Boolean, onResetB
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Gauge("Pobór", "${n1(powerKw)} / ${n1(maxKw)} kW", (powerKw / maxKw).toFloat(),
                 if (powerKw > maxKw * 0.9) Tv.Down else Tv.Blue, Modifier.weight(1f))
-            Gauge("Temperatura", "${temp.toInt()}°C", ((temp - 15) / 85).toFloat(), tempColor(temp), Modifier.weight(1f))
+            Gauge("Temperatura", tempOrNull?.let { "${it.toInt()}°C" } ?: NO_DATA, ((temp - 15) / 85).toFloat(),
+                if (tempOrNull == null) Tv.Muted else tempColor(temp), Modifier.weight(1f))
             Gauge("Chłodzenie", "${n1(loc.optDouble("cooling_kw"))} kW", (powerKw / loc.optDouble("cooling_kw", 1.0)).toFloat(),
                 if (powerKw > loc.optDouble("cooling_kw", 1.0)) Tv.Down else Tv.Up, Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Przychód / h gry", color = Tv.Muted, fontSize = 11.sp)
-                Text("+" + fmtUsd(rev), color = Tv.Up, fontSize = 15.sp, fontFamily = Mono)
+                Text(revOrNull?.let { "+" + fmtUsd(it) } ?: NO_DATA, color = if (revOrNull == null) Tv.Muted else Tv.Up, fontSize = 15.sp, fontFamily = Mono)
             }
             Column(Modifier.weight(1f)) {
                 Text("Prąd i czynsz / h", color = Tv.Muted, fontSize = 11.sp)
-                Text("−" + fmtUsd(cost), color = Tv.Down, fontSize = 15.sp, fontFamily = Mono)
+                Text(costOrNull?.let { "−" + fmtUsd(it) } ?: NO_DATA, color = if (costOrNull == null) Tv.Muted else Tv.Down, fontSize = 15.sp, fontFamily = Mono)
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                 Text("Wynik / h", color = Tv.Muted, fontSize = 11.sp)
-                Text((if (rev >= cost) "+" else "−") + fmtUsd(kotlin.math.abs(rev - cost)), color = if (rev >= cost) Tv.Up else Tv.Down,
+                Text(if (revOrNull == null || costOrNull == null) NO_DATA else (if (rev >= cost) "+" else "−") + fmtUsd(kotlin.math.abs(rev - cost)),
+                    color = if (revOrNull == null || costOrNull == null) Tv.Muted else if (rev >= cost) Tv.Up else Tv.Down,
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono)
             }
         }
@@ -235,7 +261,7 @@ private fun MiningHeader(v: JSONObject, loc: JSONObject, busy: Boolean, onResetB
             v.optBoolean("stale") -> Alert("Serwer kopalni nie liczy teraz kolejnych godzin – wydobycie i rachunki stoją. Zgłoś to administratorowi.", null, busy) {}
             v.optBoolean("tripped") -> Alert("Wybił bezpiecznik – sprzęt pobiera więcej niż przyłącze ${n1(maxKw)} kW.", "Włącz ponownie", busy, onResetBreaker)
             v.optBoolean("no_power") -> Alert("Brak pieniędzy na prąd. Koparki stoją, dopóki nie zasilisz konta (np. sprzedając monety).", null, busy) {}
-            temp > 80 -> Alert("Przegrzanie: sprzęt zwalnia do ${(v.optDouble("throttle", 1.0) * 100).toInt()}% i szybciej się zużywa. Rozbuduj chłodzenie albo przełącz ramy na Eco.", null, busy) {}
+            tempOrNull != null && temp > 80 -> Alert("Przegrzanie: sprzęt zwalnia do ${(v.optDouble("throttle", 1.0) * 100).toInt()}% i szybciej się zużywa. Rozbuduj chłodzenie albo przełącz ramy na Eco.", null, busy) {}
         }
     }
 }
@@ -432,7 +458,7 @@ private fun GpuTile(card: JSONObject, temp: Double, running: Boolean, modifier: 
             fontSize = 11.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono, maxLines = 1)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("${watts.toInt()} W", color = Tv.Gold, fontSize = 9.sp, fontFamily = Mono, maxLines = 1)
-            Text("${core.toInt()}°C", color = tempColor(core), fontSize = 9.sp, fontFamily = Mono, maxLines = 1)
+            Text(core?.let { "${it.toInt()}°C" } ?: "—°C", color = core?.let(::tempColor) ?: Tv.Muted, fontSize = 9.sp, fontFamily = Mono, maxLines = 1)
         }
         Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Tv.Chip)) {
             Box(Modifier.fillMaxHeight().fillMaxWidth((cond / 100).toFloat().coerceIn(0f, 1f))
@@ -571,9 +597,17 @@ private fun shopItems(
                     }
                     // Opis liczy serwer (albo symulacja offline) z bieżącej trudności, kursu i Twojej ceny prądu.
                     val outlook = item.optJSONObject("outlook")
-                    val good = (outlook?.optDouble("profit_day") ?: profit) > 0
-                    val note = item.optString("note").ifBlank {
-                        "Na ${best?.let { bestCoin[it] } ?: "—"}: ≈ ${fmtUsd(revenue)} USD/dobę gry, prąd ${fmtUsd(powerDay)}."
+                    val serverNote = item.optString("note")
+                    // Szacunek z telefonu tylko offline; online opis liczy wyłącznie serwer.
+                    val note = when {
+                        serverNote.isNotBlank() -> serverNote
+                        Api.offline -> "Na ${best?.let { bestCoin[it] } ?: "—"}: ≈ ${fmtUsd(revenue)} USD/dobę gry, prąd ${fmtUsd(powerDay)}."
+                        else -> { android.util.Log.w("VirtualExchange", "Serwer nie przysłał opisu sprzętu ${item.optString("id")}"); "Brak danych o opłacalności. Serwer nie przysłał opisu – odśwież albo zaktualizuj serwer." }
+                    }
+                    val good = when {
+                        outlook != null && outlook.has("profit_day") -> outlook.optDouble("profit_day") > 0
+                        Api.offline || serverNote.isNotBlank() -> profit > 0
+                        else -> false
                     }
                     // Pierwsze zdanie to werdykt (kolor), reszta to szczegóły (wyciszone) – łatwiej przeskanować listę.
                     val cut = note.indexOf(". ").takeIf { it > 0 }
@@ -845,7 +879,8 @@ private fun GpuPowerCard(devices: List<JSONObject>, temp: Double, running: Boole
                 }
                 Text(" ${n1(h)} MH/s", color = Color.White, fontSize = 10.sp, fontFamily = Mono, modifier = Modifier.width(76.dp), textAlign = TextAlign.End)
                 Text("${w.toInt()} W", color = Tv.Gold, fontSize = 10.sp, fontFamily = Mono, modifier = Modifier.width(44.dp), textAlign = TextAlign.End)
-                Text("${core.toInt()}°", color = tempColor(core), fontSize = 10.sp, fontFamily = Mono, modifier = Modifier.width(32.dp), textAlign = TextAlign.End)
+                Text(core?.let { "${it.toInt()}°" } ?: "—", color = core?.let(::tempColor) ?: Tv.Muted, fontSize = 10.sp, fontFamily = Mono,
+                    modifier = Modifier.width(32.dp), textAlign = TextAlign.End)
             }
         }
     }
