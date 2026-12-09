@@ -79,6 +79,9 @@ private fun goodColor(good: String): Color = when (good) {
     "grain", "food" -> Color(0xFF0ECB81)
     "electronics" -> Color(0xFFB45CFF)
     "machines" -> Color(0xFF26C6DA)
+    "litho" -> Color(0xFFFF6E9C)
+    "wafers" -> Color(0xFF7C8CFF)
+    "gpu" -> Color(0xFF76B900)
     else -> Color(0xFF848E9C)
 }
 
@@ -152,13 +155,13 @@ fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("←", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onBack).padding(end = 12.dp))
             Column(Modifier.weight(1f)) {
-                Text("PRODUKCJA", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                 Text(view?.optString("name") ?: key, color = Color.White, fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Produkcja i dostawy", color = Tv.Muted, fontSize = 12.sp)
             }
             val cash = view?.optString("cash", "0")?.toDoubleOrNull() ?: 0.0
             Column(horizontalAlignment = Alignment.End) {
-                Text("KASA", color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("Kasa", color = Tv.Muted, fontSize = 11.sp)
                 Text(fmtUsd(cash) + " $", color = Color.White, fontSize = 14.sp, fontFamily = FontFamily.Monospace)
             }
         }
@@ -176,8 +179,9 @@ fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
         }
         val data = remember(v.toString()) { GraphData(v) }
         SummaryStrip(v)
-        PillTabs(listOf("Sieć", "Buduj", "Rynek", "Raport"), tab, { tab = it },
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        TvTabs(listOf("Sieć", "Buduj", "Rynek", "Umowy", "Raport"), tab, { tab = it },
+            Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+        HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
         when (tab) {
             0 -> Column(Modifier.fillMaxSize()) {
                 if (connectFrom != null) {
@@ -228,6 +232,7 @@ fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
                 tab = 0
             }
             2 -> MarketList(data, v)
+            3 -> ContractsPanel(store, key) { data.goodName(it) }
             else -> ReportPanel(data, v, busy) { qty ->
                 act("sell-coins", JSONObject().put("quantity", qty), "Złożono zlecenie sprzedaży VXC.")
             }
@@ -242,7 +247,7 @@ private fun SummaryStrip(v: JSONObject) {
     val revenue = v.optString("last_revenue", "0").toDoubleOrNull() ?: 0.0
     val expense = v.optString("last_expense", "0").toDoubleOrNull() ?: 0.0
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        StatChip("LUDZIE", "$employees/$required", if (employees < required) Tv.Down else Tv.Up, Modifier.weight(1f))
+        StatChip("Ludzie", "$employees/$required", if (employees < required) Tv.Down else Tv.Up, Modifier.weight(1f))
         StatChip("PRZYCHÓD/h", fmtUsd(revenue), Tv.Up, Modifier.weight(1f))
         StatChip("KOSZT/h", fmtUsd(expense), Tv.Down, Modifier.weight(1f))
         StatChip("WYNIK/h", fmtUsd(revenue - expense), if (revenue >= expense) Tv.Up else Tv.Down, Modifier.weight(1f))
@@ -252,7 +257,7 @@ private fun SummaryStrip(v: JSONObject) {
 @Composable
 private fun StatChip(label: String, value: String, color: Color, modifier: Modifier) {
     Column(modifier.clip(RoundedCornerShape(8.dp)).background(Tv.Card).padding(horizontal = 8.dp, vertical = 6.dp)) {
-        Text(label, color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Tv.Muted, fontSize = 11.sp)
         Text(value, color = color, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
     }
 }
@@ -497,7 +502,7 @@ private fun recipe(data: GraphData, f: JSONObject): String {
 @Composable
 private fun BuildList(data: GraphData, v: JSONObject, busy: Boolean, onBuild: (String) -> Unit) {
     val cash = v.optString("cash", "0").toDoubleOrNull() ?: 0.0
-    val tiers = listOf("WYDOBYCIE I ROLNICTWO", "PRZETWÓRSTWO", "FABRYKI", "HANDEL I KRYPTO")
+    val tiers = listOf("Wydobycie i rolnictwo", "Przetwórstwo", "Fabryki", "Handel i krypto")
     val list = data.facilities.values.sortedWith(compareBy({ it.optInt("tier") }, { it.optString("build_cost").toDoubleOrNull() ?: 0.0 }))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -512,8 +517,7 @@ private fun BuildList(data: GraphData, v: JSONObject, busy: Boolean, onBuild: (S
             if (tier != lastTier) {
                 lastTier = tier
                 item(key = "tier$tier") {
-                    Text(tiers.getOrElse(tier) { "INNE" }, color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 6.dp))
+                    Text(tiers.getOrElse(tier) { "INNE" }, color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
                 }
             }
             item(key = f.optString("id")) {
@@ -603,7 +607,7 @@ private fun ReportPanel(data: GraphData, v: JSONObject, busy: Boolean, onSellCoi
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             TvCard {
-                Text("WSKAZÓWKI", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Wskazówki", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 val tips = ArrayList<String>()
                 if (employees < required) tips.add("Brakuje ${required - employees} pracowników — zakłady pracują na ${(100 * employees / maxOf(required, 1))}% mocy. Zatrudnij ich na karcie firmy.")
                 val problems = data.nodes.mapNotNull { n ->
@@ -620,7 +624,7 @@ private fun ReportPanel(data: GraphData, v: JSONObject, busy: Boolean, onSellCoi
         }
         item {
             TvCard {
-                Text("MAGAZYN", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Magazyn", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 val keys = data.stock.keys().asSequence().toList()
                 if (keys.isEmpty()) Text("Pusto", color = Tv.Muted, fontSize = 12.sp)
                 keys.forEach { g ->
@@ -633,7 +637,7 @@ private fun ReportPanel(data: GraphData, v: JSONObject, busy: Boolean, onSellCoi
         }
         item {
             TvCard {
-                Text("KOPANIE VXC", color = Tv.Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Kopanie VXC", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text("Na rachunku firmy: ${String.format(Locale.US, "%.4f", coins)} VXC ≈ ${fmtUsd(coins * coinPrice)} USD",
                     color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                 Text("Nagroda sieci jest dzielona proporcjonalnie do mocy wszystkich koparek. Tania energia z własnej elektrowni decyduje o opłacalności.",
@@ -645,7 +649,7 @@ private fun ReportPanel(data: GraphData, v: JSONObject, busy: Boolean, onSellCoi
                     Button(onClick = { onSellCoins(qty.ifBlank { String.format(Locale.US, "%.8f", coins) }) },
                         enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Tv.Down)) {
-                        Text("SPRZEDAJ VXC NA GIEŁDZIE (MARKET)", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Sprzedaj VXC na giełdzie (po cenie rynkowej)", color = Color.White, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

@@ -3,51 +3,39 @@ package pl.virtualexchange
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pl.virtualexchange.data.Api
-import pl.virtualexchange.ui.TerminalChartTab
-import pl.virtualexchange.ui.TvHomeTab
+import pl.virtualexchange.ui.InstrumentScreen
+import pl.virtualexchange.ui.Store
+import pl.virtualexchange.ui.Tv
+import pl.virtualexchange.ui.TvBackHeader
+import pl.virtualexchange.ui.TvBottomBar
 import pl.virtualexchange.ui.TvCompanyTab
 import pl.virtualexchange.ui.TvEconomyTab
-import pl.virtualexchange.ui.TvBottomBar
+import pl.virtualexchange.ui.TvHomeTab
 import pl.virtualexchange.ui.TvMarketTab
 import pl.virtualexchange.ui.TvMenuTab
 import pl.virtualexchange.ui.TvPortfolioTab
 import pl.virtualexchange.ui.TvTopBar
 import pl.virtualexchange.ui.TvTradeTab
-import pl.virtualexchange.ui.Store
 import pl.virtualexchange.ui.VeTheme
 
 class MainActivity : ComponentActivity() {
@@ -58,11 +46,24 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Sekcje dolnej nawigacji. */
+private object Tab {
+    const val HOME = 0
+    const val MARKETS = 1
+    const val TRADE = 2
+    const val FIRMS = 3
+    const val WALLET = 4
+}
+
+/** Ekrany otwierane nad sekcją (z przyciskiem wstecz). */
+private enum class Overlay { INSTRUMENT, SETTINGS, ECONOMY }
+
 @Composable
 fun ExchangeApp() {
     val store = remember { Store() }
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(Tab.HOME) }
+    var overlay by remember { mutableStateOf<Overlay?>(null) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -72,28 +73,68 @@ fun ExchangeApp() {
     }
     LaunchedEffect(store.selected) { Api.connect(store.selected) }
     LaunchedEffect(Unit) {
-        Api.ticks.collect {
-            store.refreshLive()
-        }
+        Api.ticks.collect { store.refreshLive() }
     }
     DisposableEffect(Unit) { onDispose { Api.disconnect(); Api.pauseBots() } }
 
+    BackHandler(enabled = overlay != null || tab != Tab.HOME) {
+        if (overlay == Overlay.ECONOMY) overlay = Overlay.SETTINGS
+        else if (overlay != null) overlay = null
+        else tab = Tab.HOME
+    }
+    val openInstrument = { overlay = Overlay.INSTRUMENT }
+
     Scaffold(
-        containerColor = Color.Black,
-        topBar = { if (tab != 2) TvTopBar(store.status, onRefresh = { scope.launch { store.refreshAll() } }, onMenu = { tab = 6 }) },
-        bottomBar = { TvBottomBar(tab) { tab = it } },
+        containerColor = Tv.Bg,
+        topBar = {
+            if (overlay == null && tab == Tab.HOME) {
+                TvTopBar(
+                    store.status,
+                    onRefresh = { scope.launch { store.refreshAll() } },
+                    onMenu = { overlay = Overlay.SETTINGS },
+                    onSearch = { tab = Tab.MARKETS },
+                )
+            }
+        },
+        bottomBar = {
+            if (overlay != Overlay.INSTRUMENT) TvBottomBar(tab) { tab = it; overlay = null }
+        },
     ) { padding ->
-        Box(Modifier.padding(padding)) {
-            when (tab) {
-                0 -> TvHomeTab(store, onMarket = { tab = 1 }, onChart = { tab = 2 },
-                    onTrade = { tab = 3 }, onPortfolio = { tab = 4 }, onCompanies = { tab = 5 })
-                1 -> TvMarketTab(store) { tab = 2 }
-                2 -> TerminalChartTab(store) { tab = 3 }
-                3 -> TvTradeTab(store, scope)
-                4 -> TvPortfolioTab(store, scope)
-                5 -> TvCompanyTab(store, scope)
-                7 -> TvEconomyTab(store, scope)
-                else -> TvMenuTab(store, scope, onEconomy = { tab = 7 })
+        Box(Modifier.padding(padding).fillMaxSize().background(Tv.Bg)) {
+            when (overlay) {
+                Overlay.INSTRUMENT -> InstrumentScreen(
+                    store,
+                    onBack = { overlay = null },
+                    onTrade = { side -> store.tradeSide = side; overlay = null; tab = Tab.TRADE },
+                )
+                Overlay.SETTINGS -> Column {
+                    TvBackHeader("Ustawienia", onBack = { overlay = null })
+                    TvMenuTab(store, scope, onEconomy = { overlay = Overlay.ECONOMY })
+                }
+                Overlay.ECONOMY -> Column {
+                    TvBackHeader("Gospodarka serwera", onBack = { overlay = Overlay.SETTINGS })
+                    TvEconomyTab(store, scope)
+                }
+                null -> when (tab) {
+                    Tab.HOME -> TvHomeTab(
+                        store,
+                        onMarket = { tab = Tab.MARKETS },
+                        onOpen = openInstrument,
+                        onTrade = { tab = Tab.TRADE },
+                        onPortfolio = { tab = Tab.WALLET },
+                        onCompanies = { tab = Tab.FIRMS },
+                        onSettings = { overlay = Overlay.SETTINGS },
+                    )
+                    Tab.MARKETS -> TvMarketTab(store, onOpen = openInstrument)
+                    Tab.TRADE -> TvTradeTab(store, scope, onChart = openInstrument)
+                    Tab.FIRMS -> TvCompanyTab(store, scope)
+                    else -> TvPortfolioTab(
+                        store, scope,
+                        onOpen = openInstrument,
+                        onTrade = { tab = Tab.TRADE },
+                        onCompanies = { tab = Tab.FIRMS },
+                    )
+                }
             }
         }
     }

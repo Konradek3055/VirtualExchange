@@ -24,6 +24,8 @@ class Store {
     var bots by mutableStateOf(listOf<JSONObject>())
     var candles by mutableStateOf(listOf<Candle>())
     var selected by mutableStateOf("BTC")
+    /** Strona formularza ustawiana z ekranu instrumentu (Kup / Sprzedaj). */
+    var tradeSide by mutableStateOf("buy")
     var interval by mutableStateOf("1m")
     var indicators by mutableStateOf(IndicatorSet())
     var tool by mutableStateOf(DrawTool.NONE)

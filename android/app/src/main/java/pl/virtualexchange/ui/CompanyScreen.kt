@@ -109,9 +109,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Column {
-                Text("EKOSYSTEM BIZNESOWY", color = Tv.Blue, fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                Text("Spółki", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Firmy i spółki", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 Text("Zakładaj własne firmy, emituj akcje i obserwuj ich pozycję na giełdzie.",
                     color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
@@ -119,9 +117,9 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
         item {
             TvCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    CompanyMetric("TWOJE FIRMY", (mine.size + privateCompanies.size).toString())
-                    CompanyMetric("LIMIT", "5")
-                    CompanyMetric("SPOŁECZNOŚĆ", companies.size.toString())
+                    CompanyMetric("Twoje firmy", (mine.size + privateCompanies.size).toString())
+                    CompanyMetric("Limit", "5")
+                    CompanyMetric("Społeczność", companies.size.toString())
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Tv.Line)
                 Text("Model spółki", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
@@ -132,8 +130,6 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
         if (Api.offline) {
         item {
             TvCard {
-                Text("REJESTRACJA PRYWATNEJ FIRMY", color = Tv.Blue, fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                 Text("Najpierw zbuduj przedsiębiorstwo", color = Color.White, fontSize = 18.sp,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
                 Text(
@@ -148,7 +144,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                 TvInput("Kapitał startowy USD", startupCapital,
                     { startupCapital = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.replace(',', '.') },
                     keyboard = KeyboardType.Decimal, placeholder = "5000")
-                Text("FORMA PRAWNA", color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                Text("Forma prawna", color = Tv.Muted, fontSize = 12.sp,
                     modifier = Modifier.padding(top = 10.dp, bottom = 5.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     OutlinedButton(onClick = { legalForm = "jdg" }, modifier = Modifier.weight(1f)) {
@@ -158,7 +154,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                         Text(if (legalForm == "sp_zoo") "✓ SP. Z O.O." else "SP. Z O.O.", fontSize = 10.sp)
                     }
                 }
-                Text("BRANŻA", color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                Text("Branża", color = Tv.Muted, fontSize = 12.sp,
                     modifier = Modifier.padding(top = 8.dp, bottom = 5.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     listOf("technology" to "TECH", "industry" to "PRZEMYSŁ", "consumer" to "HANDEL",
@@ -209,11 +205,11 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                             it >= if (legalForm == "sp_zoo") java.math.BigDecimal("5000") else java.math.BigDecimal("1500")
                         } ?: false),
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue),
+                    colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold),
                     shape = RoundedCornerShape(11.dp),
                 ) {
                     Text(if (creating) "REJESTRACJA..." else if (privateLimitReached) "LIMIT WYKORZYSTANY" else "ZAREJESTRUJ FIRMĘ",
-                        color = Color(0xFF07131E), fontWeight = FontWeight.Bold)
+                        color = Color(0xFF181A20), fontWeight = FontWeight.Bold)
                 }
                 if (store.message.isNotBlank()) Text(store.message, color = Tv.Muted, fontSize = 11.sp,
                     modifier = Modifier.padding(top = 8.dp))
@@ -221,7 +217,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                     fontSize = 10.sp, modifier = Modifier.padding(top = 5.dp))
             }
         }
-        item { Text("TWOJE FIRMY PRYWATNE", color = Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        item { Text("Twoje firmy prywatne", color = Tv.Muted, fontSize = 12.sp) }
         if (privateCompanies.isEmpty()) {
             item {
                 TvCard {
@@ -280,13 +276,13 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
         } else {
             item {
                 TvCard {
-                    Text("CYKL PRYWATNA FIRMA → IPO", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("Cykl prywatna firma → IPO", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text("Ten proces jest na razie dostępny w trybie offline. W trybie online nadal możesz przeglądać notowane spółki; serwer wymaga osobnej migracji, zanim obsłuży prywatne firmy i IPO.",
                         color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
                 }
             }
         }
-        item { Text("TWOJE SPÓŁKI NOTOWANE", color = Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        item { Text("Twoje spółki notowane", color = Tv.Muted, fontSize = 12.sp) }
         if (mine.isEmpty()) {
             item {
                 TvCard {
@@ -313,8 +309,8 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
             }
         }
         item {
-            Text("SPÓŁKI SPOŁECZNOŚCI", color = Tv.Muted, fontSize = 10.sp,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+            Text("Spółki społeczności", color = Tv.Muted, fontSize = 12.sp,
+                 modifier = Modifier.padding(top = 4.dp))
         }
         if (companies.isEmpty()) {
             item { Text("Na razie nie ma spółek utworzonych przez graczy.", color = Tv.Muted, fontSize = 12.sp) }
@@ -363,17 +359,17 @@ private fun PrivateBusinessCard(
             modifier = Modifier.padding(top = 5.dp))
         HorizontalDivider(Modifier.padding(vertical = 9.dp), color = Tv.Line)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("KASA FIRMY", fmtUsd(cash))
-            CompanyStat("PRACOWNICY", state.optInt("employees").toString())
-            CompanyStat("REPUTACJA", "${state.optDouble("reputation", 50.0).toInt()}/100")
+            CompanyStat("Kasa firmy", fmtUsd(cash))
+            CompanyStat("Pracownicy", state.optInt("employees").toString())
+            CompanyStat("Reputacja", "${state.optDouble("reputation", 50.0).toInt()}/100")
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            CompanyStat("PRZYCHODY", fmtUsd(revenue))
-            CompanyStat("KOSZTY", fmtUsd(expenses))
-            CompanyStat("DZIAŁALNOŚĆ", "${state.optInt("operating_hours")} h")
+            CompanyStat("Przychody", fmtUsd(revenue))
+            CompanyStat("Koszty", fmtUsd(expenses))
+            CompanyStat("Działalność", "${state.optInt("operating_hours")} h")
         }
         when (stage) {
             "REGISTERING" -> Text(
@@ -390,8 +386,8 @@ private fun PrivateBusinessCard(
                     Text("Prowadzisz działalność jako JDG. Aby ubiegać się o IPO, przekształć firmę w spółkę z o.o. Koszt procedury: 1 200 USD.",
                         color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
                     Button(onClick = onConvert, modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue)) {
-                        Text("PRZEKSZTAŁĆ W SP. Z O.O.", color = Color(0xFF07131E), fontWeight = FontWeight.Bold)
+                        colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold)) {
+                        Text("Przekształć w sp. z o.o.", color = Color(0xFF181A20), fontWeight = FontWeight.SemiBold)
                     }
                 } else if (state.optBoolean("ipo_eligible")) {
                     Text("Firma spełnia warunki rozpoczęcia procesu IPO.", color = Tv.Up,
@@ -406,9 +402,9 @@ private fun PrivateBusinessCard(
                         enabled = ticker.matches(Regex("[A-Z][A-Z0-9]{1,9}")) &&
                             (supply.toBigDecimalOrNull()?.signum() ?: 0) > 0,
                         modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue),
+                        colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold),
                     ) {
-                        Text("ZŁÓŻ WNIOSEK O IPO", color = Color(0xFF07131E), fontWeight = FontWeight.Bold)
+                        Text("Złóż wniosek o IPO", color = Color(0xFF181A20), fontWeight = FontWeight.SemiBold)
                     }
                 } else {
                     val remaining = (72 - state.optInt("operating_hours")).coerceAtLeast(0)
@@ -447,12 +443,12 @@ private fun CompanyDevelopmentCard(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Column {
-                Text("CENTRUM ZARZĄDZANIA", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Centrum zarządzania", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text("Poziom ${state.optInt("company_level", 1)}", color = Color.White,
                     fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("INDEKS ROZWOJU", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text("Indeks rozwoju", color = Tv.Muted, fontSize = 12.sp)
                 Text(state.optInt("development_index", 100).toString(), color = Tv.Up,
                     fontSize = 19.sp, fontWeight = FontWeight.Bold)
             }
@@ -461,9 +457,9 @@ private fun CompanyDevelopmentCard(
         Text(if (allowDividends) "KASA SPÓŁKI" else "KASA FIRMY", color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Text(fmtUsd(cash) + " USD", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("PRZYCHÓD / H", fmtUsd(revenue))
-            CompanyStat("KOSZTY / H", fmtUsd(expenses))
-            CompanyStat("WYNIK / H", fmtUsd(profit))
+            CompanyStat("Przychód / h", fmtUsd(revenue))
+            CompanyStat("Koszty / h", fmtUsd(expenses))
+            CompanyStat("Wynik / h", fmtUsd(profit))
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(9.dp)).background(Tv.Bg).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -471,11 +467,11 @@ private fun CompanyDevelopmentCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text("SZACOWANA WYCENA", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text("Szacowana wycena", color = Tv.Muted, fontSize = 12.sp)
                 Text(fmtUsd(estValuation) + " USD", color = Tv.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("MARŻA OPERACYJNA", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text("Marża operacyjna", color = Tv.Muted, fontSize = 12.sp)
                 Text(
                     fmtPct(marginPct),
                     color = if (marginPct >= 0) Tv.Up else Tv.Down,
@@ -483,22 +479,22 @@ private fun CompanyDevelopmentCard(
                 )
             }
         }
-        Text("WYNIKI OD STARTU", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+        Text("Wyniki od startu", color = Tv.Muted, fontSize = 12.sp,
             modifier = Modifier.padding(top = 9.dp, bottom = 4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("PRZYCHÓD", fmtUsd(state.optString("revenue_total", "0").toDoubleOrNull() ?: 0.0))
-            CompanyStat("KOSZTY", fmtUsd(state.optString("expense_total", "0").toDoubleOrNull() ?: 0.0))
-            if (allowDividends) CompanyStat("DYWIDENDY", fmtUsd(state.optString("dividends_total", "0").toDoubleOrNull() ?: 0.0))
-            else CompanyStat("KAPITAŁ", fmtUsd(state.optString("invested", "0").toDoubleOrNull() ?: 0.0))
+            CompanyStat("Przychód", fmtUsd(state.optString("revenue_total", "0").toDoubleOrNull() ?: 0.0))
+            CompanyStat("Koszty", fmtUsd(state.optString("expense_total", "0").toDoubleOrNull() ?: 0.0))
+            if (allowDividends) CompanyStat("Dywidendy", fmtUsd(state.optString("dividends_total", "0").toDoubleOrNull() ?: 0.0))
+            else CompanyStat("Kapitał", fmtUsd(state.optString("invested", "0").toDoubleOrNull() ?: 0.0))
         }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Tv.Line)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("PRACOWNICY", employees.toString())
-            CompanyStat("KLIENCI", state.optInt("customers").toString())
-            CompanyStat("REPUTACJA", "${state.optDouble("reputation", 50.0).toInt()} / 100")
-            CompanyStat("JAKOŚĆ", "${state.optInt("product_quality", 40)} / 100")
+            CompanyStat("Pracownicy", employees.toString())
+            CompanyStat("Klienci", state.optInt("customers").toString())
+            CompanyStat("Reputacja", "${state.optDouble("reputation", 50.0).toInt()} / 100")
+            CompanyStat("Jakość", "${state.optInt("product_quality", 40)} / 100")
         }
-        Text("FINANSE I KADRY", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+        Text("Finanse i kadry", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 13.dp, bottom = 5.dp))
         OutlinedTextField(
             value = amount, onValueChange = { amount = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.replace(',', '.') },
@@ -512,22 +508,22 @@ private fun CompanyDevelopmentCard(
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onFund(amount) }, enabled = !busy && (amount.toDoubleOrNull() ?: 0.0) > 0.0,
-                modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue)) {
-                Text("WPŁAĆ KAPITAŁ", color = Color(0xFF07131E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold)) {
+                Text("Wpłać kapitał", color = Color(0xFF181A20), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             if (allowDividends) {
                 OutlinedButton(onClick = { onWithdraw(amount) }, enabled = !busy && (amount.toDoubleOrNull() ?: 0.0) > 0.0,
                     modifier = Modifier.weight(1f)) {
-                    Text("WYPŁAĆ DYWIDENDĘ", fontSize = 10.sp)
+                    Text("Wypłać dywidendę", fontSize = 13.sp)
                 }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { onStaff("fire", 1) }, enabled = !busy && employees > 1,
-                modifier = Modifier.weight(1f)) { Text("ZWOLNIJ −1", fontSize = 10.sp) }
+                modifier = Modifier.weight(1f)) { Text("Zwolnij −1", fontSize = 13.sp) }
             Button(onClick = { onStaff("hire", 1) }, enabled = !busy && employees < state.optInt("max_employees", 200),
-                modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue)) {
-                Text("ZATRUDNIJ +1", color = Color(0xFF07131E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold)) {
+                Text("Zatrudnij +1", color = Color(0xFF181A20), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         Row(
@@ -535,7 +531,7 @@ private fun CompanyDevelopmentCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("GRAF UPGRADÓW FIRMY", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text("Graf upgradów firmy", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 if (showAllBranches) "TYLKO WYBRANY" else "POKAŻ WSZYSTKIE",
                 color = Tv.Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
@@ -796,7 +792,7 @@ private fun CompanyBranch(
 private fun CompanyMetric(label: String, value: String) {
     Column {
         Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Tv.Muted, fontSize = 11.sp)
     }
 }
 
@@ -827,9 +823,9 @@ private fun CompanyListingCard(asset: JSONObject, store: Store, own: Boolean) {
         }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Tv.Line)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("KAPITALIZACJA", if (marketCap > 0.0) fmtUsd(marketCap) else "—")
-            CompanyStat("POSIADACZE", stat?.optInt("holders")?.toString() ?: "0")
-            CompanyStat("WOLUMEN 24H", stat?.optString("volume_usd")?.toDoubleOrNull()?.let { fmtUsd(it) } ?: "0")
+            CompanyStat("Kapitalizacja", if (marketCap > 0.0) fmtUsd(marketCap) else "—")
+            CompanyStat("Posiadacze", stat?.optInt("holders")?.toString() ?: "0")
+            CompanyStat("Wolumen 24h", stat?.optString("volume_usd")?.toDoubleOrNull()?.let { fmtUsd(it) } ?: "0")
         }
         if (own) Text("Twoje akcje: " + fmtQty(held.toString()) + " / " + fmtQty(supply.toString()),
             color = Tv.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 9.dp))
@@ -840,7 +836,7 @@ private fun CompanyListingCard(asset: JSONObject, store: Store, own: Boolean) {
 private fun CompanyStat(label: String, value: String) {
     Column {
         Text(value, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Text(label, color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Tv.Muted, fontSize = 11.sp)
     }
 }
 
@@ -855,7 +851,7 @@ private fun ProductionEntry(onOpen: () -> Unit) {
     ) {
         Text("⚙", fontSize = 22.sp)
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
-            Text("PRODUKCJA I ŁAŃCUCH DOSTAW", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("Produkcja i łańcuch dostaw", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text("Buduj zakłady, łącz je, kupuj surowce i sprzedawaj w sklepach. Kopanie VXC.",
                 color = Tv.Muted, fontSize = 11.sp)
         }

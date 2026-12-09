@@ -2,6 +2,12 @@ package pl.virtualexchange.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Factory
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +46,7 @@ import kotlin.math.abs
 /** System wizualny VirtualExchange w stylu OKX / Binance / TradingView. */
 object Tv {
     val Bg = Color(0xFF0B0E11)
+    val Bar = Color(0xFF12161C)
     val Card = Color(0xFF161A1E)
     val Chip = Color(0xFF1E2329)
     val Line = Color(0xFF2B3139)
@@ -69,6 +76,49 @@ fun fmtPct(v: Double): String =
 /** Zmiana ceny bez znaku; zero to "0,00" (a nie kreska). */
 fun fmtDelta(v: Double): String = if (v == 0.0) "0,00" else fmtPx(abs(v))
 
+/** 1,2 tys. / 3,4 mln / 5,6 mld */
+fun fmtCompact(v: Double): String {
+    val a = abs(v)
+    val (n, suffix) = when {
+        a >= 1e9 -> v / 1e9 to " mld"
+        a >= 1e6 -> v / 1e6 to " mln"
+        a >= 1e3 -> v / 1e3 to " tys."
+        else -> v to ""
+    }
+    return String.format(PL, if (suffix.isEmpty()) "%.2f" else "%.1f", n) + suffix
+}
+
+/** Polskie nazwy towarów z gospodarki (dane rynku towarowego zawierają tylko identyfikatory). */
+fun goodLabel(id: String): String = when (id) {
+    "energy" -> "Energia"
+    "ore" -> "Ruda żelaza"
+    "oil" -> "Ropa"
+    "silicon" -> "Krzem"
+    "grain" -> "Zboże"
+    "steel" -> "Stal"
+    "chips" -> "Chipy"
+    "litho" -> "Litografy"
+    "wafers" -> "Wafle 3 nm"
+    "fuel" -> "Paliwo"
+    "food" -> "Żywność"
+    "electronics" -> "Elektronika"
+    "machines" -> "Maszyny"
+    "gpu" -> "Akceleratory AI"
+    else -> id
+}
+
+/** Zmiana 24h z danych rynku; null, gdy nie było transakcji. */
+fun changePct(store: Store, symbol: String): Double? {
+    val s = store.stats.optJSONObject(symbol) ?: return null
+    return if (s.optInt("trades") > 0) s.optDouble("change_pct") else null
+}
+
+fun volume24(store: Store, symbol: String): Double =
+    store.stats.optJSONObject(symbol)?.optString("volume_usd")?.toDoubleOrNull() ?: 0.0
+
+/** Liczba bez zbędnych zer, z kropką (do pól formularza). */
+fun plainNum(s: String): String = s.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: ""
+
 fun category(symbol: String, community: Boolean = false): String = when {
     community -> "Spółki"
     symbol == "BTC" || symbol == "ETH" -> "Krypto"
@@ -93,30 +143,106 @@ fun TvBadge(symbol: String, size: Dp = 44.dp) {
     }
 }
 
-/** Zakładka w stylu panelu VirtualExchange. */
+/** Segment (np. Limit / Market, tryb rynku): wypełnione tło tylko dla aktywnego. */
 @Composable
 fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.clip(RoundedCornerShape(20.dp))
-            .background(if (selected) Tv.Light else Tv.Chip)
+        Modifier.clip(RoundedCornerShape(6.dp))
+            .background(if (selected) Tv.Chip else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (selected) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = if (selected) Color.White else Tv.Muted, fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
     }
 }
 
+/** Zakładki tekstowe z krótkim podkreśleniem, jak na giełdach (Binance/OKX). */
+@Composable
+fun TvTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, big: Boolean = false) {
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if (big) 20.dp else 18.dp)) {
+        labels.forEachIndexed { i, label ->
+            val sel = i == selected
+            Column(
+                Modifier.clickable { onSelect(i) }.padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    label, color = if (sel) Color.White else Tv.Muted,
+                    fontSize = if (big) 17.sp else 14.sp,
+                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
+                )
+                Box(
+                    Modifier.padding(top = 5.dp).width(16.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                        .background(if (sel) Tv.Gold else Color.Transparent)
+                )
+            }
+        }
+    }
+}
+
+/** Dawne zakładki-pigułki; teraz ten sam styl co TvTabs, żeby całe UI było spójne. */
 @Composable
 fun PillTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        labels.forEachIndexed { i, l -> Pill(l, i == selected) { onSelect(i) } }
-    }
+    TvTabs(labels, selected, onSelect, modifier)
 }
 
 @Composable
 fun TvCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Tv.Card).padding(16.dp), content = content)
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Tv.Card).padding(14.dp), content = content)
+}
+
+/** Kolorowy prostokąt ze zmianą procentową (lista rynków). */
+@Composable
+fun ChangeChip(pct: Double?, modifier: Modifier = Modifier) {
+    val bg = when {
+        pct == null -> Tv.Chip
+        pct >= 0 -> Tv.Up
+        else -> Tv.Down
+    }
+    Box(
+        modifier.widthIn(min = 76.dp).clip(RoundedCornerShape(4.dp)).background(bg).padding(horizontal = 8.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(if (pct == null) "0,00%" else fmtPct(pct), color = if (pct == null) Tv.Muted else Color.White,
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** Para klucz–wartość w panelach informacji. */
+@Composable
+fun TvKv(label: String, value: String, valueColor: Color = Tv.Light, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f, fill = false))
+        Text(value, color = valueColor, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            modifier = Modifier.padding(start = 12.dp))
+    }
+}
+
+/** Nagłówek sekcji z opcjonalnym linkiem po prawej. */
+@Composable
+fun TvSection(title: String, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}) {
+    Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (action != null) {
+            Text("$action ›", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.clickable(onClick = onAction).padding(4.dp))
+        }
+    }
+}
+
+/** Pasek z cofnięciem dla ekranów nakładanych (instrument, ustawienia, gospodarka). */
+@Composable
+fun TvBackHeader(title: String, onBack: () -> Unit, trailing: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().background(Tv.Bg).padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Wstecz", tint = Color.White) }
+        Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
+        trailing()
+    }
 }
 
 /** Pole tekstowe: ciemne, wypełnione (bez obramowania), z etykietą nad polem. */
@@ -127,18 +253,18 @@ fun TvInput(
     keyboard: KeyboardType = KeyboardType.Text, placeholder: String = "",
 ) {
     Column(modifier) {
-        Text(label, color = Tv.Muted, fontSize = 12.sp)
+        if (label.isNotEmpty()) Text(label, color = Tv.Muted, fontSize = 12.sp)
         Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Chip)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(top = if (label.isNotEmpty()) 4.dp else 0.dp).clip(RoundedCornerShape(6.dp)).background(Tv.Chip)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.weight(1f)) {
-                if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, color = Tv.Muted, fontSize = 15.sp)
+                if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, color = Tv.Muted, fontSize = 14.sp)
                 BasicTextField(
                     value, onChange, enabled = enabled, singleLine = true,
-                    textStyle = TextStyle(color = if (enabled) Color.White else Tv.Muted, fontSize = 15.sp),
-                    cursorBrush = SolidColor(Color.White),
+                    textStyle = TextStyle(color = if (enabled) Color.White else Tv.Muted, fontSize = 14.sp),
+                    cursorBrush = SolidColor(Tv.Gold),
                     keyboardOptions = KeyboardOptions(keyboardType = keyboard),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -148,86 +274,90 @@ fun TvInput(
     }
 }
 
+/** Pole liczbowe ze stepperem − / + (cena i ilość w formularzu zlecenia). */
 @Composable
-fun TvTopBar(status: String, onRefresh: () -> Unit, onMenu: () -> Unit = {}) {
-    val label = when {
-        status.startsWith("ONLINE") -> "ONLINE"
-        status.startsWith("OFFLINE") -> "SYMULACJA"
-        status.startsWith("BŁĄD") -> "BŁĄD"
-        else -> "ŁĄCZENIE"
-    }
-    val dot = when (label) {
-        "ONLINE" -> Tv.Up
-        "BŁĄD" -> Tv.Down
-        else -> Tv.Blue
-    }
+fun TvStepper(value: String, onChange: (String) -> Unit, placeholder: String, onMinus: () -> Unit, onPlus: () -> Unit,
+              enabled: Boolean = true, suffix: String = "") {
     Row(
-        Modifier.fillMaxWidth().background(Tv.Bg).statusBarsPadding().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp)).background(Tv.Chip),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(Tv.Blue), contentAlignment = Alignment.Center) {
-            Text("V", color = Color.White, fontWeight = FontWeight.Black, fontSize = 18.sp)
+        Box(Modifier.width(34.dp).fillMaxHeight().clickable(enabled = enabled, onClick = onMinus), contentAlignment = Alignment.Center) {
+            Text("−", color = if (enabled) Color.White else Tv.Muted, fontSize = 18.sp)
         }
-        Text(
-            "VirtualExchange", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 10.dp).weight(1f), maxLines = 1,
-        )
-        Row(
-            Modifier.clip(RoundedCornerShape(14.dp)).background(Tv.Chip).padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
-            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (value.isEmpty()) Text(placeholder, color = Tv.Muted, fontSize = 13.sp, maxLines = 1)
+            BasicTextField(
+                value, onChange, enabled = enabled, singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+                cursorBrush = SolidColor(Tv.Gold),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-        IconButton(onClick = onMenu) { Icon(Icons.Outlined.Menu, contentDescription = "Menu", tint = Color.White) }
-        IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, contentDescription = "Odśwież", tint = Color.White) }
+        if (suffix.isNotEmpty()) Text(suffix, color = Tv.Muted, fontSize = 11.sp)
+        Box(Modifier.width(34.dp).fillMaxHeight().clickable(enabled = enabled, onClick = onPlus), contentAlignment = Alignment.Center) {
+            Text("+", color = if (enabled) Color.White else Tv.Muted, fontSize = 18.sp)
+        }
     }
 }
 
-/** Dolna nawigacja VirtualExchange: ciemny panel i wyraźny akcent aktywnej sekcji. */
+/** Górny pasek ekranu Start: profil, wyszukiwarka i stan połączenia. */
+@Composable
+fun TvTopBar(status: String, onRefresh: () -> Unit, onMenu: () -> Unit = {}, onSearch: () -> Unit = {}) {
+    val dot = when {
+        status.startsWith("ONLINE") -> Tv.Up
+        status.startsWith("BŁĄD") -> Tv.Down
+        status.startsWith("OFFLINE") -> Tv.Gold
+        else -> Tv.Muted
+    }
+    Row(
+        Modifier.fillMaxWidth().background(Tv.Bg).statusBarsPadding().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(Tv.Chip).clickable(onClick = onMenu),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("V", color = Tv.Gold, fontWeight = FontWeight.Black, fontSize = 16.sp)
+            Box(Modifier.align(Alignment.BottomEnd).size(10.dp).clip(CircleShape).background(Tv.Bg).padding(2.dp).clip(CircleShape).background(dot))
+        }
+        Row(
+            Modifier.padding(start = 10.dp).weight(1f).height(36.dp).clip(RoundedCornerShape(18.dp)).background(Tv.Chip)
+                .clickable(onClick = onSearch).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Search, null, tint = Tv.Muted, modifier = Modifier.size(18.dp))
+            Text("Szukaj: BTC, NRVA, FERR…", color = Tv.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp), maxLines = 1)
+        }
+        IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, contentDescription = "Odśwież", tint = Tv.Light) }
+        IconButton(onClick = onMenu) { Icon(Icons.Outlined.Settings, contentDescription = "Ustawienia", tint = Tv.Light) }
+    }
+}
+
+/** Dolna nawigacja: pięć sekcji jak w aplikacjach giełdowych. */
 @Composable
 fun TvBottomBar(tab: Int, onTab: (Int) -> Unit) {
     val items = listOf(
         "Start" to Icons.Outlined.Home,
-        "Rynek" to Icons.Outlined.FormatListBulleted,
-        "Wykres" to Icons.Outlined.ShowChart,
+        "Rynki" to Icons.Outlined.BarChart,
         "Handel" to Icons.Outlined.SwapHoriz,
+        "Firmy" to Icons.Outlined.Factory,
         "Portfel" to Icons.Outlined.AccountBalanceWallet,
-        "Spółki" to Icons.Outlined.Business,
     )
-    Column(Modifier.fillMaxWidth().background(Color(0xFF11151B)).navigationBarsPadding()) {
-        HorizontalDivider(color = Tv.Line)
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+    Column(Modifier.fillMaxWidth().background(Tv.Bar).navigationBarsPadding()) {
+        HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
             items.forEachIndexed { i, (label, icon) ->
                 val sel = tab == i
                 Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                        .background(if (sel) Color(0xFF17334B) else Color.Transparent)
-                        .clickable { onTab(i) }.padding(vertical = 6.dp),
+                    Modifier.weight(1f).clickable { onTab(i) }.padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(Modifier.size(width = 42.dp, height = 27.dp), contentAlignment = Alignment.Center) {
-                        Icon(
-                            icon, contentDescription = label,
-                            tint = if (sel) Tv.Blue else Tv.Muted,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    Text(
-                        label, color = if (sel) Color.White else Tv.Muted,
-                        fontSize = 10.sp,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                    if (sel) {
-                        Spacer(
-                            Modifier.padding(top = 3.dp).width(15.dp).height(2.dp)
-                                .clip(RoundedCornerShape(2.dp)).background(Tv.Blue)
-                        )
-                    }
+                    Icon(icon, contentDescription = label, tint = if (sel) Tv.Gold else Tv.Muted, modifier = Modifier.size(23.dp))
+                    Text(label, color = if (sel) Color.White else Tv.Muted, fontSize = 11.sp,
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.padding(top = 3.dp))
                 }
             }
         }

@@ -734,7 +734,7 @@ fun IntervalSheet(
     onRange: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color(0xFF1E1E1E)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Tv.Card) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp).padding(bottom = 28.dp),
