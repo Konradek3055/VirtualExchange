@@ -22,12 +22,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -163,46 +166,313 @@ private fun DrawScope.backdrop(t: Float, glow: Float) {
 }
 
 /**
- * Pierwsze uruchomienie: wykres buduje się ze świec, pojawia się znak i nazwa, potem trzy filary gry.
+ * Pierwsze uruchomienie: kilkuscenowe wprowadzenie (ok. 30 s, można przewijać dotknięciem):
+ * logo, żywa giełda, boty i nastroje, firmy z drzewami, kopalnia, start z kapitałem.
  */
 @Composable
 fun FirstLaunchIntro(onDone: () -> Unit) {
-    val t = rememberSeconds()
-    Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
+    var scene by remember { mutableIntStateOf(0) }
+    val count = 6
+    val durations = listOf(5.5f, 6f, 6f, 6.5f, 6f, 99f)
+    Box(
+        Modifier.fillMaxSize().background(Tv.Bg)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                if (scene < count - 1) scene++
+            }
+    ) {
+        androidx.compose.animation.Crossfade(scene, animationSpec = tween(450), label = "intro") { s ->
+            val t = rememberSeconds()
+            LaunchedEffect(t >= durations[s]) { if (t >= durations[s] && scene == s && s < count - 1) scene = s + 1 }
+            when (s) {
+                0 -> LogoScene(t)
+                1 -> MarketScene(t)
+                2 -> BotsScene(t)
+                3 -> CompanyScene(t)
+                4 -> MiningSceneIntro(t)
+                else -> StartScene(t, onDone)
+            }
+        }
+        // Kropki postępu i przyciski
+        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (i in 0 until count) {
+                Box(Modifier.size(if (i == scene) 22.dp else 7.dp, 7.dp).clip(RoundedCornerShape(4.dp))
+                    .background(if (i == scene) Tv.Gold else Tv.Line))
+            }
+        }
+        if (scene < count - 1) {
+            Text("Pomiń", color = Tv.Muted, fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 36.dp, end = 16.dp).clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDone).padding(horizontal = 10.dp, vertical = 6.dp))
+            Text("Dalej ›", color = Tv.Gold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp).clip(RoundedCornerShape(8.dp))
+                    .clickable { scene++ }.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun SceneText(t: Float, kicker: String, title: String, body: String, modifier: Modifier = Modifier) {
+    Column(modifier.padding(horizontal = 28.dp)) {
+        Text(kicker, color = Tv.Gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.alpha(phase(t, 0.1f, 0.5f)))
+        Text(title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 32.sp,
+            modifier = Modifier.padding(top = 6.dp).alpha(phase(t, 0.2f, 0.7f)).offset(y = (12 * (1 - easeOut(phase(t, 0.2f, 0.7f)))).dp))
+        Text(body, color = Tv.Light.copy(alpha = 0.8f), fontSize = 15.sp, lineHeight = 21.sp,
+            modifier = Modifier.padding(top = 10.dp).alpha(phase(t, 0.5f, 1.1f)))
+    }
+}
+
+@Composable
+private fun LogoScene(t: Float) {
+    Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
             backdrop(t, phase(t, 0.2f, 1.5f))
             val fade = 1f - 0.8f * phase(t, 2.2f, 3.2f)
             candleChart(phase(t, 0.1f, 2.4f), fade, size.height * 0.12f, size.height * 0.52f)
         }
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.weight(0.9f))
-            val logoIn = phase(t, 2.0f, 2.8f)
-            VeLogoMark(84.dp, phase(t, 2.3f, 3.1f), Modifier.scale(backOut(logoIn).coerceAtLeast(0f)).alpha(logoIn))
+        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            val logoIn = phase(t, 1.8f, 2.6f)
+            VeLogoMark(96.dp, phase(t, 2.1f, 2.9f), Modifier.scale(backOut(logoIn).coerceAtLeast(0f)).alpha(logoIn))
             Spacer(Modifier.height(18.dp))
-            Wordmark(t, 2.6f, 30)
-            Text("Wirtualna giełda, Twoje firmy i kopalnie kryptowalut", color = Tv.Muted, fontSize = 13.sp,
-                modifier = Modifier.padding(top = 6.dp).alpha(phase(t, 3.3f, 3.9f)))
-            Spacer(Modifier.height(30.dp))
-            Pillar(Icons.AutoMirrored.Outlined.ShowChart, "Żywy rynek", "Boty, księga zleceń i świece w czasie rzeczywistym", phase(t, 3.9f, 4.5f))
-            Pillar(Icons.Outlined.AccountTree, "Firmy z drzewami rozwoju", "Każda branża ma własne ulepszenia i zakłady", phase(t, 4.3f, 4.9f))
-            Pillar(Icons.Outlined.Memory, "Kopalnia krypto", "Karty graficzne, prąd i chłodzenie – liczy się wynik", phase(t, 4.7f, 5.3f))
+            Wordmark(t, 2.4f, 32)
+            Text("Wirtualna giełda, Twoje firmy i kopalnie kryptowalut", color = Tv.Muted, fontSize = 14.sp,
+                modifier = Modifier.padding(top = 8.dp).alpha(phase(t, 3.2f, 3.8f)))
+        }
+    }
+}
+
+/** Świece z błądzenia losowego (stałe ziarno, żeby film był zawsze taki sam). */
+private val DEMO_CANDLES: List<FloatArray> = run {
+    val r = java.util.Random(7)
+    var p = 100f
+    List(34) {
+        val o = p; val c = o + (r.nextGaussian().toFloat() * 2.2f + 0.35f)
+        val h = maxOf(o, c) + r.nextFloat() * 1.6f; val l = minOf(o, c) - r.nextFloat() * 1.6f
+        p = c; floatArrayOf(o, h, l, c)
+    }
+}
+
+@Composable
+private fun MarketScene(t: Float) {
+    Column(Modifier.fillMaxSize().padding(top = 90.dp)) {
+        SceneText(t, "Giełda na żywo", "Każda świeca to prawdziwe transakcje",
+            "Akcje, kryptowaluty i spółki graczy. Księga zleceń, wykresy jak w TradingView i boty, które handlują przez całą dobę.")
+        Canvas(Modifier.fillMaxWidth().height(300.dp).padding(horizontal = 20.dp, vertical = 24.dp)) {
+            val shown = (phase(t, 0.6f, 4.5f) * DEMO_CANDLES.size).toInt().coerceAtLeast(1)
+            val list = DEMO_CANDLES.take(shown).toMutableList()
+            // Ostatnia świeca „żyje”: zamknięcie drga jak przy napływie zleceń.
+            val lastC = list.last()
+            list[list.size - 1] = floatArrayOf(lastC[0], lastC[1], lastC[2], lastC[3] + sin(t * 9f) * 0.6f)
+            val chartW = size.width * 0.74f
+            val lo = DEMO_CANDLES.minOf { it[2] }; val hi = DEMO_CANDLES.maxOf { it[1] }
+            fun y(v: Float) = size.height - (v - lo) / (hi - lo) * size.height
+            val step = chartW / DEMO_CANDLES.size
+            for (g in 0..4) drawLine(Color(0xFF1A2027), Offset(0f, size.height * g / 4), Offset(chartW, size.height * g / 4), 1f)
+            list.forEachIndexed { i, c ->
+                val x = step * i + step / 2
+                val col = if (c[3] >= c[0]) Tv.Up else Tv.Down
+                drawLine(col, Offset(x, y(c[1])), Offset(x, y(c[2])), 1.5.dp.toPx())
+                val top = y(maxOf(c[0], c[3])); val bot = y(minOf(c[0], c[3]))
+                drawRect(col, Offset(x - step * 0.32f, top), Size(step * 0.64f, (bot - top).coerceAtLeast(2f)))
+            }
+            val last = list.last()[3]
+            drawLine(Tv.Gold.copy(alpha = 0.7f), Offset(0f, y(last)), Offset(chartW, y(last)), 1f,
+                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+            // Księga zleceń z prawej
+            val bx = chartW + 10.dp.toPx(); val bw = size.width - bx
+            for (i in 0 until 7) {
+                val wA = bw * (0.3f + 0.6f * (0.5f + 0.5f * sin(t * 2.1f + i * 1.7f)))
+                val wB = bw * (0.3f + 0.6f * (0.5f + 0.5f * sin(t * 1.7f + i * 2.3f)))
+                val h = size.height / 16f
+                drawRect(Tv.Down.copy(alpha = 0.35f), Offset(size.width - wA, size.height / 2 - (i + 1) * h * 1.05f), Size(wA, h * 0.85f))
+                drawRect(Tv.Up.copy(alpha = 0.35f), Offset(size.width - wB, size.height / 2 + i * h * 1.05f + h * 0.2f), Size(wB, h * 0.85f))
+            }
+        }
+        Row(Modifier.padding(horizontal = 28.dp).alpha(phase(t, 3.0f, 3.6f)), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("BTC" to "+2,4%", "NVDA" to "+1,1%", "VXC" to "−0,8%").forEach { (s, c) ->
+                Column(Modifier.clip(RoundedCornerShape(10.dp)).background(Tv.Card).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Text(s, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(c, color = if (c.startsWith("+")) Tv.Up else Tv.Down, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotsScene(t: Float) {
+    Column(Modifier.fillMaxSize().padding(top = 90.dp)) {
+        SceneText(t, "Rynek, który żyje", "Boty z charakterem i nastroje tłumu",
+            "Inwestor szuka okazji, wieloryb kupuje panikę, kwant czyta księgę zleceń. Gdy rośnie chciwość – tłum kupuje na fali.")
+        val mood = 50f + 38f * sin(t * 0.9f - 1.2f)
+        Canvas(Modifier.fillMaxWidth().height(150.dp).padding(top = 22.dp)) {
+            val stroke = 14.dp.toPx()
+            val d = minOf(size.width * 0.6f, size.height * 2f - stroke)
+            val tl = Offset((size.width - d) / 2, stroke / 2)
+            val segs = listOf(Tv.Down, Color(0xFFE8833A), Color(0xFF5E6673), Color(0xFF7BD88F), Tv.Up)
+            segs.forEachIndexed { i, c -> drawArc(c, 180f + i * 36f + 2f, 32f, false, tl, Size(d, d), style = Stroke(stroke)) }
+            val c = Offset(size.width / 2, tl.y + d / 2)
+            val ang = Math.toRadians(180.0 + mood / 100.0 * 180.0)
+            val r = d / 2 - stroke * 1.4f
+            drawLine(Color.White, c, Offset(c.x + (kotlin.math.cos(ang) * r).toFloat(), c.y + (sin(ang) * r).toFloat()), 4.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(Color.White, 6.dp.toPx(), c)
+        }
+        Text(when { mood < 30 -> "Strach"; mood < 45 -> "Ostrożność"; mood < 60 -> "Neutralnie"; mood < 75 -> "Chciwość"; else -> "Euforia" },
+            color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.align(Alignment.CenterHorizontally))
+        Spacer(Modifier.height(12.dp))
+        val bots = listOf(
+            Triple("Kuba", "Inwestor wartościowy", if (mood < 50) "kupuje tanio" else "czeka"),
+            Triple("Ola", "Momentum", if (sin(t * 0.9f - 1.2f) > 0) "jedzie z trendem" else "zamyka pozycję"),
+            Triple("Wieloryb", "Wieloryb krypto", if (mood < 30) "skupuje BTC!" else if (mood > 72) "sprzedaje szczyt" else "obserwuje"),
+            Triple("Marek", "Kwant", "czyta księgę"),
+        )
+        bots.forEachIndexed { i, (n, s, act) ->
+            val a = phase(t, 1.2f + i * 0.35f, 1.7f + i * 0.35f)
+            Row(Modifier.padding(horizontal = 24.dp, vertical = 4.dp).fillMaxWidth().alpha(a).offset(x = (30 * (1 - easeOut(a))).dp)
+                .clip(RoundedCornerShape(12.dp)).background(Tv.Card).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Gold.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.SmartToy, null, tint = Tv.Gold, modifier = Modifier.size(20.dp))
+                }
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(n, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(s, color = Tv.Muted, fontSize = 12.sp)
+                }
+                Text(act, color = Tv.Gold, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompanyScene(t: Float) {
+    Column(Modifier.fillMaxSize().padding(top = 90.dp)) {
+        SceneText(t, "Twoje firmy", "Buduj łańcuchy i rozwijaj drzewa",
+            "Załóż firmę, postaw zakłady, połącz je w łańcuch od surowca do sklepu. Każda branża ma własne drzewo ulepszeń.")
+        // Łańcuch produkcji: pole → przetwórnia → sklep, z płynącym towarem
+        Box(Modifier.fillMaxWidth().height(90.dp).padding(horizontal = 28.dp, vertical = 14.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val y = size.height / 2
+                drawLine(Tv.Line, Offset(30.dp.toPx(), y), Offset(size.width - 30.dp.toPx(), y), 3.dp.toPx())
+                for (k in 0 until 6) {
+                    val f = ((t * 0.45f + k / 6f) % 1f)
+                    val x = 30.dp.toPx() + f * (size.width - 60.dp.toPx())
+                    drawCircle(if (f < 0.5f) Color(0xFF0ECB81) else Tv.Gold, 5.dp.toPx(), Offset(x, y))
+                }
+            }
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                VeGlyph("🌾", Tv.Up, 52.dp, Modifier.background(Tv.Bg, RoundedCornerShape(14.dp)))
+                VeGlyph("🥫", Tv.Gold, 52.dp, Modifier.background(Tv.Bg, RoundedCornerShape(14.dp)))
+                VeGlyph("🏪", Tv.Blue, 52.dp, Modifier.background(Tv.Bg, RoundedCornerShape(14.dp)))
+            }
+        }
+        // Rosnące drzewo
+        Canvas(Modifier.fillMaxWidth().height(250.dp).padding(horizontal = 28.dp, vertical = 8.dp)) {
+            val cols = listOf(listOf(0.5f), listOf(0.15f, 0.5f, 0.85f), listOf(0.05f, 0.3f, 0.55f, 0.8f), listOf(0.35f, 0.75f))
+            val pts = cols.mapIndexed { ci, rows -> rows.map { r -> Offset(size.width * (0.08f + ci * 0.28f), size.height * r) } }
+            val links = listOf(0 to 0 to (1 to 0), 0 to 0 to (1 to 1), 0 to 0 to (1 to 2), 1 to 0 to (2 to 0), 1 to 1 to (2 to 1),
+                1 to 1 to (2 to 2), 1 to 2 to (2 to 3), 2 to 1 to (3 to 0), 2 to 2 to (3 to 0), 2 to 3 to (3 to 1))
+            links.forEach { (from, to) ->
+                val a = pts[from.first][from.second]; val b = pts[to.first][to.second]
+                val p = phase(t, 1.0f + to.first * 0.9f, 1.6f + to.first * 0.9f)
+                if (p > 0f) {
+                    val e = Offset(a.x + (b.x - a.x) * p, a.y + (b.y - a.y) * p)
+                    drawLine(Tv.Up.copy(alpha = 0.8f), a, e, 3.dp.toPx())
+                }
+            }
+            pts.forEachIndexed { ci, col ->
+                col.forEach { pt ->
+                    val p = phase(t, 0.8f + ci * 0.9f, 1.3f + ci * 0.9f)
+                    if (p <= 0f) return@forEach
+                    val r = 20.dp.toPx() * backOut(p).coerceAtLeast(0f)
+                    drawRoundRect(Tv.Card, Offset(pt.x - r, pt.y - r), Size(2 * r, 2 * r), CornerRadius(8.dp.toPx()))
+                    drawRoundRect(if (ci == cols.size - 1) Tv.Gold else Tv.Up, Offset(pt.x - r, pt.y - r), Size(2 * r, 2 * r),
+                        CornerRadius(8.dp.toPx()), style = Stroke(2.dp.toPx()))
+                    val fill = phase(t, 1.3f + ci * 0.9f, 2.6f + ci * 0.9f)
+                    drawRect(Tv.Gold, Offset(pt.x - r * 0.7f, pt.y + r * 0.45f), Size(r * 1.4f * fill, 3.dp.toPx()))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiningSceneIntro(t: Float) {
+    Column(Modifier.fillMaxSize().padding(top = 90.dp)) {
+        SceneText(t, "Kopalnia krypto", "Karty graficzne pracują na Ciebie",
+            "Kup ramy i karty, pilnuj prądu i temperatury, wybierz monetę i pulę. Wydobyte monety sprzedasz na giełdzie.")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (i in 0 until 3) {
+                val a = phase(t, 0.9f + i * 0.3f, 1.4f + i * 0.3f)
+                Column(Modifier.weight(1f).alpha(a).clip(RoundedCornerShape(12.dp)).background(Tv.Card).padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Canvas(Modifier.fillMaxWidth().height(46.dp)) {
+                        for (f in 0 until 2) {
+                            val c = Offset(size.width * (0.28f + f * 0.44f), size.height / 2)
+                            val r = minOf(size.height / 2, size.width * 0.2f)
+                            drawCircle(Color(0xFF0E1216), r, c)
+                            drawCircle(Tv.Gold.copy(alpha = 0.5f), r, c, style = Stroke(1.5f))
+                            for (b in 0 until 5) {
+                                val ang = t * 12f + b * 1.2566f + f
+                                drawLine(Tv.Gold, c, Offset(c.x + kotlin.math.cos(ang) * r * 0.82f, c.y + sin(ang) * r * 0.82f), r * 0.28f, cap = StrokeCap.Round)
+                            }
+                            drawCircle(Color(0xFF1E2329), r * 0.25f, c)
+                        }
+                    }
+                    Text(listOf("NX 3070", "NX 3080", "NX 4090")[i], color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(listOf("62 MH/s", "98 MH/s", "135 MH/s")[i], color = Tv.Up, fontSize = 11.sp)
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(170.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                for (k in 0 until 9) {
+                    val start = 1.6f + k * 0.45f
+                    val p = ((t - start) / 1.6f)
+                    if (p < 0f || p > 1f) continue
+                    val x = size.width * (0.2f + 0.6f * ((k * 37) % 10) / 10f)
+                    val yy = size.height * p
+                    val a = 1f - phase(p, 0.75f, 1f)
+                    drawCircle(Tv.Gold.copy(alpha = a), 13.dp.toPx(), Offset(x, yy))
+                    drawCircle(Color(0xFFB8860B).copy(alpha = a), 9.dp.toPx(), Offset(x, yy), style = Stroke(2f))
+                }
+            }
+            val mined = (phase(t, 1.6f, 5.8f) * 12.84).toFloat()
+            Column(Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Wydobyto", color = Tv.Muted, fontSize = 12.sp)
+                Text(String.format(java.util.Locale.US, "%.2f VXC", mined), color = Tv.Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("295 MH/s · 690 W · 71°C", color = Tv.Light, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartScene(t: Float, onDone: () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) { backdrop(t, 1f) }
+        Column(Modifier.fillMaxSize().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(1f))
-            val btn = phase(t, 5.4f, 6.0f)
+            VeLogoMark(84.dp, 1f, Modifier.scale(backOut(phase(t, 0f, 0.6f)).coerceAtLeast(0f)))
+            Text("Na start dostajesz", color = Tv.Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 24.dp).alpha(phase(t, 0.3f, 0.8f)))
+            val cash = (easeOut(phase(t, 0.5f, 2.0f)) * 10_000).toInt()
+            Text(String.format(java.util.Locale.US, "%,d USD", cash).replace(',', ' '), color = Color.White, fontSize = 40.sp,
+                fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+            Spacer(Modifier.height(24.dp))
+            Pillar(Icons.AutoMirrored.Outlined.ShowChart, "Kup pierwsze akcje", "Zakładka Handel – zlecenie rynkowe albo z limitem", phase(t, 1.6f, 2.1f))
+            Pillar(Icons.Outlined.AccountTree, "Załóż firmę", "Rejestracja, zakłady i drzewo rozwoju", phase(t, 1.9f, 2.4f))
+            Pillar(Icons.Outlined.Memory, "Postaw koparkę", "Garaż i pierwsza karta graficzna", phase(t, 2.2f, 2.7f))
+            Spacer(Modifier.weight(1f))
+            val btn = phase(t, 2.6f, 3.1f)
             val pulse = 1f + 0.03f * sin(t * 4f) * btn
             Box(
-                Modifier.fillMaxWidth().height(52.dp).scale(pulse).alpha(btn).clip(RoundedCornerShape(14.dp))
+                Modifier.fillMaxWidth().height(54.dp).scale(pulse).alpha(btn).clip(RoundedCornerShape(14.dp))
                     .background(Brush.horizontalGradient(listOf(Color(0xFFFFD54A), Tv.Gold)))
                     .clickable(enabled = btn > 0.5f, onClick = onDone),
                 contentAlignment = Alignment.Center,
-            ) { Text("Zaczynamy", color = Color(0xFF14171C), fontSize = 16.sp, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.height(36.dp))
+            ) { Text("Zaczynamy", color = Color(0xFF14171C), fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(54.dp))
         }
-        Text("Pomiń", color = Tv.Muted, fontSize = 13.sp,
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 36.dp, end = 16.dp).clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onDone).padding(horizontal = 10.dp, vertical = 6.dp))
     }
 }
 

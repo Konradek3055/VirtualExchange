@@ -135,13 +135,24 @@ class ScreenShots {
         repeat(15) { tick() }
     }) { ProductionScreen(s, company, 1) {} } }
 
-    @Test fun introFirst() { shot("11-intro-pierwsze", settleMs = 6800) { pl.virtualexchange.ui.FirstLaunchIntro {} } }
+    @Test fun introFirst() { shot("11-intro-1-logo", settleMs = 2900) { pl.virtualexchange.ui.FirstLaunchIntro {} } }
+
+    private fun introScene(name: String, nexts: Int) = shot(name, settleMs = 400, before = {
+        repeat(nexts) { rule.onNodeWithText("Dalej ›").performClick(); repeat(4) { tick() } }
+        repeat(30) { tick() }
+    }) { pl.virtualexchange.ui.FirstLaunchIntro {} }
+
+    @Test fun introMarket() = introScene("11-intro-2-gielda", 1)
+    @Test fun introBots() = introScene("11-intro-3-boty", 2)
+    @Test fun introCompany() = introScene("11-intro-4-firmy", 3)
+    @Test fun introMining() = introScene("11-intro-5-kopalnia", 4)
+    @Test fun introStart() = introScene("11-intro-6-start", 5)
 
     @Test fun introQuick() { shot("12-intro-krotkie", settleMs = 640) { pl.virtualexchange.ui.QuickSplash(holdForPreview = true) {} } }
 
-    @Test fun arcadeDemo() { shot("13-gpu-demo", settleMs = 800, before = {
-        rule.onNodeWithText("Demo graficzne").performClick()
-        repeat(75) { tick() }
+    @Test fun arcadeDemo() { shot("13-gpu-breaker", settleMs = 800, before = {
+        rule.onNodeWithText("Bear Breaker").performClick()
+        repeat(10) { tick() }
     }) { pl.virtualexchange.ui.GpuArcade(listOf("NX 3070", "NX 3070", "NX 4090"), 321.0, 790.0) {} } }
 
     @Test fun arcadeGame() { shot("14-gpu-gra", settleMs = 800, before = {

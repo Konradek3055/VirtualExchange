@@ -10,7 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +28,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
@@ -238,6 +247,11 @@ fun ProductionScreen(store: Store, key: String, startTab: Int = 0, onBack: () ->
                             .clickable { act("layout", JSONObject(), "Ułożono sieć od surowców do sklepów."); camera.fitted = false }
                             .padding(horizontal = 10.dp, vertical = 8.dp))
                 }
+                if (connectFrom == null && selected == null && data.nodes.isNotEmpty()) {
+                    Text("Przesuwaj palcem · przytrzymaj zakład, by go przenieść", color = Tv.Muted, fontSize = 11.sp,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).widthIn(max = 200.dp)
+                            .clip(RoundedCornerShape(6.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(8.dp))
+                }
                 if (connectFrom != null) {
                     Text("Dotknij zakładu docelowego, żeby połączyć. Dotknij portu ponownie, aby anulować.",
                         color = Tv.Gold, fontSize = 12.sp, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
@@ -303,7 +317,7 @@ private fun StatChip(label: String, value: String, color: Color, modifier: Modif
     }
 }
 
-/** Wspólne sterowanie widokiem grafu: przesuwanie jednym palcem, przybliżanie dwoma. */
+/** Wspólne sterowanie widokiem grafu: przesuwanie jednym palcem (z bezwładnością), przybliżanie dwoma. */
 private class GraphCamera {
     var pan by mutableStateOf(Offset(0f, 0f))
     var scale by mutableFloatStateOf(1f)
@@ -311,10 +325,15 @@ private class GraphCamera {
     var viewW by mutableFloatStateOf(0f)
     var viewH by mutableFloatStateOf(0f)
     var fitted by mutableStateOf(false)
+    /** Granice treści w px przy skali 1 (żeby nie dało się „zgubić” grafu). */
+    var bounds: androidx.compose.ui.geometry.Rect? = null
+    private var lastFit: FloatArray? = null
 
     /** Ustawia kamerę tak, żeby prostokąt [minX..maxX]×[minY..maxY] (dp) zmieścił się w oknie. */
     fun fit(minX: Float, minY: Float, maxX: Float, maxY: Float, density: Float, minScale: Float = 0.45f, maxScale: Float = 1f) {
         if (viewW <= 0f || viewH <= 0f) return
+        lastFit = floatArrayOf(minX, minY, maxX, maxY, density, minScale, maxScale)
+        if (bounds == null) bounds = androidx.compose.ui.geometry.Rect(minX * density, minY * density, maxX * density, maxY * density)
         val w = (maxX - minX + 48f) * density
         val h = (maxY - minY + 48f) * density
         val s = minOf(viewW / w, viewH / h).coerceIn(minScale, maxScale)
@@ -325,6 +344,35 @@ private class GraphCamera {
         )
         fitted = true
     }
+
+    fun refit() { lastFit?.let { f -> fit(f[0], f[1], f[2], f[3], f[4], f[5], f[6]) } }
+
+    /** Przybliżenie wokół punktu (np. środka ekranu albo palców). */
+    fun zoomAround(point: Offset, factor: Float) {
+        val old = scale
+        val next = (old * factor).coerceIn(0.3f, 2.4f)
+        pan = (pan - point) * (next / old) + point
+        scale = next
+        clamp()
+    }
+
+    fun moveBy(delta: Offset) { pan += delta; clamp() }
+
+    /** Co najmniej ćwierć ekranu zostaje zajęta przez graf – nie da się odjechać w pustkę. */
+    fun clamp() {
+        val b = bounds ?: return
+        if (viewW <= 0f) return
+        val marginX = viewW * 0.25f
+        val marginY = viewH * 0.25f
+        val minPx = viewW - marginX - b.right * scale
+        val maxPx = marginX - b.left * scale
+        val minPy = viewH - marginY - b.bottom * scale
+        val maxPy = marginY - b.top * scale
+        pan = Offset(
+            if (minPx <= maxPx) pan.x.coerceIn(minPx, maxPx) else (minPx + maxPx) / 2f,
+            if (minPy <= maxPy) pan.y.coerceIn(minPy, maxPy) else (minPy + maxPy) / 2f,
+        )
+    }
 }
 
 @Composable
@@ -332,10 +380,13 @@ private fun CameraButtons(camera: GraphCamera, modifier: Modifier, extra: @Compo
     Column(modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         extra()
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("−" to 0.8f, "+" to 1.25f).forEach { (label, k) ->
+            listOf("⤢" to 0f, "−" to 0.8f, "+" to 1.25f).forEach { (label, k) ->
                 Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(Tv.Chip.copy(alpha = 0.92f))
-                        .clickable { camera.scale = (camera.scale * k).coerceIn(0.35f, 2.2f) },
+                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Chip.copy(alpha = 0.92f))
+                        .clickable {
+                            if (k == 0f) camera.refit()
+                            else camera.zoomAround(Offset(camera.viewW / 2f, camera.viewH / 2f), k)
+                        },
                     contentAlignment = Alignment.Center,
                 ) { Text(label, color = Color.White, fontSize = 18.sp) }
             }
@@ -351,13 +402,54 @@ private fun GraphViewport(camera: GraphCamera, modifier: Modifier, content: @Com
             .clipToBounds()
             .onSizeChanged { camera.viewW = it.width.toFloat(); camera.viewH = it.height.toFloat() }
             .background(Color(0xFF0E1216))
-            .pointerInput(Unit) {
-                detectTransformGestures { centroid, panDelta, zoom, _ ->
-                    val old = camera.scale
-                    val next = (old * zoom).coerceIn(0.35f, 2.2f)
-                    // Przybliżanie wokół punktu między palcami.
-                    camera.pan = (camera.pan - centroid) * (next / old) + centroid + panDelta
-                    camera.scale = next
+            .pointerInput(camera) {
+                // Własny detektor: przesuwanie i szczypanie, a po puszczeniu palca bezwładność.
+                // Gdy przeciąganie przejmie kafelek (np. przesuwanie zakładu), kamera ustępuje.
+                val tracker = VelocityTracker()
+                coroutineScope {
+                    var fling: Job? = null
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        fling?.cancel()
+                        tracker.resetTracking()
+                        tracker.addPosition(down.uptimeMillis, down.position)
+                        var moving = false
+                        var travelled = 0f
+                        var multi = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.none { it.pressed }) break
+                            if (!moving && event.changes.any { it.isConsumed }) return@awaitEachGesture
+                            val pressed = event.changes.count { it.pressed }
+                            if (pressed > 1) multi = true
+                            val panDelta = event.calculatePan()
+                            val zoom = event.calculateZoom()
+                            if (!moving) {
+                                travelled += panDelta.getDistance()
+                                if (travelled > viewConfiguration.touchSlop || kotlin.math.abs(zoom - 1f) > 0.02f) moving = true
+                            }
+                            if (moving) {
+                                if (zoom != 1f) camera.zoomAround(event.calculateCentroid(useCurrent = true), zoom)
+                                camera.moveBy(panDelta)
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                            event.changes.firstOrNull { it.pressed }?.let { tracker.addPosition(it.uptimeMillis, it.position) }
+                        }
+                        if (moving && !multi) {
+                            val v = tracker.calculateVelocity()
+                            var vel = Offset(v.x, v.y)
+                            if (vel.getDistance() > 300f) fling = launch {
+                                var last = withFrameNanos { it }
+                                while (vel.getDistance() > 40f) {
+                                    withFrameNanos { now ->
+                                        val dt = (now - last) / 1e9f; last = now
+                                        camera.moveBy(vel * dt)
+                                        vel *= kotlin.math.exp(-5f * dt)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
     ) {
@@ -415,6 +507,13 @@ private fun GraphCanvas(
             camera.fit(xs.min(), ys.min(), xs.max() + NODE_W.value, ys.max() + NODE_H.value, density.density)
         }
     }
+    // Granice przesuwania obejmują wszystkie zakłady (także dopiero co zbudowane).
+    if (data.nodes.isNotEmpty()) {
+        val xs = data.nodes.map { posDp(it).x }
+        val ys = data.nodes.map { posDp(it).y }
+        val d = density.density
+        camera.bounds = androidx.compose.ui.geometry.Rect(xs.min() * d, ys.min() * d, (xs.max() + NODE_W.value) * d, (ys.max() + NODE_H.value) * d)
+    }
 
     GraphViewport(camera, modifier) {
         Canvas(Modifier.fillMaxSize()) {
@@ -468,7 +567,7 @@ private fun GraphCanvas(
                     .background(Tv.Card)
                     .border(if (selected == id) 2.dp else 1.5.dp, borderColor, RoundedCornerShape(12.dp))
                     .pointerInput(id) {
-                        detectDragGestures(
+                        detectDragGesturesAfterLongPress(
                             onDragEnd = { dragPos[id]?.let { end -> onMoved(id, end.x.toDouble(), end.y.toDouble()) } },
                         ) { change, drag ->
                             change.consume()
@@ -574,6 +673,12 @@ private fun TechTreeView(store: Store, key: String, onChanged: () -> Unit) {
             val cols = minOf(nodes.maxOf { it.optInt("col") }, 2)
             camera.fit(0f, 0f, 20f + cols * TECH_DX + TECH_W.value, 20f + maxRow * TECH_DY + TECH_H.value, dens, minScale = 0.45f, maxScale = 0.9f)
         }
+    }
+    if (nodes.isNotEmpty()) {
+        // Start pokazuje pierwsze kolumny, ale przesunąć można się do samego końca drzewa.
+        val maxCol = nodes.maxOf { it.optInt("col") }
+        val maxRow = nodes.maxOf { it.optInt("row") }
+        camera.bounds = androidx.compose.ui.geometry.Rect(0f, 0f, (40f + maxCol * TECH_DX + TECH_W.value) * dens, (40f + maxRow * TECH_DY + TECH_H.value) * dens)
     }
 
     fun research(id: String, speedup: Boolean = false) {

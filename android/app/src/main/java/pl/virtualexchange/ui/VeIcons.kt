@@ -72,7 +72,71 @@ object VeIcons {
         "🔒" to Icons.Outlined.Lock,
     )
 
-    fun of(key: String?): ImageVector = map[key?.trim()?.removeSuffix("️")] ?: Icons.Outlined.Category
+    /** Nazwy ikon Material używane wprost w drzewach rozwoju. */
+    private val named: Map<String, ImageVector> = mapOf(
+        "Campaign" to Icons.Outlined.Campaign,
+        "Gavel" to Icons.Outlined.Gavel,
+        "Speed" to Icons.Outlined.Speed,
+        "LocalShipping" to Icons.Outlined.LocalShipping,
+        "QueryStats" to Icons.Outlined.QueryStats,
+        "Science" to Icons.Outlined.Science,
+        "Inventory" to Icons.Outlined.Inventory,
+        "WorkspacePremium" to Icons.Outlined.WorkspacePremium,
+        "School" to Icons.Outlined.School,
+        "Policy" to Icons.Outlined.Policy,
+        "SmartToy" to Icons.Outlined.SmartToy,
+        "Eco" to Icons.Outlined.Eco,
+        "AccountBalance" to Icons.Outlined.AccountBalance,
+        "Public" to Icons.Outlined.Public,
+        "Water" to Icons.Outlined.Water,
+        "Grass" to Icons.Outlined.Grass,
+        "Park" to Icons.Outlined.Park,
+        "HealthAndSafety" to Icons.Outlined.HealthAndSafety,
+        "Satellite" to Icons.Outlined.Satellite,
+        "Recycling" to Icons.Outlined.Recycling,
+        "Flight" to Icons.Outlined.Flight,
+        "Warehouse" to Icons.Outlined.Warehouse,
+        "Storefront" to Icons.Outlined.Storefront,
+        "Agriculture" to Icons.Outlined.Agriculture,
+        "EmojiEvents" to Icons.Outlined.EmojiEvents,
+        "Landscape" to Icons.Outlined.Landscape,
+        "Terrain" to Icons.Outlined.Terrain,
+        "Diamond" to Icons.Outlined.Diamond,
+        "Train" to Icons.Outlined.Train,
+        "GasMeter" to Icons.Outlined.GasMeter,
+        "ElectricalServices" to Icons.Outlined.ElectricalServices,
+        "PrecisionManufacturing" to Icons.Outlined.PrecisionManufacturing,
+        "Hub" to Icons.Outlined.Hub,
+        "Factory" to Icons.Outlined.Factory,
+        "Terminal" to Icons.Outlined.Terminal,
+        "Cloud" to Icons.Outlined.Cloud,
+        "Security" to Icons.Outlined.Security,
+        "SolarPower" to Icons.Outlined.SolarPower,
+        "Token" to Icons.Outlined.Token,
+        "Devices" to Icons.Outlined.Devices,
+        "Psychology" to Icons.Outlined.Psychology,
+        "DeveloperBoard" to Icons.Outlined.DeveloperBoard,
+        "Language" to Icons.Outlined.Language,
+        "Brush" to Icons.Outlined.Brush,
+        "Autorenew" to Icons.Outlined.Autorenew,
+        "Wifi" to Icons.Outlined.Wifi,
+        "Favorite" to Icons.Outlined.Favorite,
+        "SupportAgent" to Icons.Outlined.SupportAgent,
+        "Groups" to Icons.Outlined.Groups,
+        "Dns" to Icons.Outlined.Dns,
+        "Apartment" to Icons.Outlined.Apartment,
+        "DeliveryDining" to Icons.Outlined.DeliveryDining,
+        "Paid" to Icons.Outlined.Paid,
+        "BusinessCenter" to Icons.Outlined.BusinessCenter,
+        "Apps" to Icons.Outlined.Apps,
+        "₿" to Icons.Outlined.CurrencyBitcoin,
+        "▦" to Icons.Outlined.Memory,
+    )
+
+    fun of(key: String?): ImageVector {
+        val k = key?.trim()?.removeSuffix("\uFE0F") ?: return Icons.Outlined.Category
+        return map[k] ?: named[k] ?: Icons.Outlined.Category
+    }
 }
 
 /** Ikona w zaokrąglonym kafelku z delikatnym tłem w kolorze akcentu. */
