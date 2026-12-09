@@ -255,3 +255,51 @@ def test_hidden_profile_hides_rank(client):
     p = _reg(client, "SkrytyRank")
     client.post("/auth/privacy", json={"hide_portfolio": True}, headers={"X-API-Key": p["api_key"]})
     assert client.get("/profile/SkrytyRank").json()["rank"] is None
+
+
+def _reset(client, ho, player_id):
+    r = client.post(f"/admin/players/{player_id}/reset_password", json={}, headers=ho)
+    assert r.status_code == 200, r.text
+    assert r.json()["reset_valid_hours"] == 24
+    return r.json()["reset_code"]
+
+
+def test_reset_code_expires_after_24h(client, monkeypatch):
+    import time as _time
+    owner = _owner(client)
+    ho = {"X-API-Key": owner["api_key"]}
+    p = _reg(client, "Spozniony")
+    code = _reset(client, ho, p["id"])
+    login = client.post("/auth/login", json={"username": "Spozniony", "password": code}).json()
+    hp = {"X-API-Key": login["api_key"]}
+    real = _time.time
+    monkeypatch.setattr(_time, "time", lambda: real() + 24 * 3600 + 5)
+    # Po 24 h nie działa ani kod, ani wydany do niego klucz, ani zmiana hasła.
+    assert client.post("/auth/login", json={"username": "Spozniony", "password": code}).status_code == 401
+    assert client.get("/me", headers=hp).status_code == 401
+    assert client.post("/auth/password", json={"old_password": code, "password": "mojeNowe99"}, headers=hp).status_code == 401
+    monkeypatch.setattr(_time, "time", real)
+    # Właściciel wydaje nowy kod – ten działa.
+    code2 = _reset(client, ho, p["id"])
+    assert client.post("/auth/login", json={"username": "Spozniony", "password": code2}).status_code == 200
+
+
+def test_new_reset_code_invalidates_previous_and_code_is_single_use(client):
+    owner = _owner(client)
+    ho = {"X-API-Key": owner["api_key"]}
+    p = _reg(client, "Dwukrotny")
+    first = _reset(client, ho, p["id"])
+    second = _reset(client, ho, p["id"])
+    assert client.post("/auth/login", json={"username": "Dwukrotny", "password": first}).status_code == 401
+    login = client.post("/auth/login", json={"username": "Dwukrotny", "password": second}).json()
+    hp = {"X-API-Key": login["api_key"]}
+    new = client.post("/auth/password", json={"old_password": second, "password": "mojeNowe99"}, headers=hp)
+    assert new.status_code == 200
+    # Po zmianie hasła kod jest bezużyteczny, a stary klucz z logowania kodem też.
+    assert client.post("/auth/login", json={"username": "Dwukrotny", "password": second}).status_code == 401
+    assert client.get("/me", headers=hp).status_code == 401
+    ok = client.post("/auth/login", json={"username": "Dwukrotny", "password": "mojeNowe99"}).json()
+    assert ok["must_change_password"] is False
+    from app.db import connect
+    with connect() as db:
+        assert db.execute("SELECT reset_expires FROM accounts WHERE id=?", (p["id"],)).fetchone()[0] == 0

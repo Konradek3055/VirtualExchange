@@ -18,6 +18,12 @@ def connect():
     return db
 
 def init_db():
+    # WAL: odczyty (aplikacja, panel) nie czekają na zapisy pętli tła i odwrotnie.
+    with connect() as db:
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            pass
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS accounts(

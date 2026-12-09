@@ -116,7 +116,7 @@ async function act(id, op, body) { try { await api("POST", `admin/players/${id}/
 function grant(id) { const a = prompt("Kwota (ujemna odejmuje), np. 5000 albo 2 BTC:", "5000"); if (!a) return; const [amount, symbol] = a.trim().split(/\s+/); act(id, "grant", { amount, symbol: symbol || "USD" }); }
 async function resetpw(id) {
   if (!confirm("Wygenerować jednorazowy kod? Gracz zostanie wylogowany i przy logowaniu musi ustawić własne hasło.")) return;
-  try { const r = await api("POST", `admin/players/${id}/reset_password`, {}); prompt("Przekaż graczowi " + r.reset_for + " ten kod (pokazany tylko raz):", r.reset_code); load(); } catch (e) { toast(e.message); }
+  try { const r = await api("POST", `admin/players/${id}/reset_password`, {}); prompt("Przekaż graczowi " + r.reset_for + " ten kod (pokazany tylko raz, ważny " + (r.reset_valid_hours || 24) + " h):", r.reset_code); load(); } catch (e) { toast(e.message); }
 }
 function delacc(id, name) { if (prompt(`Usunięcie konta ${name} jest nieodwracalne (historia giełdy zostaje anonimowo). Wpisz nazwę gracza:`) === name) act(id, "delete", {}); }
 async function delmsg(id) { try { await api("DELETE", "admin/chat/" + id); load(); } catch (e) { toast(e.message); } }

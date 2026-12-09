@@ -161,7 +161,7 @@ fun AdminScreen(store: Store) {
                             Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 SmallButton("Wymuś reset hasła") {
                                     act("admin/players/$id/reset_password", JSONObject(), "Wygenerowano kod resetu") { r ->
-                                        resetCode = "Kod dla ${r.optString("reset_for")}: ${r.optString("reset_code")} (pokazany raz – dotknij, by ukryć)"
+                                        resetCode = "Kod dla ${r.optString("reset_for")}: ${r.optString("reset_code")} (ważny ${r.optInt("reset_valid_hours", 24)} h, pokazany raz – dotknij, by ukryć)"
                                     }
                                 }
                                 SmallButton(if (deleteFor == id) "Na pewno usunąć?" else "Usuń konto", Tv.Down, filled = deleteFor == id) {

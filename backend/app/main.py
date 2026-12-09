@@ -15,6 +15,7 @@ from fastapi import Request, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
+import logging
 import json
 from contextlib import asynccontextmanager
 import calendar
@@ -48,6 +49,7 @@ app = FastAPI(title="VirtualExchange API",version="1.1",lifespan=lifespan)
 app.include_router(economy_router)
 app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["*"],allow_headers=["*"])
 sockets = {}
+log = logging.getLogger("virtualexchange.api")
 
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
@@ -64,9 +66,11 @@ def account_from_key(key, allow_password_change: bool = False):
     if not key:
         raise HTTPException(401,"Zaloguj się (brak klucza API)")
     with connect() as db:
-        row = db.execute("SELECT id,username,role,banned,muted_until,must_change_password FROM accounts WHERE api_key=?",(key,)).fetchone()
+        row = db.execute("SELECT id,username,role,banned,muted_until,must_change_password,reset_expires FROM accounts WHERE api_key=?",(key,)).fetchone()
     if row is None:
         raise HTTPException(401,"Nieprawidłowy klucz API – zaloguj się ponownie")
+    if social.reset_expired(row):
+        raise HTTPException(401,"Kod resetu hasła wygasł – poproś właściciela serwera o nowy")
     account = dict(row)
     if account["banned"]:
         raise HTTPException(403,"Konto zablokowane przez administratora")
@@ -470,15 +474,26 @@ def server_info():
 def market_sentiment():
     return market_bots.crypto_sentiment()
 
+WS_SEND_TIMEOUT = 2.0
+
+async def _send_or_drop(target, ws, payload):
+    """Wysyła powiadomienie; martwe lub zawieszone gniazdo (np. telefon zamknął aplikację
+    bez rozłączenia) jest usuwane, żeby nie blokowało botów ani zleceń."""
+    try:
+        await asyncio.wait_for(ws.send_json(payload), WS_SEND_TIMEOUT)
+    except Exception:
+        sockets.get(target, set()).discard(ws)
+        try:
+            await asyncio.wait_for(ws.close(), 1.0)
+        except Exception:
+            pass
+
 async def notify(symbol):
     symbol = symbol.upper()
     payload = {"type":"update","symbol":symbol}
-    for target in (symbol, "*"):
-        for ws in list(sockets.get(target,set())):
-            try:
-                await ws.send_json(payload)
-            except Exception:
-                sockets[target].discard(ws)
+    jobs = [_send_or_drop(target, ws, payload) for target in (symbol, "*") for ws in list(sockets.get(target,set()))]
+    if jobs:
+        await asyncio.gather(*jobs)
 
 async def notify_many(symbols):
     for sym in symbols:
@@ -564,25 +579,24 @@ def candles(symbol:str,limit:int=100,interval:str="1m"):
             c["volume"] += q
     return list(result.values())[-limit:]
 
-@app.websocket("/ws/market")
-async def global_market_ws(ws:WebSocket):
+async def _serve_socket(ws: WebSocket, key: str):
     await ws.accept()
-    sockets.setdefault("*",set()).add(ws)
+    sockets.setdefault(key,set()).add(ws)
     try:
-        await ws.send_json({"type":"connected","symbol":"*"})
+        await ws.send_json({"type":"connected","symbol":key})
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:
-        sockets.get("*",set()).discard(ws)
+        pass
+    except Exception:
+        log.debug("WebSocket %s closed with error", key, exc_info=True)
+    finally:
+        sockets.get(key,set()).discard(ws)
+
+@app.websocket("/ws/market")
+async def global_market_ws(ws:WebSocket):
+    await _serve_socket(ws, "*")
 
 @app.websocket("/ws/{symbol}")
 async def market_ws(ws:WebSocket,symbol:str):
-    symbol = symbol.upper()
-    await ws.accept()
-    sockets.setdefault(symbol,set()).add(ws)
-    try:
-        await ws.send_json({"type":"connected","symbol":symbol})
-        while True:
-            await ws.receive_text()
-    except WebSocketDisconnect:
-        sockets.get(symbol,set()).discard(ws)
+    await _serve_socket(ws, symbol.upper()[:24])

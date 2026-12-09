@@ -33,18 +33,46 @@ Write-Host ""
 Write-Host "====================================================" -ForegroundColor Green
 Write-Host "  VirtualExchange Local Server (Live Bots + Economy)" -ForegroundColor Green
 Write-Host "====================================================" -ForegroundColor Green
-Write-Host "  Emulator Android : http://10.0.2" -ForegroundColor Yellow
+Write-Host "  Emulator Android : http://10.0.2.2:8000/" -ForegroundColor Yellow
 if ($lanIp) {
     Write-Host "  Telefon (Wi-Fi)  : http://$lanIp`:8000/" -ForegroundColor Yellow
 }
 if ($tailscaleIp) {
     Write-Host "  Tailscale (VPN)  : http://$tailscaleIp`:8000/" -ForegroundColor Magenta
 }
-Write-Host "  API Docs         : http://127.0.0" -ForegroundColor Cyan
+Write-Host "  API Docs         : http://127.0.0.1:8000/docs" -ForegroundColor Cyan
 Write-Host "  Panel admina     : http://localhost:8000/admin/panel" -ForegroundColor Cyan
 Write-Host "  Role na serwerze : .venv\Scripts\python.exe -m app.manage list" -ForegroundColor Gray
 Write-Host "====================================================" -ForegroundColor Green
 Write-Host ""
 
-& ".venv\Scripts\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+# Kliknięcie w okno konsoli (tryb QuickEdit) wstrzymuje proces – wtedy serwer „staje”, dopóki nie wciśniesz Enter.
+# Wyłączamy QuickEdit i usypianie komputera na czas pracy serwera.
+try {
+    Add-Type -Namespace VeWin -Name Native -MemberDefinition @"
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int h);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);
+[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);
+"@
+    $hIn = [VeWin.Native]::GetStdHandle(-10)
+    $mode = 0
+    if ([VeWin.Native]::GetConsoleMode($hIn, [ref]$mode)) {
+        # ENABLE_EXTENDED_FLAGS (0x80) bez ENABLE_QUICK_EDIT_MODE (0x40)
+        [void][VeWin.Native]::SetConsoleMode($hIn, ($mode -band (-bnot 0x40)) -bor 0x80)
+    }
+    # ES_CONTINUOUS | ES_SYSTEM_REQUIRED: komputer nie zaśnie, ekran może się wyłączyć.
+    [void][VeWin.Native]::SetThreadExecutionState([uint32]"0x80000001")
+} catch {
+    Write-Host "  (Nie udało się wyłączyć QuickEdit/uśpienia: $($_.Exception.Message))" -ForegroundColor DarkGray
+}
+
+# Serwer działa niezależnie od telefonu. Gdyby proces padł, uruchamiamy go ponownie (Ctrl+C kończy na dobre).
+while ($true) {
+    & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-ping-interval 20 --ws-ping-timeout 20 --timeout-keep-alive 30
+    $code = $LASTEXITCODE
+    if ($code -eq 0) { break }
+    Write-Host "[VirtualExchange] Serwer zatrzymał się (kod $code) – restart za 3 s. Ctrl+C, aby zakończyć." -ForegroundColor Red
+    Start-Sleep -Seconds 3
+}
 

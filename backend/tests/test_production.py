@@ -331,3 +331,149 @@ def test_huge_ids_are_not_500(client):
                                                        "side": "buy", "qty": 1, "price": "1", "hours": 1}, headers=h)
     assert r.status_code in (400, 404)
     assert client.get("/companies/BIZ-99999999999999999999999/development", headers=h).status_code in (403, 404)
+
+
+def _state(key):
+    cid = int(key.split("-")[1])
+    with connect() as db:
+        return json.loads(db.execute("SELECT state FROM player_companies WHERE id=?", (cid,)).fetchone()["state"])
+
+
+def _patch(key, **fields):
+    cid = int(key.split("-")[1])
+    with transaction() as db:
+        st = json.loads(db.execute("SELECT state FROM player_companies WHERE id=?", (cid,)).fetchone()["state"])
+        st.update(fields)
+        db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), cid))
+
+
+def _contract(client, plant, hp, farm, hf, qty=10, hours=5):
+    price = client.get("/market/commodities").json()["grain"]["price"]
+    c = client.post(f"/companies/{plant}/contracts", json={"partner": farm, "good": "grain", "side": "buy",
+                                                          "qty": qty, "price": price, "hours": hours}, headers=hp).json()["contracts"][0]
+    if c["status"] == "pending":
+        assert client.post(f"/companies/{farm}/contracts/{c['id']}/accept", headers=hf).status_code == 200
+    return c["id"]
+
+
+def _contract_row(cid):
+    with connect() as db:
+        return dict(db.execute("SELECT * FROM company_contracts WHERE id=?", (cid,)).fetchone())
+
+
+def test_deleted_owner_private_company_is_liquidated_once(client):
+    pf, hf = _player(client, "Odchodzacy", usd="200000")
+    farm = _producer(client, hf, "farm", 6)
+    pp, hp = _player(client, "Kontrahent", usd="200000")
+    plant = _producer(client, hp, "food_plant", 9)
+    contract = _contract(client, plant, hp, farm, hf)
+    production.economy_hour()
+    cash = D(_state(farm)["cash"])
+    assert cash > 0
+    plant_cash = D(client.get(f"/companies/{plant}/development", headers=hp).json()["cash"])
+    hh = get_balance_households()
+    r = client.post("/auth/delete", json={"password": "sekret123", "confirm": "USUŃ"}, headers=hf)
+    assert r.status_code == 200, r.text
+    st = _state(farm)
+    assert st["stage"] == "LIQUIDATED" and st["cash"] == "0" and st["previous_stage"] == "OPERATING"
+    assert get_balance_households() == hh + cash                              # gotówka wraca do gospodarki
+    row = _contract_row(contract)
+    assert row["status"] == "terminated" and D(row["penalties"]) == 0         # bez kar dla niewinnej strony
+    assert D(client.get(f"/companies/{plant}/development", headers=hp).json()["cash"]) == plant_cash
+    notes = client.get("/notifications", headers=hp).json()
+    assert any("bez kar" in str(n) for n in (notes.get("items", notes) if isinstance(notes, dict) else notes))
+    # Druga likwidacja nic nie zmienia, a godzina gospodarki zlikwidowanej firmy nie rusza.
+    with transaction() as db:
+        again = production.close_owner_companies(db, pf["id"])
+    assert again == {"liquidated": [], "ownerless": []}
+    hh2 = get_balance_households()
+    production.economy_hour()
+    assert _state(farm)["cash"] == "0" and _state(farm)["stage"] == "LIQUIDATED"
+    assert get_balance_households() >= hh2 - D("100000")                      # ludność dalej kupuje, ale nie od trupa
+    with connect() as db:                                                      # historia zostaje
+        assert db.execute("SELECT COUNT(*) FROM player_companies WHERE id=?", (int(farm.split('-')[1]),)).fetchone()[0] == 1
+
+
+def test_deleted_owner_public_company_keeps_running_and_pays_shareholders(client):
+    p, h = _player(client, "Emitent")
+    key = _company(client, h)
+    _patch(key, revenue_total="5000", expense_total="1000", reputation=60.0, operating_hours=100)
+    assert client.post(f"/companies/{key}/ipo", json={"symbol": "SIER", "total_supply": "1000000"}, headers=h).status_code == 200
+    for _ in range(production.IPO_REVIEW_HOURS):
+        production.economy_hour()
+    production.ipo_float_orders()
+    hb_player, _ = _player(client, "Wierny")
+    with transaction() as db:
+        owner_shares = get_balance(db, p["id"], "SIER")[0]
+        set_balance(db, p["id"], "SIER", owner_shares - D("100000"), D("0"))
+        set_balance(db, hb_player["id"], "SIER", D("100000"), D("0"))
+    _patch(key, cash="500000")
+    usd = lambda: get_balance(connect(), hb_player["id"], "USD")[0]
+    before = usd()
+    assert client.post("/auth/delete", json={"password": "sekret123", "confirm": "USUŃ"}, headers=h).status_code == 200
+    st = _state(key)
+    assert st["stage"] == "PUBLIC" and st["ownerless"] is True
+    with connect() as db:
+        assert get_balance(db, hb_player["id"], "SIER")[0] == D("100000")      # akcje nietknięte
+    hours = st.get("operating_hours", 0)
+    for _ in range(production.OWNERLESS_DIVIDEND_EVERY):
+        production.economy_hour()
+    assert _state(key)["operating_hours"] == hours + production.OWNERLESS_DIVIDEND_EVERY   # działa dalej
+    assert usd() > before                                                      # nadwyżka trafia do akcjonariuszy
+    assert client.get("/companies/SIER/development", headers={"X-API-Key": hb_player["api_key"]}).status_code == 403
+
+
+def test_banned_owner_contract_ends_without_penalties_and_firm_resumes(client):
+    pf, hf = _player(client, "Banowany", usd="200000")
+    farm = _producer(client, hf, "farm", 6)
+    _, hp = _player(client, "Odbiorca", usd="200000")
+    plant = _producer(client, hp, "food_plant", 9)
+    contract = _contract(client, plant, hp, farm, hf)
+    plant_cash = D(_state(plant)["cash"])
+    with transaction() as db:
+        db.execute("UPDATE accounts SET banned=1 WHERE id=?", (pf["id"],))
+    production.economy_hour()
+    row = _contract_row(contract)
+    assert row["status"] == "terminated" and D(row["penalties"]) == 0 and row["failed_total"] == 0
+    assert D(_state(plant)["cash"]) <= plant_cash                               # żadnych kar wpłaconych ani pobranych
+    assert _state(farm)["stage"] == "OPERATING"                                 # ban nie likwiduje (można go cofnąć)
+    with transaction() as db:
+        db.execute("UPDATE accounts SET banned=0 WHERE id=?", (pf["id"],))
+    hours = _state(farm)["operating_hours"]
+    production.economy_hour()
+    assert _state(farm)["operating_hours"] == hours + 1
+
+
+def test_contract_continues_after_ipo(client):
+    p, h = _player(client, "Gielda", usd="500000")
+    farm = _producer(client, h, "farm", 6)
+    plant = _producer(client, h, "food_plant", 9)
+    contract = _contract(client, plant, h, farm, h, qty=5, hours=30)
+    _patch(farm, revenue_total="5000", expense_total="1000", reputation=60.0, operating_hours=100)
+    assert client.post(f"/companies/{farm}/ipo", json={"symbol": "ROLA", "total_supply": "1000000"}, headers=h).status_code == 200
+    for _ in range(production.IPO_REVIEW_HOURS):
+        production.economy_hour()
+    assert _state(farm)["stage"] == "PUBLIC"
+    row = _contract_row(contract)
+    assert row["status"] == "active" and row["delivered_total"] > 0
+    delivered = row["delivered_total"]
+    production.economy_hour()
+    assert _contract_row(contract)["delivered_total"] > delivered
+    view = client.get("/companies/ROLA/contracts", headers=h).json()
+    assert view["self"] == farm and view["contracts"][0]["id"] == contract
+
+
+def test_bankrupt_both_sides_never_go_negative(client):
+    _, hf = _player(client, "Bankrut1", usd="200000")
+    farm = _producer(client, hf, "farm", 6)
+    _, hp = _player(client, "Bankrut2", usd="200000")
+    plant = _producer(client, hp, "food_plant", 9)
+    contract = _contract(client, plant, hp, farm, hf)
+    client.post(f"/companies/{farm}/staff", json={"action": "fire", "count": 6}, headers=hf)
+    _patch(farm, cash="0", network={**_state(farm)["network"], "stock": {}})
+    _patch(plant, cash="0")
+    for _ in range(3):
+        production.economy_hour()
+        assert D(_state(farm)["cash"]) >= 0 and D(_state(plant)["cash"]) >= 0
+    row = _contract_row(contract)
+    assert row["failed_total"] > 0 and D(row["penalties"]) >= 0

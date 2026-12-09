@@ -65,6 +65,7 @@ def init_tables(db) -> None:
         "must_change_password": "INTEGER NOT NULL DEFAULT 0",
         "deleted": "INTEGER NOT NULL DEFAULT 0",
         "hide_portfolio": "INTEGER NOT NULL DEFAULT 0",
+        "reset_expires": "INTEGER NOT NULL DEFAULT 0",
     }.items():
         if column not in cols:
             db.execute(f"ALTER TABLE accounts ADD COLUMN {column} {decl}")
@@ -248,15 +249,28 @@ def register(username: str, password: str, owner_code: str = "") -> dict:
 
 def login(username: str, password: str, owner_code: str = "") -> dict:
     with transaction() as db:
-        row = db.execute("SELECT id,username,api_key,password_hash,role,banned,must_change_password FROM accounts WHERE lower(username)=lower(?)",
-                         (username or "",)).fetchone()
+        row = db.execute("SELECT id,username,api_key,password_hash,role,banned,must_change_password,reset_expires "
+                         "FROM accounts WHERE lower(username)=lower(?)", (username or "",)).fetchone()
         if row is None or is_system_key(row["api_key"]) or not check_password(password or "", row["password_hash"]):
             raise HTTPException(401, "Zła nazwa albo hasło")
+        if reset_expired(row):
+            raise HTTPException(401, "Kod resetu hasła wygasł – poproś właściciela serwera o nowy")
         if row["banned"]:
             raise HTTPException(403, "Konto zablokowane przez administratora")
         role = "owner" if _claim_owner(db, row["id"], row["username"], owner_code, allow_env_name=True) else row["role"]
     return {"id": row["id"], "username": row["username"], "api_key": row["api_key"], "role": role,
             "must_change_password": bool(row["must_change_password"])}
+
+
+RESET_CODE_TTL = 24 * 3600
+
+
+def reset_expired(row) -> bool:
+    """Kod resetu (hasło tymczasowe) działa 24 h; potem ani on, ani wydany do niego klucz nic nie otwierają."""
+    keys = row.keys() if hasattr(row, "keys") else row
+    if not row["must_change_password"] or "reset_expires" not in keys:
+        return False
+    return bool(row["reset_expires"]) and time.time() > row["reset_expires"]
 
 
 def rotate_key(account_id: int) -> dict:
@@ -272,10 +286,13 @@ def change_password(account_id: int, old_password: str, password: str) -> dict:
     check_strength(password)
     key = secrets.token_urlsafe(32)
     with transaction() as db:
-        row = db.execute("SELECT password_hash FROM accounts WHERE id=?", (account_id,)).fetchone()
+        row = db.execute("SELECT password_hash, must_change_password, reset_expires FROM accounts WHERE id=?",
+                         (account_id,)).fetchone()
         if row is None or (row["password_hash"] and not check_password(old_password, row["password_hash"])):
             raise HTTPException(403, "Nieprawidłowe obecne hasło")
-        db.execute("UPDATE accounts SET password_hash=?, api_key=?, must_change_password=0 WHERE id=?",
+        if reset_expired(row):
+            raise HTTPException(403, "Kod resetu hasła wygasł – poproś właściciela serwera o nowy")
+        db.execute("UPDATE accounts SET password_hash=?, api_key=?, must_change_password=0, reset_expires=0 WHERE id=?",
                    (make_password(password), key, account_id))
     return {"ok": True, "api_key": key}
 
@@ -462,6 +479,8 @@ def anonymize_account(db, account_id: int) -> None:
     db.execute("DELETE FROM notifications WHERE account_id=?", (account_id,))
     db.execute("DELETE FROM notification_reads WHERE account_id=?", (account_id,))
     db.execute("DELETE FROM mining_farms WHERE account_id=?", (account_id,))
+    from . import production
+    production.close_owner_companies(db, account_id)
 
 
 def delete_own_account(account: dict, password: str, confirm: str) -> dict:
@@ -514,20 +533,21 @@ def _company_stats(db) -> dict:
     """Firmy graczy w panelu: ile ich jest, ile działa, ile mają gotówki i mocy koparek, czy gospodarka nie stoi."""
     from . import production
     production.init_tables(db)
-    n = operating = 0
+    n = operating = liquidated = 0
     cash = Decimal(0)
     farm_hash = 0.0
     for r in db.execute("SELECT state FROM player_companies"):
         st = json.loads(r["state"])
         n += 1
         operating += st.get("stage") in ("OPERATING", "IPO_REVIEW", "PUBLIC")
+        liquidated += st.get("stage") == "LIQUIDATED"
         try:
             cash += Decimal(str(st.get("cash", "0")))
         except Exception:
             pass
         farm_hash += float(st.get("farm_hash", 0.0) or 0.0)
     err = db.execute("SELECT value FROM production_meta WHERE key='economy_error'").fetchone()
-    return {"companies": n, "companies_operating": operating, "companies_cash": float(cash),
+    return {"companies": n, "companies_operating": operating, "companies_liquidated": liquidated, "companies_cash": float(cash),
             "company_farm_hash": round(farm_hash, 1), "economy_error": err["value"] if err else ""}
 
 
@@ -624,13 +644,15 @@ def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
                 raise HTTPException(403, "Reset hasła może wymusić tylko właściciel serwera")
             if row["id"] == admin["id"]:
                 raise HTTPException(400, "Własne hasło zmień w Ustawieniach (wymaga obecnego hasła)")
+            # Nowy kod nadpisuje poprzedni (stary przestaje działać), ważny 24 h, po zmianie hasła bezużyteczny.
             code = secrets.token_urlsafe(9)
-            db.execute("UPDATE accounts SET password_hash=?, api_key=?, must_change_password=1 WHERE id=?",
-                       (make_password(code), secrets.token_urlsafe(32), player_id))
+            db.execute("UPDATE accounts SET password_hash=?, api_key=?, must_change_password=1, reset_expires=? WHERE id=?",
+                       (make_password(code), secrets.token_urlsafe(32), int(time.time()) + RESET_CODE_TTL, player_id))
             _log(db, admin, "reset-password", name)
             out = admin_overview_db(db)
             out["reset_code"] = code
             out["reset_for"] = name
+            out["reset_valid_hours"] = RESET_CODE_TTL // 3600
             return out
         elif op == "delete":
             if admin.get("role") != "owner":

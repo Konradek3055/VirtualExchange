@@ -162,10 +162,11 @@ def mining_farms(db) -> list[tuple[int, int, float]]:
         # Gospodarka firm stoi (nie płacą prądu ani płac) – ich koparki nie mogą w tym czasie dostawać nagród.
         return []
     out = []
-    for r in db.execute("SELECT c.id, c.state FROM player_companies c JOIN accounts a ON a.id=c.owner_id "
-                        "WHERE a.banned=0 AND a.deleted=0"):
+    for r in db.execute("SELECT c.id, c.state, a.banned, a.deleted FROM player_companies c JOIN accounts a ON a.id=c.owner_id"):
         try:
             st = json.loads(r["state"])
+            if not _runs(st, r["banned"], r["deleted"]):
+                continue
             h = float(st.get("farm_hash", 0.0) or 0.0)
             if h > 0 and math.isfinite(h) and st.get("stage") in ("OPERATING", "IPO_REVIEW", "PUBLIC"):
                 had = st.get("treasury_account")
@@ -735,7 +736,8 @@ def _pay_dividend(db, st: dict, body: dict) -> None:
         raise HTTPException(400, "Za mało środków w kasie spółki")
     ticker, escrow = st.get("ipo_symbol"), st.get("ipo_escrow_account")
     holders = []
-    for r in db.execute("SELECT account_id, available, locked FROM balances WHERE symbol=?", (ticker,)):
+    for r in db.execute("SELECT b.account_id, b.available, b.locked FROM balances b JOIN accounts a ON a.id=b.account_id "
+                        "WHERE b.symbol=? AND a.deleted=0", (ticker,)):
         shares = D(r["available"]) + D(r["locked"])
         if shares > 0 and r["account_id"] != escrow:
             holders.append((r["account_id"], shares))
@@ -754,6 +756,122 @@ def _pay_dividend(db, st: dict, body: dict) -> None:
     _add(st, "cash", -amount)
     _add(st, "dividends_total", amount)
     st.setdefault("events", []).insert(0, f"Dywidenda {amount} USD dla {len(holders)} akcjonariuszy")
+
+
+OWNERLESS_DIVIDEND_EVERY = 24      # h gry
+OWNERLESS_RESERVE_HOURS = 72       # rezerwa kasy na koszty
+OWNERLESS_PAYOUT = D("0.5")        # połowa nadwyżki ponad rezerwę
+
+
+def _runs(st: dict, banned, deleted) -> bool:
+    """Czy firma bierze udział w godzinie gospodarki (produkcja, płace, kopanie, umowy)."""
+    if st.get("stage") == "LIQUIDATED":
+        return False
+    if st.get("stage") == "PUBLIC":
+        return True
+    return not banned and not deleted
+
+
+def _ownerless_dividend(db, st: dict, hour_expense: Decimal) -> None:
+    """Spółka giełdowa bez właściciela (konto usunięte) raz na dobę gry oddaje akcjonariuszom połowę
+    nadwyżki gotówki ponad rezerwę na koszty – pieniądze nie zastygają w kasie, której nikt nie prowadzi."""
+    left = int(st.get("ownerless_dividend_in", OWNERLESS_DIVIDEND_EVERY)) - 1
+    if left > 0:
+        st["ownerless_dividend_in"] = left
+        return
+    st["ownerless_dividend_in"] = OWNERLESS_DIVIDEND_EVERY
+    reserve = max(D("1000"), hour_expense * OWNERLESS_RESERVE_HOURS)
+    amount = _money((_dec(st, "cash") - reserve) * OWNERLESS_PAYOUT)
+    if amount < D("1"):
+        return
+    try:
+        _pay_dividend(db, st, {"amount": str(amount)})
+    except HTTPException:
+        pass   # brak akcjonariuszy – gotówka zostaje w kasie spółki
+
+
+def _end_contracts(db, cid: int, reason: str) -> int:
+    """Kończy aktywne i oczekujące umowy firmy bez kar; druga strona dostaje powiadomienie."""
+    from .social import notify
+    rows = db.execute("SELECT * FROM company_contracts WHERE status IN ('active','pending') AND (seller=? OR buyer=?)",
+                      (cid, cid)).fetchall()
+    for c in rows:
+        db.execute("UPDATE company_contracts SET status=?, awaiting=NULL WHERE id=?",
+                   ("terminated" if c["status"] == "active" else "rejected", c["id"]))
+        other = c["buyer"] if c["seller"] == cid else c["seller"]
+        row = db.execute("SELECT owner_id, state FROM player_companies WHERE id=?", (other,)).fetchone()
+        if row:
+            name = json.loads(row["state"]).get("name", f"BIZ-{other}")
+            notify(db, row["owner_id"], f"Umowa #{c['id']} firmy {name} wygasła bez kar: {reason}.", "contract")
+    return len(rows)
+
+
+def _liquidate(db, cid: int, st: dict) -> dict:
+    """Likwidacja prywatnej firmy: umowy kończą się bez kar, gotówka (kasa i rachunek giełdowy) wraca do
+    gospodarki przez konto ludności, wykopane monety są umarzane (podaż maleje razem z saldami),
+    zapasy towarów są spisywane. Historia firmy zostaje w bazie."""
+    from .social import cancel_open_orders
+    summary = {"contracts_ended": _end_contracts(db, cid, "druga firma została zlikwidowana"),
+               "cash_returned": "0", "coins_burned": {}, "goods_written_off": {}}
+    returned = max(D("0"), _dec(st, "cash"))
+    acc = st.get("treasury_account")
+    if acc and db.execute("SELECT 1 FROM accounts WHERE id=?", (acc,)).fetchone():
+        cancel_open_orders(db, acc)
+        for r in db.execute("SELECT symbol, available, locked FROM balances WHERE account_id=?", (acc,)).fetchall():
+            qty = D(r["available"]) + D(r["locked"])
+            if qty <= 0:
+                continue
+            set_balance(db, acc, r["symbol"], D("0"), D("0"))
+            if r["symbol"] == "USD":
+                returned += qty.quantize(D("0.01"), rounding=ROUND_DOWN)
+            else:
+                row = db.execute("SELECT total_supply FROM assets WHERE symbol=?", (r["symbol"],)).fetchone()
+                if row:
+                    supply = max(D("0"), D(row["total_supply"] or "0") - qty)
+                    db.execute("UPDATE assets SET total_supply=? WHERE symbol=?", (str(supply), r["symbol"]))
+                summary["coins_burned"][r["symbol"]] = str(qty)
+    _pay_households(db, returned)
+    summary["cash_returned"] = str(returned)
+    stock = st.get("network", {}).get("stock", {})
+    summary["goods_written_off"] = {g: round(q, 3) for g, q in stock.items() if q > 1e-9}
+    if "network" in st:
+        st["network"]["stock"] = {}
+        st["network"]["report"] = {}
+    previous = st.get("stage")
+    st.update(stage="LIQUIDATED", previous_stage=previous, cash="0", farm_hash=0.0, liquidated_at=int(time.time()),
+              liquidation=summary, ipo_status="" if previous == "IPO_REVIEW" else st.get("ipo_status", ""),
+              ipo_symbol="" if previous == "IPO_REVIEW" else st.get("ipo_symbol", ""))
+    if isinstance(st.get("research"), dict):
+        st["research"].pop("active", None)
+    st.setdefault("events", []).insert(0, f"Likwidacja: {returned} USD wróciło do gospodarki, "
+                                          f"umowy zakończone bez kar ({summary['contracts_ended']})")
+    return summary
+
+
+def close_owner_companies(db, account_id: int) -> dict:
+    """Konto usunięte (nieodwracalne): prywatne firmy są likwidowane, spółki giełdowe działają dalej bez
+    właściciela, z akcjonariatem bez zmian. Bezpieczne przy wielokrotnym wywołaniu."""
+    init_tables(db)
+    out = {"liquidated": [], "ownerless": []}
+    for r in db.execute("SELECT id, state FROM player_companies WHERE owner_id=?", (account_id,)).fetchall():
+        st = json.loads(r["state"])
+        stage = st.get("stage")
+        if stage == "LIQUIDATED":
+            continue
+        if stage == "PUBLIC":
+            if not st.get("ownerless"):
+                # Nowych umów nikt nie przyjmie: oczekujące propozycje wygasają, trwające umowy biegną dalej.
+                db.execute("UPDATE company_contracts SET status='rejected', awaiting=NULL WHERE status='pending' "
+                           "AND (seller=? OR buyer=?)", (r["id"], r["id"]))
+                st["ownerless"] = True
+                st.setdefault("events", []).insert(0, "Właściciel usunął konto – spółka działa dalej, "
+                                                      "nadwyżki trafiają do akcjonariuszy jako dywidenda")
+                out["ownerless"].append(f"BIZ-{r['id']}")
+        else:
+            _liquidate(db, r["id"], st)
+            out["liquidated"].append(f"BIZ-{r['id']}")
+        db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), r["id"]))
+    return out
 
 
 def _complete_ipo(db, cid: int, st: dict) -> None:
@@ -1304,14 +1422,18 @@ def economy_hour() -> None:
     with transaction() as db:
         init_tables(db)
         m = _market(db)
-        # Firmy zablokowanych i usuniętych graczy stoją (nie produkują, nie płacą, nie kopią).
-        rows = db.execute("SELECT c.id,c.owner_id,c.state FROM player_companies c JOIN accounts a ON a.id=c.owner_id "
-                          "WHERE a.banned=0 AND a.deleted=0").fetchall()
+        # Prywatne firmy zablokowanych graczy stoją (ban można cofnąć), firmy usuniętych są zlikwidowane.
+        # Spółki giełdowe działają dalej bez aktywnego właściciela – ich akcjonariusze nie tracą firmy.
+        rows = db.execute("SELECT c.id,c.owner_id,c.state,a.banned,a.deleted FROM player_companies c "
+                          "JOIN accounts a ON a.id=c.owner_id").fetchall()
         comps = []
         for r in rows:
             st = json.loads(r["state"])
+            if not _runs(st, r["banned"], r["deleted"]):
+                continue
             st["owner_id"] = r["owner_id"]
             st["_id"] = r["id"]
+            st["_ownerless"] = bool(r["deleted"])
             comps.append(st)
         for st in comps:
             if st.get("stage") in ("REGISTERING", "CONVERTING"):
@@ -1526,6 +1648,8 @@ def economy_hour() -> None:
             st["customers"] = int(int(st.get("customers", 0)) * 0.7 + b["sold"])
             st["operating_hours"] = int(st.get("operating_hours", 0)) + 1
             _sweep_escrow(db, st)
+            if st.get("_ownerless") and st.get("stage") == "PUBLIC":
+                _ownerless_dividend(db, st, b["expense"])
             if st.get("stage") == "IPO_REVIEW":
                 st["ipo_review_hours"] = max(0, int(st.get("ipo_review_hours", 0)) - 1)
                 if st["ipo_review_hours"] == 0:
@@ -1535,6 +1659,7 @@ def economy_hour() -> None:
         for st in comps:
             cid = st.pop("_id")
             st.pop("owner_id", None)
+            st.pop("_ownerless", None)
             pending = st.pop("_pending_float", None)
             st.setdefault("events", [])
             del st["events"][20:]

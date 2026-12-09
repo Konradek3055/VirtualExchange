@@ -56,7 +56,7 @@ object Api {
     private var prefs: SharedPreferences? = null
     private val client = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
     private val json = "application/json; charset=utf-8".toMediaType()
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
 
     /** Każda wiadomość z WebSocketa (zmiana rynku) emituje tu symbol aktywa. */
     val ticks = MutableSharedFlow<String>(extraBufferCapacity = 16)
@@ -345,6 +345,7 @@ object Api {
 
     private var socketSymbol: String = ""
     private var reconnectJob: Job? = null
+    @Volatile private var reconnectAttempt = 0
 
     fun connect(symbol: String) {
         socketSymbol = symbol
@@ -353,16 +354,21 @@ object Api {
         try {
             val url = baseUrl.replaceFirst("http", "ws") + "ws/market"
             socket = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                    if (webSocket === socket) reconnectAttempt = 0
+                }
+
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    ticks.tryEmit(symbol)
+                    if (webSocket === socket) ticks.tryEmit(symbol)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
-                    scheduleReconnect()
+                    // Zdarzenia starego gniazda (po przełączeniu instrumentu) nie mogą zamknąć nowego.
+                    if (webSocket === socket) scheduleReconnect()
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (code != 1000) scheduleReconnect()
+                    if (webSocket === socket && code != 1000) scheduleReconnect()
                 }
             })
         } catch (e: Exception) {
@@ -374,8 +380,11 @@ object Api {
     private fun scheduleReconnect() {
         if (offline) return
         reconnectJob?.cancel()
+        // 2 s, 4 s, 8 s ... maks. 30 s: wyłączony serwer nie jest zasypywany próbami.
+        val wait = (2000L shl reconnectAttempt.coerceAtMost(4)).coerceAtMost(30_000L)
+        reconnectAttempt++
         reconnectJob = botScope.launch {
-            delay(2000)
+            delay(wait)
             if (!offline && socketSymbol.isNotEmpty()) {
                 connect(socketSymbol)
             }
@@ -385,7 +394,8 @@ object Api {
     fun disconnect() {
         reconnectJob?.cancel()
         reconnectJob = null
-        socket?.close(1000, null)
+        val old = socket
         socket = null
+        old?.close(1000, null)
     }
 }
