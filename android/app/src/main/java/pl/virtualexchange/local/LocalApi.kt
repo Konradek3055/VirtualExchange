@@ -164,7 +164,7 @@ object LocalApi {
                     m.techView(parts[1]).toString()
 
                 method == "POST" && parts[0] == "companies" && parts.size == 3 && parts[2] == "tech" ->
-                    m.startResearch(parts[1], (body ?: JSONObject()).optString("tech")).toString()
+                    m.startResearch(parts[1], (body ?: JSONObject()).optString("tech"), (body ?: JSONObject()).optBoolean("speedup")).toString()
 
                 method == "POST" && parts[0] == "mining" && parts.size == 2 ->
                     m.miningAction(parts[1], body ?: JSONObject()).toString()

@@ -1403,7 +1403,7 @@ class OfflineMarket(
             .stripTrailingZeros().toPlainString())
     }
 
-    // ---------------------------------------------------------------- drzewo technologii
+    // ---------------------------------------------------------------- drzewa rozwoju
 
     /** Czy to firma gracza (prywatna albo notowana spółka gracza). */
     private fun isPlayerCompany(state: JSONObject): Boolean {
@@ -1413,81 +1413,127 @@ class OfflineMarket(
         return companyDevelopment.entries.any { it.value === state && engine.assets[it.key]?.creatorId == playerId }
     }
 
-    /** Zbadane technologie firmy gracza; przy pierwszym użyciu zalicza to, co już stoi w zakładach. */
-    private fun techDone(state: JSONObject): Set<String> {
-        val tech = state.optJSONObject("tech") ?: run {
-            if (!isPlayerCompany(state)) return emptySet()
-            val done = linkedSetOf("base")
-            networkOf(state).nodes.forEach { n -> TechTree.unlockOf(n.type)?.let { done.addAll(TechTree.withPrerequisites(it.id)) } }
-            val o = JSONObject().put("done", JSONArray().also { a -> done.forEach { a.put(it) } })
-            state.put("tech", o)
-            o
+    private fun sectorOf(state: JSONObject) = state.optString("sector", "industry").ifBlank { "industry" }
+
+    /** Poziomy węzłów firmy gracza (zarządzanie z pól *_level); stare zapisy zaliczają zbudowane zakłady. */
+    private fun researchLevels(state: JSONObject): Map<String, Int> {
+        if (!isPlayerCompany(state)) return emptyMap()
+        val r = state.optJSONObject("research") ?: run {
+            val tree = Research.sectorTree(sectorOf(state))
+            val lv = LinkedHashMap<String, Int>(); lv["base"] = 1
+            state.optJSONObject("tech")?.optJSONArray("done")?.let { a -> for (i in 0 until a.length()) lv[a.getString(i)] = 1 }
+            networkOf(state).nodes.forEach { n ->
+                val u = tree.nodes.firstOrNull { n.type in it.unlocks } ?: Research.unlockersOf(n.type).firstOrNull()
+                if (u != null) Research.withPrerequisites(tree, u.id, lv)
+            }
+            val o = JSONObject().put("levels", JSONObject().also { j -> lv.forEach { (k, v) -> j.put(k, v) } })
+            state.put("research", o); o
         }
-        val arr = tech.optJSONArray("done") ?: return setOf("base")
-        return (0 until arr.length()).map { arr.getString(it) }.toSet()
+        val out = HashMap<String, Int>()
+        r.optJSONObject("levels")?.let { j -> val ks = j.keys(); while (ks.hasNext()) { val k = ks.next(); out[k] = j.optInt(k) } }
+        Research.management.nodes.forEach { n -> n.field?.let { out[n.id] = state.optInt(it) } }
+        return out
     }
 
-    private fun techEffects(state: JSONObject): TechTree.Effects = TechTree.effects(techDone(state))
+    private fun setLevel(state: JSONObject, node: Research.Node, level: Int) {
+        if (node.field != null) { state.put(node.field, level); return }
+        researchLevels(state)
+        state.getJSONObject("research").getJSONObject("levels").put(node.id, level)
+    }
+
+    private fun techEffects(state: JSONObject): Research.Effects = Research.effects(researchLevels(state), sectorOf(state))
 
     private fun requiredWorkersOf(state: JSONObject, net: ProdNetwork): Int =
         kotlin.math.ceil(net.requiredWorkers() * techEffects(state).workers).toInt()
 
-    /** Postęp badań: co godzinę gry (szybciej z wyższym poziomem działu R&D). */
+    /** Czy firma może budować dany zakład (węzeł odblokowujący zbadany albo dywersyfikacja dla podstawowych). */
+    private fun facilityLock(state: JSONObject, type: String): String? {
+        if (!isPlayerCompany(state)) return null
+        val lv = researchLevels(state)
+        val unlockers = Research.unlockersOf(type)
+        if (unlockers.isEmpty() || unlockers.any { (lv[it.id] ?: 0) >= 1 }) return null
+        val tier = ProdCatalog.facility(type)?.tier ?: 9
+        if (tier <= 1 && techEffects(state).diversify) return null
+        val own = Research.sectorTree(sectorOf(state)).nodes.firstOrNull { type in it.unlocks }
+        return own?.name ?: "Dywersyfikacja (spoza branży)"
+    }
+
+    /** Postęp badań co godzinę gry. */
     private fun researchHour(state: JSONObject) {
-        val tech = state.optJSONObject("tech") ?: return
-        val active = tech.optJSONObject("active") ?: return
-        val speed = 1.0 + 0.1 * state.optInt("research_level")
-        val left = active.optDouble("left", 0.0) - speed
+        val r = state.optJSONObject("research") ?: return
+        val active = r.optJSONObject("active") ?: return
+        val left = active.optDouble("left", 0.0) - techEffects(state).speed
         if (left > 0) { active.put("left", left); return }
-        val id = active.optString("id")
-        val done = tech.optJSONArray("done") ?: JSONArray().also { tech.put("done", it) }
-        done.put(id)
-        tech.remove("active")
-        val log = tech.optJSONArray("log") ?: JSONArray().also { tech.put("log", it) }
-        log.put(JSONObject().put("id", id).put("t", simNow))
+        finishResearch(state, active)
+    }
+
+    private fun finishResearch(state: JSONObject, active: JSONObject) {
+        val node = Research.anyNode(active.optString("id")) ?: return
+        setLevel(state, node, active.optInt("to"))
+        state.getJSONObject("research").remove("active")
     }
 
     @Synchronized
     fun techView(key: String): JSONObject {
         val state = ownedCompanyState(key, requireOperating = false)
-        val done = techDone(state)
-        val active = state.optJSONObject("tech")?.optJSONObject("active")
+        val lv = researchLevels(state)
+        val active = state.optJSONObject("research")?.optJSONObject("active")
         val employees = state.optInt("employees", 1)
         val reputation = state.optDouble("reputation", 50.0)
         val cash = stateDecimal(state, "cash")
         val built = networkOf(state).nodes.map { it.type }.toSet()
-        val nodes = JSONArray()
-        TechTree.techs.forEach { t ->
-            val reqs = JSONArray()
-            t.requires.forEach { r -> reqs.put(JSONObject().put("label", TechTree.tech(r)?.name ?: r).put("ok", r in done)) }
-            if (t.minEmployees > 0) reqs.put(JSONObject().put("label", "${t.minEmployees} pracowników (masz $employees)").put("ok", employees >= t.minEmployees))
-            if (t.minReputation > 0) reqs.put(JSONObject().put("label", "Reputacja ${t.minReputation.toInt()} (masz ${reputation.toInt()})").put("ok", reputation >= t.minReputation))
-            if (t.cost > 0) reqs.put(JSONObject().put("label", "${t.cost} USD w kasie firmy").put("ok", cash >= BigDecimal(t.cost)))
-            val status = when {
-                t.id in done -> "done"
-                active?.optString("id") == t.id -> "active"
-                t.requires.all { it in done } && employees >= t.minEmployees && reputation >= t.minReputation -> "available"
-                else -> "locked"
+        val fx = techEffects(state)
+        val trees = JSONArray()
+        Research.treesFor(sectorOf(state)).forEach { tree ->
+            val nodes = JSONArray()
+            tree.nodes.forEach { n ->
+                val level = lv[n.id] ?: 0
+                val reqs = JSONArray()
+                n.requires.forEach { (r, l) -> reqs.put(JSONObject().put("label", "${Research.anyNode(r)?.name ?: r} poz. $l").put("ok", (lv[r] ?: 0) >= l)) }
+                if (n.minEmployees > 0) reqs.put(JSONObject().put("label", "${n.minEmployees} pracowników (masz $employees)").put("ok", employees >= n.minEmployees))
+                if (n.minReputation > 0) reqs.put(JSONObject().put("label", "Reputacja ${n.minReputation.toInt()} (masz ${reputation.toInt()})").put("ok", reputation >= n.minReputation))
+                val cost = n.cost(level)
+                if (level < n.max && cost > 0) reqs.put(JSONObject().put("label", "${fmtInt(cost)} USD w kasie").put("ok", cash.toDouble() >= cost))
+                val isActive = active?.optString("id") == n.id
+                val prereqOk = n.requires.all { (r, l) -> (lv[r] ?: 0) >= l } && employees >= n.minEmployees && reputation >= n.minReputation
+                val status = when {
+                    isActive -> "active"
+                    level >= n.max -> "done"
+                    prereqOk -> "available"
+                    level > 0 -> "done"
+                    else -> "locked"
+                }
+                val total = active?.optDouble("total", 1.0) ?: 1.0
+                nodes.put(JSONObject().put("id", n.id).put("name", n.name).put("icon", n.icon).put("level", level).put("max", n.max)
+                    .put("cost", cost).put("hours", n.hoursFor(level) / fx.speed)
+                    .put("effect", n.effectText(maxOf(1, level))).put("next_effect", if (level < n.max) n.effectText(level + 1) else "")
+                    .put("description", n.description).put("col", n.col).put("row", n.row)
+                    .put("requires", JSONArray().also { a -> n.requires.forEach { a.put(it.first) } })
+                    .put("unlocks", JSONArray().also { a -> n.unlocks.forEach { u -> a.put(JSONObject().put("id", u)
+                        .put("name", ProdCatalog.facility(u)?.name ?: u).put("icon", ProdCatalog.facility(u)?.icon ?: "").put("built", u in built)) } })
+                    .put("checks", reqs).put("status", status).put("can_upgrade", prereqOk && level < n.max)
+                    .put("progress", if (isActive) 1.0 - (active?.optDouble("left", 0.0) ?: 0.0) / total else if (level >= n.max) 1.0 else level.toDouble() / n.max)
+                    .put("hours_left", if (isActive) (active?.optDouble("left", 0.0) ?: 0.0) / fx.speed else n.hoursFor(level) / fx.speed)
+                    .put("speedup_cost", if (isActive) speedupCost(n, active!!).toDouble() else 0.0))
             }
-            nodes.put(JSONObject().put("id", t.id).put("name", t.name).put("icon", t.icon).put("cost", t.cost).put("hours", t.hours)
-                .put("effect", t.effect).put("description", t.description).put("col", t.col).put("row", t.row)
-                .put("requires", JSONArray().also { a -> t.requires.forEach { a.put(it) } })
-                .put("unlocks", JSONArray().also { a -> t.unlocks.forEach { u -> a.put(JSONObject().put("id", u)
-                    .put("name", ProdCatalog.facility(u)?.name ?: u).put("icon", ProdCatalog.facility(u)?.icon ?: "").put("built", u in built)) } })
-                .put("checks", reqs).put("status", status)
-                .put("progress", if (status == "active") 1.0 - (active?.optDouble("left", 0.0) ?: 0.0) / t.hours.coerceAtLeast(1) else if (status == "done") 1.0 else 0.0)
-                .put("hours_left", if (status == "active") active?.optDouble("left", 0.0) ?: 0.0 else t.hours.toDouble()))
+            trees.put(JSONObject().put("id", tree.id).put("name", tree.name).put("icon", tree.icon).put("nodes", nodes))
         }
-        val fx = TechTree.effects(done)
         return JSONObject().put("key", key).put("name", state.optString("name", key)).put("cash", cash.toPlainString())
-            .put("employees", employees).put("reputation", reputation).put("research_level", state.optInt("research_level"))
-            .put("speed", 1.0 + 0.1 * state.optInt("research_level"))
-            .put("active", active?.optString("id") ?: JSONObject.NULL).put("nodes", nodes)
-            .put("effects", JSONObject().put("output", fx.output).put("raw", fx.raw).put("energy", fx.energy)
-                .put("workers", fx.workers).put("storage", fx.storage).put("retail", fx.retail).put("penalty", fx.penalty))
+            .put("sector", Research.sectorNames[sectorOf(state)] ?: sectorOf(state))
+            .put("employees", employees).put("reputation", reputation).put("speed", fx.speed)
+            .put("active", active?.optString("id") ?: JSONObject.NULL)
+            .put("trees", trees).put("nodes", trees.getJSONObject(0).getJSONArray("nodes"))
     }
 
-    /** Automatyczny układ sieci jako drzewo: kolumny według głębokości w łańcuchu (dostawcy po lewej). */
+    private fun fmtInt(v: Double) = String.format(java.util.Locale.US, "%,.0f", v).replace(',', ' ')
+
+    /** Natychmiastowe ukończenie: połowa kosztu poziomu za każdą pozostałą część czasu. */
+    private fun speedupCost(n: Research.Node, active: JSONObject): BigDecimal {
+        val share = active.optDouble("left", 0.0) / active.optDouble("total", 1.0).coerceAtLeast(1e-9)
+        val base = maxOf(n.cost(active.optInt("to") - 1), 200.0)
+        return BigDecimal.valueOf(base * 0.5 * share).setScale(2, RoundingMode.HALF_UP)
+    }
+
     @Synchronized
     fun layoutNetwork(key: String): JSONObject {
         val state = ownedCompanyState(key, requireOperating = false)
@@ -1507,35 +1553,47 @@ class OfflineMarket(
         return productionView(key)
     }
 
-    /** Tylko testy: zalicza technologię wraz z wymaganiami. */
+    /** Tylko testy: zalicza węzeł wraz z wymaganiami. */
     @Synchronized
     internal fun completeTechForTest(key: String, id: String) {
         val state = ownedCompanyState(key, requireOperating = false)
-        val done = techDone(state).toMutableSet()
-        done.addAll(TechTree.withPrerequisites(id))
-        state.optJSONObject("tech")!!.put("done", JSONArray().also { a -> done.forEach { a.put(it) } })
+        val lv = HashMap(researchLevels(state))
+        Research.withPrerequisites(Research.sectorTree(sectorOf(state)), id, lv)
+        lv.forEach { (k, v) -> Research.anyNode(k)?.let { n -> if (v > 0) setLevel(state, n, maxOf(v, researchLevels(state)[k] ?: 0)) } }
     }
 
+    /** Badanie kolejnego poziomu węzła; [speedup] kończy trwające badanie od razu (za opłatą). */
     @Synchronized
-    fun startResearch(key: String, id: String): JSONObject {
+    fun startResearch(key: String, id: String, speedup: Boolean = false): JSONObject {
         val state = ownedCompanyState(key, requireOperating = true)
-        val t = TechTree.tech(id) ?: throw EngineError("Nieznana technologia")
-        val done = techDone(state)
-        val tech = state.optJSONObject("tech")!!
-        if (id in done) throw EngineError("Już zbadane")
-        tech.optJSONObject("active")?.let { throw EngineError("Trwa już badanie: ${TechTree.tech(it.optString("id"))?.name}") }
-        val missing = t.requires.filter { it !in done }
-        if (missing.isNotEmpty()) throw EngineError("Najpierw zbadaj: " + missing.joinToString { TechTree.tech(it)?.name ?: it })
-        if (state.optInt("employees", 1) < t.minEmployees) throw EngineError("Potrzeba ${t.minEmployees} pracowników")
-        if (state.optDouble("reputation", 50.0) < t.minReputation) throw EngineError("Potrzeba reputacji ${t.minReputation.toInt()}")
-        val cost = BigDecimal(t.cost)
+        val n = Research.treesFor(sectorOf(state)).firstNotNullOfOrNull { it.node(id) } ?: throw EngineError("Nieznany węzeł drzewa")
+        val lv = researchLevels(state)
+        val r = state.getJSONObject("research")
+        r.optJSONObject("active")?.let { a ->
+            if (speedup && a.optString("id") == id) {
+                val cost = speedupCost(n, a)
+                spendCash(state, cost, "przyspieszenie badań")
+                householdPool = householdPool.add(cost)
+                finishResearch(state, a)
+                return techView(key)
+            }
+            throw EngineError("Trwa już badanie: ${Research.anyNode(a.optString("id"))?.name}")
+        }
+        val level = lv[id] ?: 0
+        if (level >= n.max) throw EngineError("Maksymalny poziom")
+        val missing = n.requires.filter { (q, l) -> (lv[q] ?: 0) < l }
+        if (missing.isNotEmpty()) throw EngineError("Najpierw: " + missing.joinToString { (q, l) -> "${Research.anyNode(q)?.name} poz. $l" })
+        if (state.optInt("employees", 1) < n.minEmployees) throw EngineError("Potrzeba ${n.minEmployees} pracowników")
+        if (state.optDouble("reputation", 50.0) < n.minReputation) throw EngineError("Potrzeba reputacji ${n.minReputation.toInt()}")
+        val cost = BigDecimal.valueOf(n.cost(level)).setScale(2, RoundingMode.HALF_UP)
         if (cost.signum() > 0) {
-            spendCash(state, cost, "badania: ${t.name}")
-            // Koszt badań to głównie pensje inżynierów – trafia do gospodarstw domowych.
+            spendCash(state, cost, "badania: ${n.name}")
             householdPool = householdPool.add(cost)
             state.put("invested", stateDecimal(state, "invested").add(cost).toPlainString())
         }
-        tech.put("active", JSONObject().put("id", id).put("left", t.hours.toDouble()))
+        val hours = n.hoursFor(level)
+        r.put("active", JSONObject().put("id", id).put("to", level + 1).put("left", hours).put("total", hours))
+        if (hours <= 0.0) finishResearch(state, r.getJSONObject("active"))
         return techView(key)
     }
 
@@ -1559,8 +1617,7 @@ class OfflineMarket(
             .put("employees", state.optInt("employees", 1))
             .put("required_workers", requiredWorkersOf(state, net))
             .put("locked", JSONObject().also { o ->
-                val done = techDone(state)
-                ProdCatalog.facilities.forEach { f -> TechTree.unlockOf(f.id)?.let { t -> if (t.id !in done) o.put(f.id, t.name) } }
+                ProdCatalog.facilities.forEach { f -> facilityLock(state, f.id)?.let { o.put(f.id, it) } }
             })
             .put("reputation", state.optDouble("reputation", 50.0))
             .put("last_revenue", state.optString("last_revenue", "0"))
@@ -1587,9 +1644,7 @@ class OfflineMarket(
         val f = ProdCatalog.facility(type) ?: throw EngineError("Nieznany typ zakładu")
         val net = networkOf(state)
         if (net.nodes.size >= 24) throw EngineError("Limit 24 zakładów na firmę")
-        TechTree.unlockOf(type)?.let { t ->
-            if (t.id !in techDone(state)) throw EngineError("Ten zakład wymaga technologii: ${t.name} (zakładka Drzewo)")
-        }
+        facilityLock(state, type)?.let { throw EngineError("Ten zakład wymaga badania: $it (zakładka Drzewo)") }
         spendCash(state, f.buildCost, "budowa: ${f.name}")
         // Budowę wykonują lokalni wykonawcy: pieniądze trafiają do gospodarstw domowych.
         householdPool = householdPool.add(f.buildCost)
@@ -2018,7 +2073,7 @@ class OfflineMarket(
             val shares = engine.assets[symbol]?.supply?.toDouble() ?: 0.0
             if (shares > 0) {
                 // Wartość godziwa: gotówka + ok. 2000 h gry obecnego zysku (zdyskontowane przyszłe wyniki), na akcję.
-                val fair = (stateDecimal(state, "cash").toDouble() + kotlin.math.max(0.0, ema) * 2000.0) / shares
+                val fair = (stateDecimal(state, "cash").toDouble() + kotlin.math.max(0.0, ema) * 2000.0) / shares * techEffects(state).valuation
                 state.put("fair_value", fair)
             }
             net.save()

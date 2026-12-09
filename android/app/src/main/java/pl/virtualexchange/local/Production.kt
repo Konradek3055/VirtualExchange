@@ -343,84 +343,267 @@ internal fun Double.r3(): Double = kotlin.math.round(this * 1000.0) / 1000.0
 internal fun minD(a: Double, b: Double) = min(a, b)
 
 /**
- * Drzewo technologii firmy gracza: nowe typy zakładów i usprawnienia odblokowuje się badaniami.
- * Każdy węzeł ma koszt (płace badaczy), czas w godzinach gry i wymagania: wcześniejsze technologie,
- * minimalne zatrudnienie i reputację. Firmy botów i giganci mają technologię „od zawsze”.
+ * Drzewa rozwoju firm (jak drzewa badań w grach strategicznych): wspólne „Zarządzanie”
+ * i osobne drzewo branżowe zależne od profilu firmy. Węzły mają wiele poziomów; każdy poziom
+ * kosztuje (pensje badaczy) i trwa w godzinach gry, a wymagania to poziomy wcześniejszych węzłów,
+ * zatrudnienie i reputacja. Węzły zarządzania zapisują się w polach *_level firmy (stara ekonomia).
  */
-object TechTree {
-    class Tech(
-        val id: String, val name: String, val icon: String, val cost: Int, val hours: Int,
-        val requires: List<String>, val unlocks: List<String> = emptyList(),
-        val effect: String, val description: String,
+object Research {
+    class Node(
+        val id: String, val name: String, val icon: String,
+        val max: Int, val baseCost: Double, val hours: Double,
+        val requires: List<Pair<String, Int>>,
+        val effect: String, val perLevel: Double,
+        val description: String,
         val col: Int, val row: Int,
+        val unlocks: List<String> = emptyList(),
+        val field: String? = null,
         val minEmployees: Int = 0, val minReputation: Double = 0.0,
-    )
-
-    val techs = listOf(
-        Tech("base", "Działalność gospodarcza", "🏢", 0, 0, emptyList(),
-            listOf("farm", "ore_mine", "oil_well", "silicon_pit", "store"),
-            "Surowce i sklep", "Rejestracja firmy: wolno wydobywać surowce, uprawiać ziemię i prowadzić sklep.", 0, 2),
-        Tech("food", "Przetwórstwo żywności", "🥫", 2_500, 6, listOf("base"), listOf("food_plant"),
-            "Zakład spożywczy", "Linie produkcyjne i normy sanitarne – zboże zamienia się w żywność dla sklepów.", 1, 0),
-        Tech("energy", "Energetyka", "⚡", 5_000, 8, listOf("base"), listOf("power_plant"),
-            "Własna elektrownia", "Turbina na ropę: tańszy prąd niż z sieci dla połączonych zakładów.", 1, 1),
-        Tech("metal", "Metalurgia", "🔥", 4_000, 8, listOf("base"), listOf("smelter"),
-            "Huta stali", "Wielki piec i walcownia – z rudy powstaje stal.", 1, 2),
-        Tech("heavy", "Ciężki sprzęt górniczy", "⛏", 6_000, 10, listOf("base"), emptyList(),
-            "+25% wydobycia surowców", "Większe koparki i taśmociągi w kopalniach, szybach i na polach.", 1, 3),
-        Tech("storage", "Magazyn wysokiego składowania", "📦", 3_500, 6, listOf("base"), emptyList(),
-            "Magazyn ×3", "Regały i wózki widłowe: mniej towaru marnuje się przy nadprodukcji.", 1, 4),
-        Tech("lean", "Lean manufacturing", "📈", 8_000, 12, listOf("food"), emptyList(),
-            "+10% produkcji zakładów", "Kaizen i standaryzacja pracy – mniej przestojów na każdej linii.", 2, 0),
-        Tech("refine", "Rafinacja ropy", "⛽", 6_000, 10, listOf("energy"), listOf("refinery"),
-            "Rafineria", "Destylacja frakcyjna: z ropy powstaje paliwo dla ludzi i transportu.", 2, 1),
-        Tech("semis", "Półprzewodniki", "▦", 14_000, 16, listOf("energy", "metal"), listOf("chip_fab"),
-            "Fabryka chipów", "Clean room i fotolitografia starszej generacji – krzem zamienia się w chipy.", 2, 2, minEmployees = 12),
-        Tech("crypto", "Kryptografia i koparki", "₿", 9_000, 12, listOf("energy"), listOf("crypto_farm"),
-            "Koparka VXC", "Firmowa serwerownia kopiąca VirtualCoin w sieci VexHash.", 2, 3),
-        Tech("contracts", "Logistyka kontraktowa", "🚚", 6_000, 10, listOf("storage"), emptyList(),
-            "Kary umowne −50%, sklepy +25%", "Planowanie dostaw i bufor bezpieczeństwa – mniej braków w umowach.", 2, 4),
-        Tech("heat", "Odzysk ciepła", "♨", 9_000, 12, listOf("refine"), emptyList(),
-            "−20% zużycia energii", "Wymienniki ciepła i kogeneracja: odpadowe ciepło wraca do procesu.", 3, 1),
-        Tech("automation", "Automatyzacja", "🤖", 25_000, 24, listOf("lean", "semis"), emptyList(),
-            "−25% potrzebnych pracowników", "Sterowniki PLC i roboty przemysłowe przy powtarzalnych czynnościach.", 3, 0),
-        Tech("machines", "Budowa maszyn", "⚙", 16_000, 20, listOf("semis", "metal"), listOf("machine_works"),
-            "Fabryka maszyn", "Obrabiarki CNC ze stali i sterowników – maszyny dla przemysłu i ludzi.", 3, 2),
-        Tech("electronics", "Elektronika użytkowa", "📱", 18_000, 20, listOf("semis"), listOf("electronics_plant"),
-            "Montownia elektroniki", "Montaż SMT: telefony i laptopy z chipów i stali.", 3, 3),
-        Tech("ecommerce", "Sprzedaż online", "🛒", 10_000, 12, listOf("contracts"), emptyList(),
-            "Sklepy +50%", "Sklep internetowy i kurierzy – więcej klientów na tę samą sieć sklepów.", 3, 4),
-        Tech("robotics", "Robotyka", "🦾", 40_000, 36, listOf("automation", "machines"), emptyList(),
-            "+15% produkcji, −15% pracowników", "Linie w pełni zrobotyzowane, praca na trzy zmiany.", 4, 0),
-        Tech("euv", "Litografia EUV", "🔬", 60_000, 48, listOf("machines"), listOf("litho_factory"),
-            "Fabryka litografów", "Źródło światła 13,5 nm i optyka próżniowa. Najtrudniejsza maszyna świata.", 4, 2, minReputation = 55.0),
-        Tech("foundry", "Odlewnia 3 nm", "🏭", 80_000, 48, listOf("euv"), listOf("foundry"),
-            "Odlewnia wafli", "Proces 3 nm: wafle krzemowe naświetlane maszynami EUV.", 5, 2, minEmployees = 25),
-        Tech("ai", "Akceleratory AI", "🧠", 45_000, 36, listOf("foundry", "electronics"), listOf("gpu_lab"),
-            "Montaż akceleratorów", "Projekt chipów do sieci neuronowych – najdroższy towar gospodarki.", 6, 2),
-    )
-    private val byId = techs.associateBy { it.id }
-    fun tech(id: String) = byId[id]
-    /** Technologia odblokowująca dany typ zakładu. */
-    fun unlockOf(facility: String): Tech? = techs.firstOrNull { facility in it.unlocks }
-
-    /** Wszystkie wymagane wcześniej technologie (do „zaliczenia” już zbudowanych zakładów w starych zapisach). */
-    fun withPrerequisites(id: String, out: MutableSet<String> = linkedSetOf()): Set<String> {
-        val t = byId[id] ?: return out
-        if (out.add(id)) t.requires.forEach { withPrerequisites(it, out) }
-        return out
+        val costGrowth: Double = 1.7,
+    ) {
+        fun cost(level: Int): Double = if (field != null) 500.0 * (level + 1) * (level + 1) else baseCost * Math.pow(costGrowth, level.toDouble())
+        fun hoursFor(level: Int): Double = hours * (1.0 + 0.6 * level)
+        /** Opis efektu dla danego poziomu (np. „+12% produkcji”). */
+        fun effectText(level: Int): String {
+            val v = perLevel * level
+            fun pct(x: Double) = "${Math.round(x * 100)}%"
+            return when (effect) {
+                "unlock" -> if (unlocks.isEmpty()) "Podstawa drzewa" else "Odblokowuje: " + unlocks.joinToString { ProdCatalog.facility(it)?.name ?: it }
+                "output" -> "+${pct(v)} produkcji zakładów"
+                "raw" -> "+${pct(v)} wydobycia i upraw"
+                "energy" -> "−${pct(v)} zużycia energii"
+                "workers" -> "−${pct(v)} potrzebnych pracowników"
+                "storage" -> "+${pct(v)} pojemności magazynu"
+                "retail" -> "+${pct(v)} sprzedaży w sklepach"
+                "penalty" -> "−${pct(v)} kar umownych"
+                "speed" -> "+${pct(v)} tempa badań"
+                "costs" -> "−${pct(v)} kosztów płac"
+                "valuation" -> "+${pct(v)} wyceny giełdowej"
+                "diversify" -> "Zakłady podstawowe z innych branż"
+                "office" -> "Większe biuro: więcej klientów i zarządzanie"
+                else -> ""
+            }
+        }
     }
 
-    class Effects(val output: Double, val raw: Double, val energy: Double, val workers: Double,
-                  val storage: Double, val retail: Double, val penalty: Double)
+    class Tree(val id: String, val name: String, val icon: String, val nodes: List<Node>) {
+        fun node(id: String) = nodes.firstOrNull { it.id == id }
+    }
 
-    fun effects(done: Set<String>): Effects = Effects(
-        output = (if ("lean" in done) 1.10 else 1.0) * (if ("robotics" in done) 1.15 else 1.0),
-        raw = if ("heavy" in done) 1.25 else 1.0,
-        energy = if ("heat" in done) 0.80 else 1.0,
-        workers = (if ("automation" in done) 0.75 else 1.0) * (if ("robotics" in done) 0.85 else 1.0),
-        storage = if ("storage" in done) 3.0 else 1.0,
-        retail = 1.0 + (if ("contracts" in done) 0.25 else 0.0) + (if ("ecommerce" in done) 0.5 else 0.0),
-        penalty = if ("contracts" in done) 0.5 else 1.0,
-    )
+    private fun unlock(id: String, name: String, icon: String, cost: Double, hours: Double, req: List<Pair<String, Int>>,
+                       unlocks: List<String>, desc: String, col: Int, row: Int, emp: Int = 0, rep: Double = 0.0) =
+        Node(id, name, icon, 1, cost, hours, req, "unlock", 0.0, desc, col, row, unlocks, minEmployees = emp, minReputation = rep)
+
+    private fun boost(id: String, name: String, icon: String, max: Int, cost: Double, hours: Double, req: List<Pair<String, Int>>,
+                      effect: String, per: Double, desc: String, col: Int, row: Int, emp: Int = 0) =
+        Node(id, name, icon, max, cost, hours, req, effect, per, desc, col, row, minEmployees = emp)
+
+    val management = Tree("management", "Zarządzanie", "🏢", listOf(
+        Node("office", "Biuro i zarząd", "🏢", 10, 0.0, 1.0, emptyList(), "office", 0.0,
+            "Siedziba firmy. Każdy poziom to więcej klientów i otwiera dalsze działy.", 0, 2, field = "office_level"),
+        Node("marketing", "Marketing", "📣", 10, 0.0, 1.5, listOf("office" to 1), "retail", 0.02,
+            "Kampanie i marka: więcej klientów i sprzedaży w sklepach.", 1, 0, field = "marketing_level"),
+        Node("research", "Dział R&D", "🔬", 10, 0.0, 2.0, listOf("office" to 2), "speed", 0.10,
+            "Inżynierowie i laboratoria – szybsze badania w obu drzewach.", 1, 1, field = "research_level"),
+        Node("production", "Produkcja", "⚙", 10, 0.0, 1.5, listOf("office" to 1), "output", 0.015,
+            "Organizacja zmian i normy pracy w zakładach.", 1, 3, field = "production_level"),
+        Node("logistics", "Logistyka", "🚚", 10, 0.0, 1.5, listOf("office" to 2), "storage", 0.10,
+            "Transport i magazyny: większe zapasy, sprawniejsze dostawy.", 1, 4, field = "logistics_level"),
+        boost("ecommerce", "E-commerce", "🛒", 5, 3_000.0, 6.0, listOf("marketing" to 3), "retail", 0.06,
+            "Sklep internetowy i kurierzy.", 2, 0),
+        boost("quality", "Kontrola jakości", "✅", 5, 3_500.0, 6.0, listOf("research" to 3), "output", 0.02,
+            "Mniej braków i reklamacji – więcej dobrych sztuk z tej samej linii.", 2, 1),
+        boost("hr", "Kadry i szkolenia", "👥", 5, 2_500.0, 5.0, listOf("office" to 3), "workers", 0.03,
+            "Szkolenia i lepsza organizacja – ta sama praca mniejszym zespołem.", 2, 2),
+        boost("finance", "Finanse i controlling", "💼", 5, 3_000.0, 6.0, listOf("office" to 3), "costs", 0.03,
+            "Budżety i kontrola kosztów płac.", 2, 3),
+        boost("legal", "Prawnicy i umowy", "⚖", 5, 2_500.0, 5.0, listOf("logistics" to 3), "penalty", 0.12,
+            "Lepsze klauzule i planowanie – niższe kary za braki w dostawach.", 2, 4),
+        boost("culture", "Kultura organizacyjna", "🤝", 3, 8_000.0, 12.0, listOf("hr" to 3), "workers", 0.04,
+            "Niska rotacja i doświadczeni ludzie.", 3, 2),
+        boost("investor", "Relacje inwestorskie", "📊", 3, 9_000.0, 12.0, listOf("finance" to 3), "valuation", 0.08,
+            "Raporty i konferencje wynikowe – rynek wycenia firmę wyżej.", 3, 3),
+        Node("diversify", "Dywersyfikacja", "🌐", 1, 40_000.0, 36.0, listOf("finance" to 5, "office" to 8), "diversify", 0.0,
+            "Holding z oddziałami w innych branżach: wolno budować podstawowe zakłady spoza profilu.", 4, 3),
+    ))
+
+    private val food = Tree("food", "Spożywcza", "🌾", listOf(
+        unlock("base", "Gospodarstwo i sklep", "🌱", 0.0, 0.0, emptyList(), listOf("farm", "store"),
+            "Pola uprawne i pierwsza sieć sklepów.", 0, 2),
+        boost("agronomy", "Agronomia i nawożenie", "🌾", 5, 2_000.0, 5.0, listOf("base" to 1), "raw", 0.06,
+            "Lepsze odmiany, nawozy i płodozmian – wyższe plony.", 1, 0),
+        unlock("food", "Przetwórstwo żywności", "🥫", 2_500.0, 6.0, listOf("base" to 1), listOf("food_plant"),
+            "Linie produkcyjne i normy sanitarne – zboże staje się żywnością.", 1, 2),
+        boost("cold", "Magazyny i chłodnie", "❄", 3, 2_000.0, 5.0, listOf("base" to 1), "storage", 1.0,
+            "Chłodnie wydłużają trwałość – mniej towaru się marnuje.", 1, 4),
+        unlock("energy", "Energetyka", "⚡", 5_000.0, 8.0, listOf("food" to 1), listOf("power_plant"),
+            "Własna elektrownia: tańszy prąd dla połączonych zakładów.", 2, 1),
+        boost("lines", "Linie produkcyjne", "📈", 5, 4_000.0, 8.0, listOf("food" to 1), "output", 0.04,
+            "Szybsze maszyny pakujące i krótsze przezbrojenia.", 2, 2),
+        boost("brand", "Marka własna", "🏷", 5, 3_500.0, 6.0, listOf("food" to 1), "retail", 0.08,
+            "Rozpoznawalne opakowania – klienci wybierają Twoje produkty.", 2, 3),
+        unlock("refine", "Biopaliwa i rafinacja", "⛽", 6_000.0, 10.0, listOf("energy" to 1), listOf("refinery"),
+            "Paliwo z ropy i odpadów rolnych.", 3, 1),
+        boost("automation", "Automatyzacja linii", "🤖", 5, 9_000.0, 14.0, listOf("lines" to 3), "workers", 0.05,
+            "Roboty paletyzujące i sterowniki PLC.", 3, 2),
+        boost("franchise", "Franczyza", "🏪", 5, 6_000.0, 10.0, listOf("brand" to 3), "retail", 0.10,
+            "Sklepy partnerów pod Twoją marką.", 3, 3),
+        boost("coldchain", "Łańcuch chłodniczy", "🚚", 3, 5_000.0, 8.0, listOf("cold" to 3), "penalty", 0.15,
+            "Pewne dostawy w umowach – mniej kar.", 3, 4),
+        boost("robotics", "Robotyka magazynowa", "🦾", 3, 20_000.0, 24.0, listOf("automation" to 3, "cold" to 2), "output", 0.05,
+            "Zautomatyzowane magazyny pracujące całą dobę.", 4, 2),
+    ))
+
+    private val industry = Tree("industry", "Przemysł", "🏭", listOf(
+        unlock("base", "Wydobycie surowców", "⛏", 0.0, 0.0, emptyList(), listOf("ore_mine", "oil_well", "silicon_pit", "store"),
+            "Kopalnie rudy, szyby naftowe i odkrywki krzemu.", 0, 2),
+        boost("heavy", "Ciężki sprzęt górniczy", "🚜", 5, 3_000.0, 6.0, listOf("base" to 1), "raw", 0.06,
+            "Większe koparki i taśmociągi.", 1, 0),
+        unlock("energy", "Energetyka", "⚡", 5_000.0, 8.0, listOf("base" to 1), listOf("power_plant"),
+            "Turbina na ropę: tańszy prąd niż z sieci.", 1, 1),
+        unlock("metal", "Metalurgia", "🔥", 4_000.0, 8.0, listOf("base" to 1), listOf("smelter"),
+            "Wielki piec i walcownia – z rudy powstaje stal.", 1, 2),
+        boost("storage", "Składowanie hurtowe", "📦", 3, 2_000.0, 5.0, listOf("base" to 1), "storage", 1.0,
+            "Place składowe i suwnice.", 1, 4),
+        unlock("refine", "Rafinacja ropy", "⛽", 6_000.0, 10.0, listOf("energy" to 1), listOf("refinery"),
+            "Destylacja frakcyjna – paliwo dla ludzi i transportu.", 2, 1),
+        boost("steelworks", "Ciągłe odlewanie stali", "🏗", 5, 5_000.0, 8.0, listOf("metal" to 1), "output", 0.04,
+            "Linia ciągła zamiast wsadów – większa wydajność huty.", 2, 2),
+        boost("heat", "Odzysk ciepła", "♨", 5, 4_000.0, 8.0, listOf("energy" to 1), "energy", 0.05,
+            "Wymienniki i kogeneracja.", 2, 3),
+        boost("automation", "Automatyzacja", "🤖", 5, 9_000.0, 14.0, listOf("steelworks" to 3), "workers", 0.05,
+            "Sterowniki PLC i roboty przy powtarzalnych czynnościach.", 3, 0),
+        unlock("machines", "Budowa maszyn", "⚙", 16_000.0, 20.0, listOf("metal" to 1, "steelworks" to 2), listOf("machine_works"),
+            "Obrabiarki CNC – maszyny dla przemysłu i ludzi.", 3, 2),
+        unlock("crypto", "Kryptografia i koparki", "₿", 9_000.0, 12.0, listOf("energy" to 1, "heat" to 1), listOf("crypto_farm"),
+            "Firmowa serwerownia kopiąca VirtualCoin.", 3, 3),
+        unlock("semis", "Elektronika przemysłowa", "▦", 14_000.0, 16.0, listOf("machines" to 1), listOf("chip_fab"),
+            "Sterowniki i chipy do własnych maszyn.", 4, 2, emp = 15),
+        boost("robotics", "Robotyka", "🦾", 3, 20_000.0, 24.0, listOf("automation" to 3, "machines" to 1), "output", 0.06,
+            "Linie w pełni zrobotyzowane, praca na trzy zmiany.", 4, 0),
+        unlock("euv", "Litografia EUV", "🔬", 60_000.0, 48.0, listOf("semis" to 1), listOf("litho_factory"),
+            "Najtrudniejsza maszyna świata: źródło światła 13,5 nm.", 5, 2, rep = 55.0),
+    ))
+
+    private val technology = Tree("technology", "Technologie", "💻", listOf(
+        unlock("base", "Start-up technologiczny", "💡", 0.0, 0.0, emptyList(), listOf("silicon_pit", "store"),
+            "Własne źródło krzemu i salon sprzedaży.", 0, 2),
+        unlock("energy", "Energetyka", "⚡", 5_000.0, 8.0, listOf("base" to 1), listOf("power_plant"),
+            "Stabilne zasilanie dla fabryk.", 1, 1),
+        unlock("semis", "Półprzewodniki", "▦", 14_000.0, 16.0, listOf("base" to 1), listOf("chip_fab"),
+            "Clean room i fotolitografia starszej generacji.", 1, 2, emp = 10),
+        unlock("crypto", "Kryptografia", "₿", 9_000.0, 12.0, listOf("base" to 1), listOf("crypto_farm"),
+            "Serwerownia kopiąca VirtualCoin.", 1, 3),
+        boost("green", "Zielona energia", "🌿", 5, 4_000.0, 8.0, listOf("energy" to 1), "energy", 0.06,
+            "Panele i umowy PPA – mniejsze zużycie prądu z sieci.", 2, 1),
+        boost("cleanroom", "Clean room klasy 1", "🧪", 5, 6_000.0, 10.0, listOf("semis" to 1), "output", 0.04,
+            "Mniej zanieczyszczeń – wyższy uzysk dobrych chipów.", 2, 2),
+        unlock("electronics", "Elektronika użytkowa", "📱", 18_000.0, 20.0, listOf("semis" to 1), listOf("electronics_plant"),
+            "Montaż SMT: telefony i laptopy.", 2, 3),
+        boost("fabauto", "Automatyzacja fabów", "🤖", 5, 12_000.0, 16.0, listOf("cleanroom" to 3), "workers", 0.05,
+            "Roboty transportujące wafle między maszynami.", 3, 1),
+        unlock("machines", "Precyzyjne maszyny", "⚙", 16_000.0, 20.0, listOf("cleanroom" to 2), listOf("machine_works"),
+            "Własne narzędzia produkcyjne.", 3, 2),
+        boost("online", "Sprzedaż online", "🛒", 5, 5_000.0, 8.0, listOf("electronics" to 1), "retail", 0.08,
+            "Sklep internetowy i premiery produktów.", 3, 3),
+        unlock("euv", "Litografia EUV", "🔬", 60_000.0, 48.0, listOf("machines" to 1), listOf("litho_factory"),
+            "Źródło światła 13,5 nm i optyka próżniowa.", 4, 2, rep = 55.0),
+        unlock("foundry", "Odlewnia 3 nm", "🏭", 80_000.0, 48.0, listOf("euv" to 1), listOf("foundry"),
+            "Wafle krzemowe naświetlane maszynami EUV.", 5, 2, emp = 25),
+        unlock("ai", "Akceleratory AI", "🧠", 45_000.0, 36.0, listOf("foundry" to 1, "electronics" to 1), listOf("gpu_lab"),
+            "Chipy do sieci neuronowych – najdroższy towar gospodarki.", 6, 2),
+        boost("datacenter", "Centra danych AI", "🖥", 3, 60_000.0, 48.0, listOf("ai" to 1), "output", 0.06,
+            "Własne superkomputery projektują lepsze chipy.", 7, 2),
+    ))
+
+    private val consumer = Tree("consumer", "Dobra konsumpcyjne", "🛍", listOf(
+        unlock("base", "Sieć sklepów", "🏪", 0.0, 0.0, emptyList(), listOf("store", "farm"),
+            "Sklepy i własne pola na start.", 0, 2),
+        unlock("food", "Przetwórstwo żywności", "🥫", 2_500.0, 6.0, listOf("base" to 1), listOf("food_plant"),
+            "Produkty spożywcze pod własną marką.", 1, 1),
+        boost("ads", "Reklama masowa", "📺", 5, 2_500.0, 5.0, listOf("base" to 1), "retail", 0.08,
+            "Telewizja, billboardy i influencerzy.", 1, 2),
+        boost("logistics2", "Centrum dystrybucji", "📦", 3, 2_000.0, 5.0, listOf("base" to 1), "storage", 1.0,
+            "Duży magazyn centralny.", 1, 3),
+        unlock("electronics", "Elektronika użytkowa", "📱", 18_000.0, 20.0, listOf("ads" to 2), listOf("electronics_plant"),
+            "Montaż sprzętu z kupowanych chipów i stali.", 2, 1),
+        boost("ecom", "E-commerce", "🛒", 5, 4_000.0, 6.0, listOf("ads" to 2), "retail", 0.08,
+            "Sklep internetowy z dostawą w 24 h.", 2, 2),
+        unlock("energy", "Energetyka", "⚡", 5_000.0, 8.0, listOf("logistics2" to 1), listOf("power_plant"),
+            "Tańszy prąd dla zakładów.", 2, 3),
+        boost("loyalty", "Program lojalnościowy", "💳", 3, 7_000.0, 10.0, listOf("ecom" to 3), "retail", 0.10,
+            "Stali klienci wracają częściej.", 3, 2),
+        boost("automation", "Automatyzacja", "🤖", 5, 9_000.0, 14.0, listOf("electronics" to 1), "workers", 0.05,
+            "Zrobotyzowane linie montażu.", 3, 1),
+        unlock("machines", "Sprzęt AGD (maszyny)", "⚙", 16_000.0, 20.0, listOf("automation" to 2), listOf("machine_works"),
+            "Pralki, lodówki i narzędzia.", 4, 1),
+    ))
+
+    private val services = Tree("services", "Usługi", "🧾", listOf(
+        unlock("base", "Punkty obsługi", "🏪", 0.0, 0.0, emptyList(), listOf("store"),
+            "Lokale usługowe i sprzedaż.", 0, 2),
+        boost("crm", "CRM i obsługa klienta", "☎", 5, 2_000.0, 5.0, listOf("base" to 1), "retail", 0.08,
+            "Klienci wracają, gdy ktoś ich pamięta.", 1, 1),
+        boost("ops", "Standardy operacyjne", "📋", 5, 2_000.0, 5.0, listOf("base" to 1), "workers", 0.04,
+            "Procedury i szkolenia – sprawniejszy zespół.", 1, 3),
+        unlock("crypto", "Usługi IT i koparki", "₿", 9_000.0, 12.0, listOf("crm" to 2), listOf("crypto_farm", "power_plant"),
+            "Serwerownia, własna energia i kopanie VXC.", 2, 1),
+        boost("platform", "Platforma online", "🌐", 5, 5_000.0, 8.0, listOf("crm" to 3), "retail", 0.10,
+            "Aplikacja i rezerwacje online.", 2, 2),
+        boost("outsourcing", "Outsourcing", "🧑‍💻", 5, 4_000.0, 8.0, listOf("ops" to 2), "costs", 0.04,
+            "Część zadań taniej na zewnątrz.", 2, 3),
+        boost("franchise", "Franczyza usług", "🤝", 3, 10_000.0, 14.0, listOf("platform" to 3), "retail", 0.12,
+            "Partnerzy w innych miastach pod Twoją marką.", 3, 2),
+        unlock("food", "Catering i gastronomia", "🍽", 6_000.0, 8.0, listOf("platform" to 2), listOf("food_plant", "farm"),
+            "Własna kuchnia centralna i dostawy.", 3, 3),
+    ))
+
+    val sectorTrees = mapOf("food" to food, "industry" to industry, "technology" to technology, "consumer" to consumer, "services" to services)
+    val sectorNames = mapOf("food" to "Spożywcza", "industry" to "Przemysł", "technology" to "Technologie", "consumer" to "Dobra konsumpcyjne", "services" to "Usługi")
+
+    fun sectorTree(sector: String): Tree = sectorTrees[sector] ?: industry
+    fun treesFor(sector: String): List<Tree> = listOf(sectorTree(sector), management)
+    fun allNodes(): List<Node> = (sectorTrees.values.flatMap { it.nodes } + management.nodes)
+    fun anyNode(id: String): Node? = management.node(id) ?: sectorTrees.values.firstNotNullOfOrNull { it.node(id) }
+
+    /** Węzły (we wszystkich drzewach), które odblokowują dany zakład. */
+    fun unlockersOf(facility: String): List<Node> = allNodes().filter { facility in it.unlocks }.distinctBy { it.id }
+
+    class Effects(val output: Double, val raw: Double, val energy: Double, val workers: Double,
+                  val storage: Double, val retail: Double, val penalty: Double, val speed: Double,
+                  val costs: Double, val valuation: Double, val diversify: Boolean)
+
+    fun effects(levels: Map<String, Int>, sector: String): Effects {
+        var output = 1.0; var raw = 1.0; var energy = 1.0; var workers = 1.0; var storage = 1.0
+        var retail = 1.0; var penalty = 1.0; var speed = 1.0; var costs = 1.0; var valuation = 1.0; var diversify = false
+        val seen = HashSet<String>()
+        (treesFor(sector).flatMap { it.nodes } + allNodes()).forEach { n ->
+            if (!seen.add(n.id)) return@forEach
+            val l = levels[n.id] ?: 0
+            if (l <= 0) return@forEach
+            val v = n.perLevel * l
+            when (n.effect) {
+                "output" -> output *= 1 + v
+                "raw" -> raw *= 1 + v
+                "energy" -> energy *= (1 - v).coerceAtLeast(0.4)
+                "workers" -> workers *= (1 - v).coerceAtLeast(0.4)
+                "storage" -> storage *= 1 + v
+                "retail" -> retail *= 1 + v
+                "penalty" -> penalty *= (1 - v).coerceAtLeast(0.1)
+                "speed" -> speed *= 1 + v
+                "costs" -> costs *= (1 - v).coerceAtLeast(0.5)
+                "valuation" -> valuation *= 1 + v
+                "diversify" -> diversify = true
+            }
+        }
+        return Effects(output, raw, energy, workers, storage, retail, penalty, speed, costs, valuation, diversify)
+    }
+
+    /** Wszystkie wcześniejsze węzły w drzewie (do zaliczenia zakładów zbudowanych w starych zapisach). */
+    fun withPrerequisites(tree: Tree, id: String, out: MutableMap<String, Int> = LinkedHashMap()): Map<String, Int> {
+        val n = tree.node(id) ?: anyNode(id) ?: return out
+        if ((out[id] ?: 0) < 1) out[id] = 1
+        n.requires.forEach { (r, lvl) -> if ((out[r] ?: 0) < lvl) { out[r] = lvl; withPrerequisites(tree, r, out) } }
+        return out
+    }
 }
