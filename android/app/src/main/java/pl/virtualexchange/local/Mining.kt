@@ -1,0 +1,299 @@
+package pl.virtualexchange.local
+
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Kopanie kryptowalut przez gracza – droga do wpływu na rynek bez zakładania firmy.
+ *
+ * Model wzorowany na prawdziwych sieciach proof-of-work:
+ *  - każda moneta ma własny algorytm, czas bloku, nagrodę, halving i dostrajaną trudność,
+ *  - nagroda trafia do górników proporcjonalnie do mocy (pula) albo w całości do znalazcy bloku (solo),
+ *  - reszta sieci (NPC) dokłada lub wyłącza koparki zależnie od opłacalności, więc „gorączka” szybko się kończy,
+ *  - górnicy z sieci sprzedają część nagród na giełdzie, a nowe monety zwiększają podaż.
+ * Sprzęt kupuje się od firm z gospodarki (karty od Nerovii, ASIC-e od Sileki) – gdy im brakuje towaru,
+ * zostaje droższy import.
+ */
+object MiningCatalog {
+    class Coin(
+        val symbol: String,
+        val name: String,
+        val algo: String,
+        val unit: String,
+        /** Docelowy czas bloku w minutach gry. */
+        val blockMinutes: Double,
+        val initialReward: Double,
+        val halvingBlocks: Int,
+        val retargetBlocks: Int,
+        /** Moc reszty sieci na starcie. */
+        val npcStartHash: Double,
+        /** Koszt reszty sieci w USD na jednostkę mocy na dobę gry: prąd + amortyzacja sprzętu (rok). */
+        val npcCostPerUnitDay: Double,
+    )
+
+    val coins = listOf(
+        Coin("BTC", "Bitcoin", "SHA-256", "TH/s", 10.0, 0.00175, 52_560, 144, 60_000.0, 0.16),
+        Coin("VXC", "VirtualCoin", "VexHash", "MH/s", 2.5, 0.04, 210_240, 288, 7_000.0, 0.032),
+        Coin("KRN", "Kryon", "KryoHash", "MH/s", 1.0, 6.0, 525_600, 720, 60_000.0, 0.045),
+    )
+    val coinSymbols = setOf("VXC", "KRN")
+    fun coin(symbol: String) = coins.firstOrNull { it.symbol == symbol }
+
+    class Hardware(
+        val id: String,
+        val kind: String,           // gpu | asic | rig
+        val name: String,
+        val price: Double,
+        val watts: Double,
+        /** Moc na algorytmie (tylko pasujące algorytmy). */
+        val hash: Map<String, Double>,
+        /** Ile jednostek towaru z gospodarki zużywa produkcja (karty: „gpu” Nerovii, ASIC: „chips” Sileki). */
+        val units: Double = 0.0,
+        /** Rama koparki: liczba gniazd i moc zasilacza w W. */
+        val slots: Int = 0,
+        val psu: Double = 0.0,
+        val note: String = "",
+    )
+
+    val hardware = listOf(
+        Hardware("nx2060", "gpu", "Nerovia NX 2060", 280.0, 130.0, mapOf("VexHash" to 28.0, "KryoHash" to 18.0), 0.15,
+            note = "Tania na start, słaba sprawność."),
+        Hardware("nx3070", "gpu", "Nerovia NX 3070", 520.0, 140.0, mapOf("VexHash" to 62.0, "KryoHash" to 40.0), 0.28,
+            note = "Najlepszy stosunek mocy do prądu na VexHash."),
+        Hardware("nx3080", "gpu", "Nerovia NX 3080", 780.0, 230.0, mapOf("VexHash" to 98.0, "KryoHash" to 70.0), 0.42,
+            note = "Mocna, ale grzeje i ciągnie prąd."),
+        Hardware("nx4090", "gpu", "Nerovia NX 4090", 1650.0, 320.0, mapOf("VexHash" to 135.0, "KryoHash" to 128.0), 0.9,
+            note = "Flagowiec; najlepsza na KryoHash."),
+        Hardware("hf_s9", "asic", "Hashforge S9", 180.0, 1350.0, mapOf("SHA-256" to 14.0), 2.0,
+            note = "Stary ASIC z drugiej ręki. Opłaca się tylko przy bardzo tanim prądzie."),
+        Hardware("hf_s19", "asic", "Hashforge S19", 1900.0, 3250.0, mapOf("SHA-256" to 95.0), 12.0,
+            note = "Standard kopalni Bitcoina."),
+        Hardware("hf_s21", "asic", "Hashforge S21", 4800.0, 3550.0, mapOf("SHA-256" to 200.0), 25.0,
+            note = "Najnowszy ASIC, najniższe zużycie na TH."),
+        Hardware("rig6", "rig", "Rama 6×GPU + zasilacz 1000 W", 140.0, 0.0, emptyMap(), slots = 6, psu = 1000.0,
+            note = "Otwarta rama, riser-y, zasilacz 80+ Gold."),
+        Hardware("rig6p", "rig", "Rama 6×GPU + zasilacz 1600 W", 260.0, 0.0, emptyMap(), slots = 6, psu = 1600.0,
+            note = "Mocniejszy zasilacz pod NX 3080/4090."),
+    )
+    fun hw(id: String) = hardware.firstOrNull { it.id == id }
+
+    class Location(
+        val id: String,
+        val name: String,
+        val slots: Int,
+        val maxKw: Double,
+        val coolingKw: Double,
+        val power: Double,          // USD/kWh
+        val rentPerDay: Double,
+        val price: Double,
+        val ambient: Double,
+        val description: String,
+    )
+
+    val locations = listOf(
+        Location("room", "Pokój", 2, 1.8, 1.4, 0.24, 0.0, 0.0, 23.0, "Gniazdko w mieszkaniu i otwarte okno. Taryfa domowa."),
+        Location("garage", "Garaż", 6, 7.0, 5.0, 0.19, 4.0, 1_500.0, 18.0, "Osobne przyłącze 7 kW i wentylatory w ścianie."),
+        Location("warehouse", "Hala magazynowa", 16, 30.0, 20.0, 0.13, 25.0, 9_000.0, 20.0, "Taryfa przemysłowa i klimatyzacja."),
+        Location("hydro", "Kontener przy elektrowni wodnej", 40, 120.0, 90.0, 0.06, 120.0, 45_000.0, 12.0,
+            "Prąd prosto z turbiny. Najtaniej na świecie, ale trzeba mieć skalę."),
+    )
+    fun location(id: String) = locations.firstOrNull { it.id == id }
+
+    /** Poziomy chłodzenia lokalizacji: wentylatory → klimatyzacja → chłodzenie zanurzeniowe. */
+    val coolingNames = listOf("Standard", "Wentylatory przemysłowe", "Klimatyzacja precyzyjna", "Chłodzenie zanurzeniowe")
+    fun coolingMult(level: Int) = 1.0 + 0.35 * level
+    fun coolingCost(loc: Location, level: Int) = (loc.coolingKw * 260.0 * (level + 1)).coerceAtLeast(300.0)
+
+    /** Tryby pracy: eco (undervolt), standard, OC. */
+    fun modeHash(mode: String) = when (mode) { "eco" -> 0.82; "oc" -> 1.14; else -> 1.0 }
+    fun modeWatts(mode: String) = when (mode) { "eco" -> 0.66; "oc" -> 1.32; else -> 1.0 }
+    fun modeWear(mode: String) = when (mode) { "eco" -> 0.7; "oc" -> 1.7; else -> 1.0 }
+}
+
+/** Stan sieci jednej monety. */
+class CoinNetwork(val symbol: String) {
+    var height = 0L
+    var difficultyHash = 0.0
+    var npcHash = 0.0
+    var reward = 0.0
+    var windowBlocks = 0
+    var windowMinutes = 0.0
+    var minted = 0.0
+    /** Ostatnio policzona moc gracza i firm (do widoku). */
+    var playerHash = 0.0
+    var companyHash = 0.0
+    val log = ArrayDeque<JSONObject>()
+
+    fun toJson(): JSONObject = JSONObject().put("symbol", symbol).put("height", height).put("difficulty_hash", difficultyHash)
+        .put("npc_hash", npcHash).put("reward", reward).put("window_blocks", windowBlocks).put("window_minutes", windowMinutes)
+        .put("minted", minted).put("log", JSONArray().also { a -> log.forEach { a.put(it) } })
+
+    companion object {
+        fun from(o: JSONObject): CoinNetwork = CoinNetwork(o.optString("symbol")).apply {
+            height = o.optLong("height"); difficultyHash = o.optDouble("difficulty_hash", 0.0)
+            npcHash = o.optDouble("npc_hash", 0.0); reward = o.optDouble("reward", 0.0)
+            windowBlocks = o.optInt("window_blocks"); windowMinutes = o.optDouble("window_minutes", 0.0)
+            minted = o.optDouble("minted", 0.0)
+            o.optJSONArray("log")?.let { a -> for (i in 0 until a.length()) log.addLast(a.getJSONObject(i)) }
+        }
+    }
+}
+
+/** Urządzenie w kopalni gracza. */
+class MiningDevice(
+    val id: Int,
+    val model: String,
+    var rig: Int = 0,            // GPU: id ramy (0 = w magazynie)
+    var installed: Boolean = false, // ASIC / rama: zajmuje gniazdo lokalizacji
+    var condition: Double = 100.0,
+    var mode: String = "std",
+    var coin: String = "",       // rama i ASIC: kopana moneta
+    var broken: Boolean = false,
+    var hours: Double = 0.0,
+) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("model", model).put("rig", rig).put("installed", installed)
+        .put("condition", condition).put("mode", mode).put("coin", coin).put("broken", broken).put("hours", hours)
+
+    companion object {
+        fun from(o: JSONObject) = MiningDevice(o.optInt("id"), o.optString("model"), o.optInt("rig"), o.optBoolean("installed"),
+            o.optDouble("condition", 100.0), o.optString("mode", "std"), o.optString("coin"), o.optBoolean("broken"), o.optDouble("hours", 0.0))
+    }
+}
+
+/** Cała kopalnia gracza + sieci monet. Rozliczenia pieniędzy robi [OfflineMarket]. */
+class MiningState {
+    val networks = LinkedHashMap<String, CoinNetwork>()
+    val devices = ArrayList<MiningDevice>()
+    var seq = 0
+    var location = "room"
+    val owned = linkedSetOf("room")
+    val cooling = HashMap<String, Int>()
+    val poolMode = HashMap<String, String>()
+    var temperature = 23.0
+    var tripped = false
+    var noPower = false
+    var minedUsdTotal = 0.0
+    var powerCostTotal = 0.0
+    val minedTotal = HashMap<String, Double>()
+    /** Godzinowe podsumowania (ostatnie 48 h gry): przychód, prąd, moc. */
+    val history = ArrayDeque<JSONObject>()
+    val events = ArrayDeque<JSONObject>()
+    var hourAcc = JSONObject()
+    var hourMinutes = 0.0
+    var startedAt = 0L
+
+    fun ensureNetworks(price: (String) -> Double) {
+        MiningCatalog.coins.forEach { c ->
+            if (networks.containsKey(c.symbol)) return@forEach
+            networks[c.symbol] = CoinNetwork(c.symbol).apply {
+                npcHash = c.npcStartHash
+                difficultyHash = c.npcStartHash
+                reward = c.initialReward
+            }
+            if (!poolMode.containsKey(c.symbol)) poolMode[c.symbol] = "pool"
+        }
+    }
+
+    fun event(time: Long, text: String, tone: String = "info") {
+        events.addFirst(JSONObject().put("t", time).put("text", text).put("tone", tone))
+        while (events.size > 40) events.removeLast()
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("networks", JSONObject().also { o -> networks.forEach { (k, v) -> o.put(k, v.toJson()) } })
+        .put("devices", JSONArray().also { a -> devices.forEach { a.put(it.toJson()) } })
+        .put("seq", seq).put("location", location)
+        .put("owned", JSONArray().also { a -> owned.forEach { a.put(it) } })
+        .put("cooling", JSONObject().also { o -> cooling.forEach { (k, v) -> o.put(k, v) } })
+        .put("pool", JSONObject().also { o -> poolMode.forEach { (k, v) -> o.put(k, v) } })
+        .put("temperature", temperature).put("tripped", tripped).put("no_power", noPower)
+        .put("mined_usd_total", minedUsdTotal).put("power_cost_total", powerCostTotal)
+        .put("mined_total", JSONObject().also { o -> minedTotal.forEach { (k, v) -> o.put(k, v) } })
+        .put("history", JSONArray().also { a -> history.forEach { a.put(it) } })
+        .put("events", JSONArray().also { a -> events.forEach { a.put(it) } })
+        .put("hour_acc", hourAcc).put("hour_minutes", hourMinutes).put("started_at", startedAt)
+
+    fun load(o: JSONObject?) {
+        if (o == null) return
+        o.optJSONObject("networks")?.let { n ->
+            val keys = n.keys(); while (keys.hasNext()) { val k = keys.next(); networks[k] = CoinNetwork.from(n.getJSONObject(k)) }
+        }
+        o.optJSONArray("devices")?.let { a -> for (i in 0 until a.length()) devices.add(MiningDevice.from(a.getJSONObject(i))) }
+        seq = o.optInt("seq", devices.maxOfOrNull { it.id } ?: 0)
+        location = o.optString("location", "room")
+        o.optJSONArray("owned")?.let { a -> for (i in 0 until a.length()) owned.add(a.getString(i)) }
+        o.optJSONObject("cooling")?.let { c -> val keys = c.keys(); while (keys.hasNext()) { val k = keys.next(); cooling[k] = c.optInt(k) } }
+        o.optJSONObject("pool")?.let { c -> val keys = c.keys(); while (keys.hasNext()) { val k = keys.next(); poolMode[k] = c.optString(k) } }
+        temperature = o.optDouble("temperature", 23.0); tripped = o.optBoolean("tripped"); noPower = o.optBoolean("no_power")
+        minedUsdTotal = o.optDouble("mined_usd_total", 0.0); powerCostTotal = o.optDouble("power_cost_total", 0.0)
+        o.optJSONObject("mined_total")?.let { c -> val keys = c.keys(); while (keys.hasNext()) { val k = keys.next(); minedTotal[k] = c.optDouble(k, 0.0) } }
+        o.optJSONArray("history")?.let { a -> for (i in 0 until a.length()) history.addLast(a.getJSONObject(i)) }
+        o.optJSONArray("events")?.let { a -> for (i in 0 until a.length()) events.addLast(a.getJSONObject(i)) }
+        hourAcc = o.optJSONObject("hour_acc") ?: JSONObject(); hourMinutes = o.optDouble("hour_minutes", 0.0)
+        startedAt = o.optLong("started_at", 0L)
+    }
+
+    fun loc() = MiningCatalog.location(location) ?: MiningCatalog.locations.first()
+    fun coolingKw(): Double = loc().coolingKw * MiningCatalog.coolingMult(cooling[location] ?: 0)
+    fun usedSlots(): Int = devices.count { it.installed }
+    fun gpusOn(rigId: Int) = devices.filter { it.rig == rigId && MiningCatalog.hw(it.model)?.kind == "gpu" }
+
+    /** Jednostka pracująca w gnieździe: rama z kartami albo ASIC. */
+    class RunUnit(val device: MiningDevice, val watts: Double, val hash: Double, val algo: String, val coin: String, val status: String)
+
+    /** Pobór i moc każdej zainstalowanej jednostki przed ograniczeniami lokalizacji (bez temperatury). */
+    fun units(): List<RunUnit> = devices.filter { it.installed }.map { d ->
+        val hw = MiningCatalog.hw(d.model)!!
+        val coin = MiningCatalog.coin(d.coin)
+        if (hw.kind == "asic") {
+            val algo = "SHA-256"
+            val ok = !d.broken && coin?.algo == algo
+            val h = if (ok) (hw.hash[algo] ?: 0.0) * MiningCatalog.modeHash(d.mode) * conditionMult(d.condition) else 0.0
+            RunUnit(d, if (ok) hw.watts * MiningCatalog.modeWatts(d.mode) else 0.0, h, algo, d.coin,
+                when { d.broken -> "Uszkodzony"; coin == null -> "Wybierz monetę"; else -> "Pracuje" })
+        } else {
+            val cards = gpusOn(d.id).filter { !it.broken }
+            val algo = coin?.algo ?: ""
+            val watts = cards.sumOf { (MiningCatalog.hw(it.model)?.watts ?: 0.0) * MiningCatalog.modeWatts(d.mode) }
+            val supported = cards.all { MiningCatalog.hw(it.model)?.hash?.containsKey(algo) == true }
+            val status = when {
+                coin == null -> "Wybierz monetę"
+                cards.isEmpty() -> "Brak kart"
+                !supported -> "Karty nie obsługują ${coin.algo}"
+                watts > hw.psu -> "Za słaby zasilacz (${watts.toInt()} W > ${hw.psu.toInt()} W)"
+                else -> "Pracuje"
+            }
+            if (status != "Pracuje") RunUnit(d, 0.0, 0.0, algo, d.coin, status)
+            else RunUnit(d, watts + 35.0, cards.sumOf { (MiningCatalog.hw(it.model)?.hash?.get(algo) ?: 0.0) *
+                conditionMult(it.condition) } * MiningCatalog.modeHash(d.mode), algo, d.coin, status)
+        }
+    }
+
+    fun conditionMult(c: Double) = if (c >= 60.0) 1.0 else 0.7 + 0.5 * c / 100.0
+
+    /** Temperatura w lokalizacji z bilansu ciepła; powyżej 80°C sprzęt dławi taktowanie. */
+    fun computeTemperature(heatKw: Double): Double = loc().ambient + 58.0 * heatKw / max(0.1, coolingKw())
+    fun throttle(t: Double) = if (t <= 80.0) 1.0 else max(0.3, 1.0 - (t - 80.0) * 0.04)
+
+    /** Godzinowe zużycie sprzętu (w punktach stanu %) przy danej temperaturze i trybie. */
+    fun wear(t: Double, mode: String): Double {
+        val heat = if (t > 65.0) 1.0 + ((t - 65.0) / 10.0).let { it * it } else 1.0
+        return 0.004 * heat * MiningCatalog.modeWear(mode)
+    }
+
+    companion object {
+        /** Proces Poissona: liczba bloków w odcinku czasu. */
+        fun poisson(rnd: java.util.Random, mean: Double): Int {
+            if (mean <= 0.0) return 0
+            if (mean > 30.0) return max(0, (mean + kotlin.math.sqrt(mean) * rnd.nextGaussian()).toInt())
+            val l = exp(-mean); var k = 0; var p = 1.0
+            do { k++; p *= rnd.nextDouble() } while (p > l)
+            return k - 1
+        }
+
+        fun clampGrowth(x: Double) = min(0.015, max(-0.02, x))
+    }
+}

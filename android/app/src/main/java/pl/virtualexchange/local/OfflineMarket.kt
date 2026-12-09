@@ -4,7 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.RoundingMode
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 import java.util.Random
 
 /**
@@ -68,6 +72,15 @@ class OfflineMarket(
     private val contracts = ArrayList<JSONObject>()
     private var contractSeq = 0
     private var lastEconomyTick = simNow
+    /**
+     * Zegar giełdy = zegar telefonu. Transakcje, świece i statystyki 24 h żyją w prawdziwym czasie,
+     * a gospodarka (produkcja, kopanie, umowy) w przyspieszonym czasie gry [simNow].
+     */
+    private var marketTs = wallClock()
+    /** Ukryta „prawdziwa” wartość aktywa: boty obserwują ją z szumem, a cena za nią podąża. */
+    private val fundamentals = HashMap<String, Double>()
+    /** Kopalnia gracza i sieci kryptowalut. Musi powstać przed blokiem init. */
+    private val mining = MiningState()
 
     private class Seed(val symbol: String, val name: String, val supply: String, val price: String)
 
@@ -83,6 +96,7 @@ class OfflineMarket(
         Seed("TSLA", "Tesla (symulacja)", "100000", "250"),
         Seed("AMD", "AMD (symulacja)", "100000", "160"),
         Seed("VXC", "VirtualCoin (kopany)", "21000", "40"),
+        Seed("KRN", "Kryon (kopany GPU)", "5000000", "0.85"),
         Seed("FERR", "Ferrum Steelworks", "4000", "22"),
         Seed("SLCA", "Sileca Semiconductors", "3500", "45"),
         Seed("LTHV", "Lithova Systems", "500", "680"),
@@ -123,20 +137,12 @@ class OfflineMarket(
         listOf("Kuba", "Ola", "Wieloryb", "Marek").forEach { traders.add(engine.createAccount(it, true, BigDecimal("1000000")).id) }
         ensureStarterAssets()
         ensureGiants()
-        warmUp(WARMUP_STEPS)
-        ensureTradeHistory()
         lastEconomyTick = simNow
-        syncClock()
+        mining.ensureNetworks(this::coinPrice)
+        backfillMarket(BACKFILL_MS)
         } else {
             require(restoredState.optInt("version") == 1) {
                 "Nieobsługiwana wersja zapisu offline"
-            }
-
-            // Stare wersje przyspieszały zegar gry; przesuwamy ich oś czasu bez zmiany odstępów.
-            val savedClock = restoredState.optLong("simNow", 0L)
-            val drift = savedClock - wallClock()
-            if (restoredState.has("simNow") && drift > MAX_CLOCK_DRIFT_MS) {
-                rebaseSnapshotTimes(restoredState, drift)
             }
 
             engine.restore(restoredState.getJSONObject("engine"))
@@ -200,11 +206,23 @@ class OfflineMarket(
             dropLegacyUserReferencePrices()
             val added = ensureStarterAssets()
             ensureGiants()
-            added.forEach { symbol ->
-                makers.forEach { requote(it, symbol) }
-                repeat(10) { traderAction(symbol, alwaysAct = true) }
+            mining.load(restoredState.optJSONObject("mining"))
+            mining.ensureNetworks(this::coinPrice)
+            restoredState.optJSONObject("fundamentals")?.let { f ->
+                val keys = f.keys()
+                while (keys.hasNext()) { val k = keys.next(); fundamentals[k] = f.optDouble(k, 0.0) }
             }
-            syncClock()
+            if (restoredState.optInt("marketVersion", 1) < MARKET_VERSION) {
+                // Starsze zapisy miały zegar giełdy przyspieszony razem z grą (świece co 15 minut, czas
+                // „z przyszłości”). Historię notowań budujemy od nowa w prawdziwym czasie; salda i zlecenia zostają.
+                engine.clearHistory()
+                backfillMarket(BACKFILL_MS)
+            } else {
+                marketTs = max(restoredState.optLong("marketTs", wallClock()), 0L)
+                engine.clock = { marketTs }
+                added.forEach { symbol -> makers.forEach { requote(it, symbol) } }
+                catchUpMarket(max(marketTs, wallClock()))
+            }
             settleEconomy()
         }
     }
@@ -234,6 +252,10 @@ class OfflineMarket(
             .put("traders", traderRows)
             .put("refPrices", refs)
             .put("simNow", simNow)
+            .put("marketTs", marketTs)
+            .put("marketVersion", MARKET_VERSION)
+            .put("fundamentals", JSONObject().also { f -> fundamentals.forEach { (k, v) -> f.put(k, v) } })
+            .put("mining", mining.toJson())
             .put("lastEconomyTick", lastEconomyTick)
             .put("economyPool", economyPool.toPlainString())
             .put("householdPool", householdPool.toPlainString())
@@ -246,16 +268,6 @@ class OfflineMarket(
             .put("contracts", JSONArray().also { a -> contracts.forEach { a.put(it) } })
             .put("contractSeq", contractSeq)
             .put("engine", engine.snapshot())
-    }
-
-    /** Symulowana historia: boty handlują "w przyspieszonym czasie", żeby wykres nie był pusty po starcie. */
-    private fun warmUp(steps: Int) {
-        val stepMs = 20_000L
-        simNow = wallClock() - steps * stepMs
-        engine.clock = { simNow }
-        refPrices.keys.forEach { sym -> makers.forEach { requote(it, sym) } }
-        repeat(steps) { step(stepMs) }
-        engine.clock = { simNow }
     }
 
     private fun companyState(symbol: String): JSONObject {
@@ -613,7 +625,7 @@ class OfflineMarket(
         catch (_: EngineError) { /* Spółka pozostaje notowana; niedoszły float nie cofa debiutu. */ }
         try {
             makers.forEach { requote(it, ticker) }
-            repeat(8) { traderAction(ticker, alwaysAct = true) }
+            repeat(8) { traderAction(ticker) }
         } catch (_: Exception) {
             // Listing został zakończony. Problem płynności nie cofa debiutu.
         }
@@ -749,7 +761,7 @@ class OfflineMarket(
             val state = states.getValue(key)
             if (key.startsWith("P:")) {
                 val issuerId = state.optInt("ipo_escrow_account_id", -1)
-                val issuerCash = engine.accounts[issuerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO
+                val issuerCash = engine.accounts[issuerId]?.bal(LocalEngine.USD)?.available?.setScale(2, RoundingMode.DOWN) ?: BigDecimal.ZERO
                 if (issuerCash.signum() > 0) {
                     engine.spendUsd(issuerId, issuerCash)
                     state.put("cash", stateDecimal(state, "cash").add(issuerCash).toPlainString())
@@ -794,15 +806,18 @@ class OfflineMarket(
         botBusinessDecisions()
     }
 
-    /** Publiczny zegar rynku, wspólny dla wykresów, statystyk i rozliczeń. */
-    val clockMs: Long get() = simNow
+    /** Zegar giełdy (prawdziwy czas): wykresy, transakcje i statystyki 24 h. */
+    val clockMs: Long get() = marketTs
 
-    /** Synchronizacja do zegara telefonu. Nigdy nie cofa historii transakcji. */
+    /** Zegar gry (przyspieszony): produkcja, kopanie, umowy, rejestracja firm. */
+    val gameClockMs: Long get() = simNow
+
+    /** Dogania zegar telefonu. Nigdy nie cofa historii transakcji. */
     @Synchronized
     fun syncClock() {
         val realNow = wallClock()
-        if (realNow > simNow) simNow = realNow
-        engine.clock = { simNow }
+        if (realNow > marketTs) marketTs = realNow
+        engine.clock = { marketTs }
     }
 
     /** Suma USD w kontach, puli gospodarki i kasach wszystkich spółek. */
@@ -813,6 +828,12 @@ class OfflineMarket(
         privateBusinesses.values.forEach { total = total.add(stateDecimal(it, "cash")) }
         return total
     }
+
+    /** Rozbicie sumy USD (diagnostyka testów). */
+    @Synchronized
+    fun economyBreakdown(): String = "engine=${engine.issuedUsd()} pool=$economyPool hh=$householdPool gov=$governmentTreasury " +
+        "companies=" + companyDevelopment.entries.joinToString(",") { it.key + ":" + it.value.optString("cash") } +
+        " private=" + privateBusinesses.entries.joinToString(",") { it.key + ":" + it.value.optString("cash") }
 
     @Synchronized
     fun demandPool(): BigDecimal = economyPool
@@ -839,16 +860,6 @@ class OfflineMarket(
     private fun hasLiquidity(symbol: String): Boolean =
         engine.orderBook(symbol, 1).let { it.first.isNotEmpty() || it.second.isNotEmpty() }
 
-    /** Uzupełnia startową historię realnymi transakcjami, nie ręcznie generowanymi świecami. */
-    private fun ensureTradeHistory(minTrades: Int = 8, attempts: Int = 80) {
-        botUniverse().forEach { symbol ->
-            var left = attempts
-            while (left-- > 0 && engine.recentTrades(symbol, minTrades).size < minTrades) {
-                traderAction(symbol, alwaysAct = true)
-            }
-        }
-    }
-
     /** Usuwa stare oferty makerów dla spółek o sztucznej cenie 10 USD. */
     private fun dropLegacyUserReferencePrices() {
         val legacy = engine.assets.values.filter { asset ->
@@ -859,44 +870,6 @@ class OfflineMarket(
             refPrices.remove(asset.symbol)
             makers.forEach { maker ->
                 engine.openOrdersOf(maker, asset.symbol).forEach { engine.cancelOrder(maker, it.id) }
-            }
-        }
-    }
-
-    /** Przesuwa stare znaczniki czasu, jeśli poprzednia wersja przyspieszała simNow względem zegara telefonu. */
-    private fun rebaseSnapshotTimes(state: JSONObject, delta: Long) {
-        val eng = state.getJSONObject("engine")
-        fun shift(rows: JSONArray?, key: String) {
-            if (rows == null) return
-            for (i in 0 until rows.length()) {
-                val row = rows.getJSONObject(i)
-                if (row.has(key)) row.put(key, row.getLong(key) - delta)
-            }
-        }
-        shift(eng.optJSONArray("trades"), "ts")
-        shift(eng.optJSONArray("orders"), "createdAt")
-        shift(eng.optJSONArray("assets"), "createdAt")
-        // Świece zostaną odbudowane z przesuniętych transakcji.
-        eng.remove("candles")
-        state.put("simNow", state.getLong("simNow") - delta)
-        if (state.has("lastEconomyTick")) state.put("lastEconomyTick", state.getLong("lastEconomyTick") - delta)
-        val development = state.optJSONObject("companyDevelopment")
-        if (development != null) {
-            val keys = development.keys()
-            while (keys.hasNext()) {
-                val company = development.getJSONObject(keys.next())
-                if (company.has("last_settlement")) {
-                    company.put("last_settlement", company.getLong("last_settlement") - delta)
-                }
-            }
-        }
-        val privateRows = state.optJSONObject("privateBusinesses")
-        if (privateRows != null) {
-            val keys = privateRows.keys()
-            while (keys.hasNext()) {
-                val company = privateRows.getJSONObject(keys.next())
-                listOf("registered_at", "registration_due_at", "operating_since", "ipo_due_at", "last_settlement")
-                    .forEach { key -> if (company.has(key)) company.put(key, company.getLong(key) - delta) }
             }
         }
     }
@@ -1072,58 +1045,196 @@ class OfflineMarket(
         companyState(asset.symbol)
     }
 
-    /** Krok botów przesuwa zegar symulacji o 15 minut; jawny argument pozwala ustawić inny krok. */
+    /**
+     * Jeden krok symulacji (co ok. 1,5 s w aplikacji):
+     *  - gospodarka przesuwa się o [GAME_STEP_MS] czasu gry (albo o jawne [simulatedMs]),
+     *  - giełda dogania prawdziwy zegar: wartości fundamentalne, kwotowania makerów i zlecenia botów.
+     */
     @Synchronized
     fun step(simulatedMs: Long = 0L) {
-        if (simulatedMs > 0L) {
-            simNow += simulatedMs
-            engine.clock = { simNow }
-        } else {
-            simNow += GAME_STEP_MS
-            engine.clock = { simNow }
-        }
-        val universe = botUniverse()
-        if (rnd.nextDouble() < 0.62 && universe.isNotEmpty()) {
-            val symbol = universe[rnd.nextInt(universe.size)]
-            requote(makers[rnd.nextInt(makers.size)], symbol)
-        }
-        repeat(1 + rnd.nextInt(2)) { traderAction() }
+        simNow += if (simulatedMs > 0L) simulatedMs else GAME_STEP_MS
+        // Na zamrożonym zegarze (testy) giełda i tak idzie naprzód o MIN_TICK_MS na krok.
+        val target = max(marketTs + MIN_TICK_MS, wallClock())
+        if (target - marketTs > CATCHUP_TICK_MS) catchUpMarket(target) else marketTick(target)
         settleEconomy()
+        miningTick(if (simulatedMs > 0L) simulatedMs else GAME_STEP_MS)
         engine.prune()
     }
 
-
     private fun px(v: BigDecimal): BigDecimal = v.setScale(if (v >= BigDecimal.ONE) 2 else 6, RoundingMode.HALF_UP)
 
+    /** Parametry rynku instrumentu: dzienna zmienność, częstość transakcji (na sekundę) i głębokość poziomu w USD. */
+    private class MarketProfile(val vol: Double, val rate: Double, val levelUsd: Double)
+
+    private fun profile(symbol: String): MarketProfile = when {
+        symbol == "BTC" -> MarketProfile(0.030, 0.55, 30000.0)
+        symbol == "ETH" -> MarketProfile(0.038, 0.42, 16000.0)
+        symbol in MiningCatalog.coinSymbols -> MarketProfile(0.060, 0.20, 2500.0)
+        symbol in giantSymbols -> MarketProfile(0.024, 0.16, 2200.0)
+        engine.assets[symbol]?.creatorId != null -> MarketProfile(0.040, 0.06, 700.0)
+        else -> MarketProfile(0.017, 0.24, 9000.0)
+    }
+
+    /** Wartość, do której ciąży fundament: wycena z wyników spółki albo cena odniesienia. */
+    private fun fundamentalTarget(symbol: String): Pair<Double, Double>? {
+        val fair = companyDevelopment[symbol]?.optDouble("fair_value", 0.0) ?: 0.0
+        if (fair > 0.0) return fair to ln(2.0) / (2 * 86400.0)         // spółki z wynikami: półokres 2 doby
+        val ref = referencePrice(symbol)?.toDouble() ?: return null
+        return ref to ln(2.0) / (20 * 86400.0)                          // pozostałe: bardzo słabe kotwiczenie
+    }
+
+    private fun fundamentalOf(symbol: String): Double {
+        fundamentals[symbol]?.takeIf { it > 0.0 }?.let { return it }
+        val start = engine.assets[symbol]?.lastPrice?.takeIf { it.signum() > 0 }?.toDouble()
+            ?: referencePrice(symbol)?.toDouble() ?: return 0.0
+        fundamentals[symbol] = start
+        return start
+    }
+
+    /** Ewolucja wartości fundamentalnej: proces Ornsteina–Uhlenbecka w logarytmie + rzadkie „wiadomości” (skoki). */
+    private fun evolveFundamental(symbol: String, dtSec: Double) {
+        val f0 = fundamentalOf(symbol)
+        if (f0 <= 0.0 || dtSec <= 0.0) return
+        val p = profile(symbol)
+        val sigma = p.vol / sqrt(86_400.0)
+        var lf = ln(f0)
+        fundamentalTarget(symbol)?.let { (target, kappa) ->
+            if (target > 0.0) lf += min(1.0, kappa * dtSec) * (ln(target) - lf)
+        }
+        lf += sigma * sqrt(dtSec) * rnd.nextGaussian()
+        // Wiadomości: średnio ok. 2 na dobę na instrument, typowa skala ~1/3 dziennej zmienności.
+        if (rnd.nextDouble() < 2.0 * dtSec / 86_400.0) lf += rnd.nextGaussian() * p.vol * 0.35
+        fundamentals[symbol] = exp(lf)
+    }
+
+    /** Trwały wpływ zlecenia na wartość (duże zakupy gracza lub wyprzedaż górników przesuwają rynek na dłużej). */
+    private fun permanentImpact(symbol: String, signedUsd: Double, strength: Double = 1.0) {
+        val f = fundamentalOf(symbol)
+        if (f <= 0.0 || signedUsd == 0.0) return
+        val p = profile(symbol)
+        val depth = p.levelUsd * 6.0
+        val move = (0.30 * p.vol * strength * signedUsd / depth).coerceIn(-0.15, 0.15)
+        fundamentals[symbol] = f * (1.0 + move)
+    }
+
+    /** Zlecenie gracza (z interfejsu) – po realizacji wpływa trwale na wartość aktywa. */
+    @Synchronized
+    fun playerOrder(symbol: String, side: String, type: String, quantity: BigDecimal, price: BigDecimal?): PlaceResult {
+        val result = engine.placeOrder(playerId, symbol, side, type, quantity, price)
+        val usd = result.fills.sumOf { it.price.multiply(it.quantity).toDouble() }
+        if (usd > 0.0) permanentImpact(result.order.symbol, if (side == "buy") usd else -usd)
+        return result
+    }
+
+    private fun marketTick(target: Long) {
+        val dt = (target - marketTs) / 1000.0
+        marketTs = target
+        engine.clock = { marketTs }
+        val universe = botUniverse()
+        universe.forEach { evolveFundamental(it, dt) }
+        cancelStaleTraderOrders()
+        universe.forEach { symbol ->
+            // Makerzy odświeżają kwotowania co kilka sekund albo gdy któraś strona księgi się wyczerpała.
+            val (bids, asks) = engine.orderBook(symbol, 2)
+            if (bids.size < 2 || asks.size < 2 || rnd.nextDouble() < min(1.0, dt / 4.0)) {
+                requote(makers[rnd.nextInt(makers.size)], symbol)
+            }
+            val n = poisson(profile(symbol).rate * dt).coerceAtMost(8)
+            repeat(n) { traderAction(symbol) }
+        }
+    }
+
+    /** Nadrabianie przerwy (aplikacja była zamknięta): do [CATCHUP_MAX_MS] wstecz, krokiem minutowym. */
+    private fun catchUpMarket(target: Long) {
+        val from = max(marketTs, target - CATCHUP_MAX_MS)
+        marketTs = from
+        engine.clock = { marketTs }
+        var t = from
+        while (t < target) {
+            val next = min(target, t + 60_000L)
+            val dt = (next - t) / 1000.0
+            marketTs = t + (next - t) / 2
+            val universe = botUniverse()
+            universe.forEach { evolveFundamental(it, dt) }
+            universe.forEach { symbol ->
+                requote(makers[rnd.nextInt(makers.size)], symbol)
+                // W trybie nadrabiania kilka transakcji na minutę wystarcza na pełne świece z knotami.
+                val n = poisson(profile(symbol).rate * dt).coerceAtMost(4)
+                repeat(n) { traderAction(symbol) }
+            }
+            t = next
+        }
+        marketTs = target
+        engine.clock = { marketTs }
+        cancelStaleTraderOrders()
+    }
+
+    /** Historia notowań dla nowej gry: kilka godzin realnego handlu botów przed teraz. */
+    private fun backfillMarket(spanMs: Long) {
+        val now = wallClock()
+        marketTs = now - spanMs
+        engine.clock = { marketTs }
+        botUniverse().forEach { symbol -> fundamentalOf(symbol); makers.forEach { requote(it, symbol) } }
+        catchUpMarket(now)
+    }
+
+    private fun poisson(mean: Double): Int {
+        if (mean <= 0.0) return 0
+        if (mean > 30.0) return max(0, (mean + sqrt(mean) * rnd.nextGaussian()).toInt())
+        val l = exp(-mean)
+        var k = 0
+        var p = 1.0
+        do { k++; p *= rnd.nextDouble() } while (p > l)
+        return k - 1
+    }
+
+    /** Zlecenia limit botów-traderów żyją krótko (jak prawdziwe zlecenia „przy cenie”). */
+    private fun cancelStaleTraderOrders() {
+        val cutoff = marketTs - 90_000L
+        traders.forEach { id ->
+            engine.ordersOf(id, 60).filter { (it.status == "OPEN" || it.status == "PARTIAL") && it.createdAt < cutoff }
+                .forEach { try { engine.cancelOrder(id, it.id) } catch (_: EngineError) { } }
+        }
+    }
+
+    /**
+     * Market maker: drabinka 6 poziomów po obu stronach wokół własnej oceny ceny
+     * (ostatnia cena + zaszumiona obserwacja fundamentu + korekta zapasu).
+     */
     private fun requote(maker: Int, symbol: String) {
         engine.openOrdersOf(maker, symbol).forEach { engine.cancelOrder(maker, it.id) }
         val asset = engine.assets[symbol] ?: return
-        val ref = referencePrice(symbol) ?: return
-        val history = engine.recentTrades(symbol, 32).asReversed()
-        val last = if (asset.lastPrice.signum() > 0) asset.lastPrice else ref
-        val prices = history.map { it.price.toDouble() }.filter { it > 0.0 }
-        val momentum = if (prices.size >= 2) (prices.last() / prices.first() - 1.0).coerceIn(-0.08, 0.08) else 0.0
-        val volatility = if (prices.size >= 3) prices.zipWithNext().mapNotNull { (a, b) ->
-            if (a > 0.0) kotlin.math.abs(b / a - 1.0) else null
-        }.average().takeIf { it.isFinite() } ?: 0.0 else 0.0
-        val held = engine.accounts[maker]?.bal(symbol)?.available ?: BigDecimal.ZERO
+        val f = fundamentalOf(symbol)
+        if (f <= 0.0) return
+        val last = asset.lastPrice.takeIf { it.signum() > 0 }?.toDouble() ?: f
+        val p = profile(symbol)
+        val observed = f * (1.0 + rnd.nextGaussian() * 0.0015)
+        val held = engine.accounts[maker]?.bal(symbol)?.let { it.available.add(it.locked) } ?: BigDecimal.ZERO
         val inventoryShare = if (asset.supply.signum() > 0) held.divide(asset.supply, 8, RoundingMode.DOWN).toDouble() else 0.0
-        val inventorySkew = ((0.08 - inventoryShare) * 0.004).coerceIn(-0.003, 0.003)
-        // Ceny spółek z produkcją ciąży ku wartości godziwej z wyników (zysk, gotówka).
-        val fairValue = companyDevelopment[symbol]?.optDouble("fair_value", 0.0) ?: 0.0
-        val fundamental = if (fairValue > 0.0 && last.signum() > 0)
-            ((fairValue / last.toDouble()) - 1.0).coerceIn(-0.25, 0.25) * 0.02 else 0.0
-        val adjustment = (1.0 + momentum * 0.18 + inventorySkew + fundamental + rnd.nextGaussian() * 0.00015).coerceIn(0.90, 1.10)
-        val fair = last.multiply(BigDecimal.valueOf(adjustment)).max(BigDecimal("0.000001"))
-        val spreadBase = (0.0012 + volatility * 1.35).coerceIn(0.0012, 0.010)
-        val levelQty = asset.supply.multiply(BigDecimal("0.003")).setScale(4, RoundingMode.DOWN)
-        if (levelQty.signum() <= 0) return
-        for (i in 1..4) {
-            val spread = BigDecimal.valueOf(spreadBase * i)
-            val bid = px(fair.multiply(BigDecimal.ONE.subtract(spread)))
-            val ask = px(fair.multiply(BigDecimal.ONE.add(spread)))
-            if (bid.signum() > 0) try { engine.placeOrder(maker, symbol, "buy", "limit", levelQty, bid) } catch (_: EngineError) { }
-            try { engine.placeOrder(maker, symbol, "sell", "limit", levelQty, ask) } catch (_: EngineError) { }
+        val sigmaMin = p.vol / sqrt(1440.0)
+        // Za dużo akcji w zapasie → taniej, za mało → drożej (ochrona przed wyprzedaniem zapasu).
+        val skew = ((0.35 - inventoryShare) * 0.6 * sigmaMin).coerceIn(-2 * sigmaMin, 2 * sigmaMin)
+        val mid = (last * 0.55 + observed * 0.45) * (1.0 + skew)
+        val tick = if (mid >= 1.0) 0.01 else 0.000001
+        val half = max(tick / mid, sigmaMin * 0.22)
+        val gap = max(tick / mid, sigmaMin * 0.45)
+        val usd = engine.accounts[maker]?.bal(LocalEngine.USD)?.available?.toDouble() ?: 0.0
+        val sellable = engine.accounts[maker]?.bal(symbol)?.available?.toDouble() ?: 0.0
+        var usdLeft = usd * 0.02
+        var qtyLeft = sellable * 0.05
+        for (i in 0 until 6) {
+            val off = half + i * gap * (0.8 + rnd.nextDouble() * 0.4)
+            val size = p.levelUsd * (0.5 + 0.35 * i) * (0.7 + rnd.nextDouble() * 0.6)
+            val bid = px(BigDecimal.valueOf(mid * (1.0 - off)))
+            val ask = px(BigDecimal.valueOf(mid * (1.0 + off)))
+            val bidQty = BigDecimal.valueOf(min(size, usdLeft) / bid.toDouble().coerceAtLeast(1e-9)).setScale(4, RoundingMode.DOWN)
+            val askQty = BigDecimal.valueOf(min(size / ask.toDouble(), qtyLeft)).setScale(4, RoundingMode.DOWN)
+            if (bid.signum() > 0 && bidQty.signum() > 0) try {
+                engine.placeOrder(maker, symbol, "buy", "limit", bidQty, bid); usdLeft -= bidQty.toDouble() * bid.toDouble()
+            } catch (_: EngineError) { }
+            if (askQty.signum() > 0) try {
+                engine.placeOrder(maker, symbol, "sell", "limit", askQty, ask); qtyLeft -= askQty.toDouble()
+            } catch (_: EngineError) { }
         }
     }
 
@@ -1134,8 +1245,8 @@ class OfflineMarket(
         val asset = engine.assets[symbol] ?: return BotSignal(0.0, 0.0, 0.0, 0.0, 0.0)
         val history = engine.recentTrades(symbol, 64).asReversed()
         val prices = history.map { it.price.toDouble() }.filter { it.isFinite() && it > 0.0 }
-        val reference = (referencePrice(symbol) ?: asset.lastPrice.takeIf { it.signum() > 0 }
-            ?: return BotSignal(0.0, 0.0, 0.0, 0.0, 0.0)).toDouble()
+        val reference = fundamentalOf(symbol).takeIf { it > 0.0 } ?: asset.lastPrice.takeIf { it.signum() > 0 }?.toDouble()
+            ?: return BotSignal(0.0, 0.0, 0.0, 0.0, 0.0)
         val last = asset.lastPrice.takeIf { it.signum() > 0 }?.toDouble() ?: prices.lastOrNull() ?: reference
         fun trend(window: Int): Double {
             if (prices.size < 2) return 0.0
@@ -1190,62 +1301,65 @@ class OfflineMarket(
         return out
     }
 
-    private fun traderAction(forcedSymbol: String? = null, alwaysAct: Boolean = false) {
+    /**
+     * Zlecenie bota-tradera na danym instrumencie. Mieszanka strategii jak w symulatorach agentowych (ABIDES):
+     * szum (losowa strona, zlecenia market i limit przy cenie), inwestorzy wartości (fundament z szumem)
+     * i momentum (krótki trend). Strona i wielkość wynikają z sygnału, nie z losowania świecy.
+     */
+    private fun traderAction(symbol: String) {
         if (traders.isEmpty()) return
-        val trader = traders[rnd.nextInt(traders.size)]
-        val universe = botUniverse()
-        if (universe.isEmpty()) return
-
-        // Kontrolowana eksploracja zapobiega pomijaniu rynków o słabszym sygnale.
-        val explore = forcedSymbol == null && rnd.nextDouble() < EXPLORE_PROBABILITY
-        val chosen: Pair<String, BotSignal>
-        if (explore) {
-            val liquid = universe.filter { hasLiquidity(it) }
-            if (liquid.isEmpty()) return
-            val symbol = liquid[rnd.nextInt(liquid.size)]
-            chosen = symbol to signalFor(trader, symbol)
-        } else {
-            val symbols = if (forcedSymbol != null) universe.filter { it == forcedSymbol } else {
-                val sample = linkedSetOf<String>()
-                repeat(minOf(6, universe.size)) { sample.add(universe[rnd.nextInt(universe.size)]) }
-                sample.toList()
-            }
-            if (symbols.isEmpty()) return
-            val ranked = symbols.map { it to signalFor(trader, it) }
-                .sortedByDescending { kotlin.math.abs(it.second.value) }
-            chosen = ranked.firstOrNull { hasLiquidity(it.first) } ?: return
-        }
-
-        val symbol = chosen.first
-        val profile = traders.indexOf(trader)
-        val signal = chosen.second.value
-        val mustAct = explore || alwaysAct
-        val effectiveSignal = if (kotlin.math.abs(signal) < 0.0008) {
-            if (!mustAct && rnd.nextDouble() > 0.16) return
-            if (rnd.nextBoolean()) 0.001 else -0.001
-        } else signal
-        val side = if (effectiveSignal >= 0.0) "buy" else "sell"
-        val account = engine.accounts[trader] ?: return
         val asset = engine.assets[symbol] ?: return
-        val price = asset.lastPrice.takeIf { it.signum() > 0 }
-            ?: engine.orderBook(symbol, 1).let { it.second.firstOrNull()?.price ?: it.first.firstOrNull()?.price }
-            ?: referencePrice(symbol) ?: return
-        if (price.signum() <= 0) return
-
-        val risk = if (profile == 3) 0.04 else 0.015
-        val notional = BigDecimal.valueOf((300.0 + kotlin.math.abs(effectiveSignal) * 100_000.0)
-            .coerceIn(250.0, if (profile == 3) 40_000.0 else 12_000.0))
-        val quantity = if (side == "buy") {
-            val budget = notional.min(account.bal(LocalEngine.USD).available.multiply(BigDecimal.valueOf(risk)))
-            budget.divide(price, 4, RoundingMode.DOWN)
-        } else {
-            val holding = account.bal(symbol).available
-            notional.divide(price, 4, RoundingMode.DOWN)
-                .min(holding.multiply(BigDecimal.valueOf(risk)).setScale(4, RoundingMode.DOWN))
+        val f = fundamentalOf(symbol)
+        val last = asset.lastPrice.takeIf { it.signum() > 0 }?.toDouble() ?: f
+        if (last <= 0.0) return
+        val p = profile(symbol)
+        val sigmaMin = p.vol / sqrt(1440.0)
+        val roll = rnd.nextDouble()
+        var limitOffset: Double? = null
+        val side: String
+        val usd: Double
+        when {
+            roll < 0.30 -> {
+                // Inwestor wartości: obserwuje fundament z błędem ~0,3% i gra na lukę.
+                val gap = (f * (1.0 + rnd.nextGaussian() * 0.003) - last) / last
+                if (kotlin.math.abs(gap) < sigmaMin * 0.6) return
+                side = if (gap > 0) "buy" else "sell"
+                usd = p.levelUsd * min(2.5, 0.3 + kotlin.math.abs(gap) / sigmaMin * 0.25)
+            }
+            roll < 0.45 -> {
+                // Momentum: kontynuacja ruchu z ostatnich ~30 transakcji.
+                val recent = engine.recentTrades(symbol, 30)
+                if (recent.size < 6) return
+                val trend = recent.first().price.toDouble() / recent.last().price.toDouble() - 1.0
+                if (kotlin.math.abs(trend) < sigmaMin * 0.5) return
+                side = if (trend > 0) "buy" else "sell"
+                usd = p.levelUsd * (0.2 + rnd.nextDouble() * 0.5)
+            }
+            else -> {
+                // Szum: losowa strona, rozkład wielkości z grubym ogonem; część jako limit przy cenie.
+                side = if (rnd.nextBoolean()) "buy" else "sell"
+                usd = p.levelUsd * min(3.0, 0.08 * exp(rnd.nextGaussian() * 1.0))
+                if (rnd.nextDouble() < 0.35) limitOffset = sigmaMin * (rnd.nextDouble() * 1.2 - 0.3)
+            }
         }
-        if (quantity.signum() <= 0) return
+        if (usd <= 0.0) return
+        val qty = BigDecimal.valueOf(usd / last).setScale(4, RoundingMode.DOWN)
+        if (qty.signum() <= 0) return
+        // Wybór konta, które stać na zlecenie (boty nie mają nieskończonych pieniędzy ani akcji).
+        val start = rnd.nextInt(traders.size)
+        val trader = (0 until traders.size).map { traders[(start + it) % traders.size] }.firstOrNull { id ->
+            val acct = engine.accounts[id] ?: return@firstOrNull false
+            if (side == "buy") acct.bal(LocalEngine.USD).available.toDouble() > usd * 1.05
+            else acct.bal(symbol).available >= qty
+        } ?: return
         try {
-            engine.placeOrder(trader, symbol, side, "market", quantity, null)
+            val off = limitOffset
+            if (off != null) {
+                val price = px(BigDecimal.valueOf(if (side == "buy") last * (1.0 - off) else last * (1.0 + off)))
+                if (price.signum() > 0) engine.placeOrder(trader, symbol, side, "limit", qty, price)
+            } else {
+                engine.placeOrder(trader, symbol, side, "market", qty, null)
+            }
         } catch (_: EngineError) {
             // Brak płynności lub środków nie tworzy sztucznego obrotu.
         }
@@ -1447,7 +1561,8 @@ class OfflineMarket(
     /** USD z rachunku giełdowego firmy trafia do jej kasy. */
     private fun sweepCompanyAccount(state: JSONObject) {
         val acc = state.optInt("treasury_account_id", -1)
-        val usd = engine.accounts[acc]?.bal(LocalEngine.USD)?.available ?: return
+        // Tylko pełne centy: kasa firmy jest księgowana z dokładnością do 0,01 USD.
+        val usd = engine.accounts[acc]?.bal(LocalEngine.USD)?.available?.setScale(2, RoundingMode.DOWN) ?: return
         if (usd.signum() > 0) {
             engine.spendUsd(acc, usd)
             addCash(state, usd)
@@ -1533,7 +1648,6 @@ class OfflineMarket(
         }
         active.shuffle(rnd)
         val books = active.associate { it.first to HourBook() }
-        val farmShares = ArrayList<Pair<JSONObject, Double>>()
 
         // Faza 1: produkcja w kolejności łańcucha.
         for ((state, net) in active) {
@@ -1659,25 +1773,12 @@ class OfflineMarket(
                 reports.put(node.id.toString(), rep.toJson())
             }
             net.json.put("report", reports)
-            if (book.hashrate > 0) farmShares.add(Pair(state, book.hashrate))
+            // Koparki firm (VexHash) zgłaszają moc do sieci VXC; nagrody rozdziela sieć w miningTick.
+            state.put("farm_hash", book.hashrate * 15.0)
             // Magazyn ma ograniczoną pojemność; nadwyżka się marnuje (koszt złego planowania).
             net.stock.keys.toList().forEach { g -> net.stock[g] = min(net.stock[g] ?: 0.0, 5000.0) }
         }
 
-
-        // Faza 2: wydobycie VXC dzielone proporcjonalnie do mocy (trudność rośnie z liczbą koparek).
-        if (farmShares.isNotEmpty() && engine.assets.containsKey(ProdCatalog.COIN)) {
-            val total = ProdCatalog.BASE_NETWORK_HASHRATE + farmShares.sumOf { it.second }
-            farmShares.forEach { (state, hash) ->
-                val reward = ProdCatalog.BLOCK_REWARD_PER_HOUR.multiply(BigDecimal.valueOf(hash / total))
-                    .setScale(8, RoundingMode.DOWN)
-                if (reward.signum() > 0) {
-                    engine.grantAsset(companyAccount(state), ProdCatalog.COIN, reward)
-                    state.put("mined_total", (state.optString("mined_total", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO)
-                        .add(reward).stripTrailingZeros().toPlainString())
-                }
-            }
-        }
 
         // Faza 3: sprzedaż detaliczna - gospodarstwa domowe kupują koszyk z puli popytu.
         val budget = economyPool.max(BigDecimal.ZERO).multiply(BigDecimal("0.5")).setScale(2, RoundingMode.DOWN)
@@ -1770,8 +1871,8 @@ class OfflineMarket(
             val symbol = state.optString("key").uppercase()
             val shares = engine.assets[symbol]?.supply?.toDouble() ?: 0.0
             if (shares > 0) {
-                // Wartość godziwa: gotówka + 30 dni gry obecnego zysku (zysk szybko zmienia wycenę), na akcję.
-                val fair = (stateDecimal(state, "cash").toDouble() + kotlin.math.max(0.0, ema) * 720.0) / shares
+                // Wartość godziwa: gotówka + ok. 2000 h gry obecnego zysku (zdyskontowane przyszłe wyniki), na akcję.
+                val fair = (stateDecimal(state, "cash").toDouble() + kotlin.math.max(0.0, ema) * 2000.0) / shares
                 state.put("fair_value", fair)
             }
             net.save()
@@ -2091,8 +2192,441 @@ class OfflineMarket(
         }
     }
 
+    // ================================================================ kopanie kryptowalut (gracz)
+
+    private fun coinPrice(symbol: String): Double = engine.assets[symbol]?.lastPrice?.toDouble() ?: 0.0
+
+    /** Konto reszty sieci górników (NPC): dostaje ich nagrody i sprzedaje część na giełdzie. */
+    private fun minerAccount(): Int {
+        engine.accounts.values.firstOrNull { it.isBot && it.name == MINERS_NAME }?.let { return it.id }
+        return engine.createAccount(MINERS_NAME, true, BigDecimal.ZERO).id
+    }
+
+    private fun gameDay(): Long = (simNow - mining.startedAt).coerceAtLeast(0L) / (24 * HOUR_MS) + 1
+
+    private fun gameTimeLabel(t: Long = simNow): String {
+        val rel = (t - mining.startedAt).coerceAtLeast(0L)
+        val day = rel / (24 * HOUR_MS) + 1
+        val minutes = (rel % (24 * HOUR_MS)) / 60_000L
+        return "dzień $day, %02d:%02d".format(minutes / 60, minutes % 60)
+    }
+
+    /** Wypłata z konta gracza na rzecz gospodarki (prąd, czynsz, sprzęt) – pieniądz nie znika. */
+    private fun playerPays(amount: BigDecimal, to: String, seller: JSONObject? = null) {
+        if (amount.signum() <= 0) return
+        engine.spendUsd(playerId, amount)
+        when {
+            seller != null -> addCash(seller, amount)
+            to == "households" -> householdPool = householdPool.add(amount)
+            else -> economyPool = economyPool.add(amount)
+        }
+    }
+
+    /**
+     * Krok kopalni: [gameMs] czasu gry. Liczy moc, prąd, temperaturę i zużycie sprzętu,
+     * potem bloki w każdej sieci (Poisson), nagrody, trudność, halving i reakcję reszty górników.
+     */
+    private fun miningTick(gameMs: Long) {
+        if (mining.startedAt == 0L) mining.startedAt = simNow
+        val hours = gameMs / HOUR_MS.toDouble()
+        if (hours <= 0.0) return
+        val loc = mining.loc()
+        val all = mining.units()
+        var heatKw = all.sumOf { it.watts } / 1000.0
+        // Przekroczona moc przyłącza: bezpiecznik wyłącza całą lokalizację.
+        val wasTripped = mining.tripped
+        mining.tripped = heatKw > loc.maxKw + 1e-9
+        if (mining.tripped && !wasTripped) mining.event(simNow, "Wybiło bezpiecznik: ${"%.1f".format(heatKw)} kW > ${loc.maxKw} kW przyłącza. Zdejmij część sprzętu albo przenieś się.", "bad")
+        // Prąd + czynsz z konta gracza; gdy zabraknie pieniędzy, koparki stają.
+        val running = if (mining.tripped) emptyList() else all.filter { it.watts > 0.0 }
+        heatKw = running.sumOf { it.watts } / 1000.0
+        val powerCost = BigDecimal.valueOf(heatKw * hours * loc.power).setScale(2, RoundingMode.HALF_UP)
+        val rent = BigDecimal.valueOf(loc.rentPerDay * hours / 24.0).setScale(2, RoundingMode.HALF_UP)
+        val bill = powerCost.add(rent)
+        val cash = engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO
+        val wasNoPower = mining.noPower
+        mining.noPower = bill.signum() > 0 && cash < bill
+        if (mining.noPower) {
+            if (!wasNoPower) mining.event(simNow, "Brak środków na prąd (${fmt2(bill)} USD) – koparki stoją.", "bad")
+        } else if (bill.signum() > 0) {
+            playerPays(powerCost, "households")
+            playerPays(rent, "households")
+            mining.powerCostTotal += bill.toDouble()
+        }
+        val active = if (mining.noPower) emptyList() else running
+        val activeHeat = active.sumOf { it.watts } / 1000.0
+        // Temperatura dąży do stanu ustalonego (bezwładność cieplna ~30 min gry).
+        val targetT = mining.computeTemperature(activeHeat)
+        mining.temperature += (targetT - mining.temperature) * min(1.0, hours * 2.0)
+        val throttle = mining.throttle(mining.temperature)
+        // Zużycie i awarie.
+        active.forEach { u ->
+            val parts = if (MiningCatalog.hw(u.device.model)?.kind == "rig") mining.gpusOn(u.device.id).filter { !it.broken } else listOf(u.device)
+            parts.forEach { d ->
+                d.hours += hours
+                d.condition = max(0.0, d.condition - mining.wear(mining.temperature, u.device.mode) * hours * 100.0 / 100.0)
+                if (d.condition < 25.0 && rnd.nextDouble() < (25.0 - d.condition) * 0.0006 * hours) {
+                    d.broken = true
+                    mining.event(simNow, "Awaria: ${MiningCatalog.hw(d.model)?.name} (stan ${d.condition.toInt()}%). Naprawa przywróci sprzęt.", "bad")
+                }
+            }
+        }
+        val playerHash = HashMap<String, Double>()
+        active.forEach { u -> playerHash[u.coin] = (playerHash[u.coin] ?: 0.0) + u.hash * throttle }
+
+        // Sieci: bloki, nagrody, trudność, halving.
+        val companyFarms = companyDevelopment.values.filter { it.optDouble("farm_hash", 0.0) > 0.0 } +
+            privateBusinesses.values.filter { it.optDouble("farm_hash", 0.0) > 0.0 }
+        var minedUsd = 0.0
+        MiningCatalog.coins.forEach { c ->
+            val net = mining.networks[c.symbol] ?: return@forEach
+            if (!engine.assets.containsKey(c.symbol)) return@forEach
+            val mine = playerHash[c.symbol] ?: 0.0
+            val companies = if (c.symbol == ProdCatalog.COIN) companyFarms.sumOf { it.optDouble("farm_hash", 0.0) } else 0.0
+            net.playerHash = mine; net.companyHash = companies
+            val total = net.npcHash + mine + companies
+            val minutes = hours * 60.0
+            val expected = minutes / c.blockMinutes * total / max(1e-9, net.difficultyHash)
+            val blocks = MiningState.poisson(rnd, expected)
+            val solo = mining.poolMode[c.symbol] == "solo"
+            var toPlayer = 0.0; var toNpc = 0.0
+            val toCompanies = HashMap<JSONObject, Double>()
+            repeat(blocks) {
+                net.height += 1
+                val r = net.reward
+                val shareMine = if (total > 0) mine / total else 0.0
+                var who = "sieć"
+                if (solo) {
+                    if (rnd.nextDouble() < shareMine) { toPlayer += r; who = "Ty (solo)" } else toNpc += r
+                } else {
+                    // Pula: wypłata proporcjonalna do mocy, 2% prowizji operatora puli.
+                    toPlayer += r * shareMine * 0.98
+                    toNpc += r * (1.0 - shareMine) + r * shareMine * 0.02
+                    if (rnd.nextDouble() < shareMine) who = "Twoja pula"
+                }
+                if (companies > 0 && total > 0) {
+                    companyFarms.forEach { st ->
+                        val part = r * st.optDouble("farm_hash", 0.0) / total
+                        toCompanies[st] = (toCompanies[st] ?: 0.0) + part
+                        toNpc -= part
+                    }
+                    if (who == "sieć" && rnd.nextDouble() < companies / max(1e-9, total - mine)) who = "Firmy"
+                }
+                if (net.log.size >= 25) net.log.removeLast()
+                net.log.addFirst(JSONObject().put("height", net.height).put("t", gameTimeLabel()).put("who", who).put("reward", r))
+                net.windowBlocks += 1
+                // Halving: nagroda spada o połowę co [halvingBlocks] bloków.
+                if (net.height % c.halvingBlocks == 0L) {
+                    net.reward /= 2.0
+                    mining.event(simNow, "Halving ${c.symbol}: nagroda za blok spada do ${"%.6f".format(net.reward)} ${c.symbol}.", "warn")
+                }
+            }
+            net.windowMinutes += minutes
+            // Dostrajanie trudności co [retargetBlocks] bloków (jak w Bitcoinie co 2016).
+            if (net.windowBlocks >= c.retargetBlocks) {
+                val ratio = (net.windowBlocks * c.blockMinutes / max(1e-9, net.windowMinutes)).coerceIn(0.25, 4.0)
+                net.difficultyHash *= ratio
+                net.windowBlocks = 0; net.windowMinutes = 0.0
+            }
+            // Reszta sieci reaguje na opłacalność: dokłada koparki przy zysku, wyłącza przy stracie.
+            val price = coinPrice(c.symbol)
+            val revenuePerUnitDay = if (total > 0) net.reward * (1440.0 / c.blockMinutes) * price / total else 0.0
+            val ratio = revenuePerUnitDay / c.npcCostPerUnitDay
+            // Równowaga, gdy przychód pokrywa prąd i amortyzację z ~10% marżą.
+            net.npcHash *= exp(MiningState.clampGrowth(0.02 * (ratio - 1.1)) * hours / 24.0)
+            net.npcHash = max(net.npcHash, c.npcStartHash * 0.05)
+            // Emisja nowych monet.
+            fun mint(account: Int, amount: Double): Double {
+                val q = BigDecimal.valueOf(amount).setScale(8, RoundingMode.DOWN)
+                if (q.signum() > 0) engine.mint(account, c.symbol, q)
+                return q.toDouble()
+            }
+            val got = mint(playerId, toPlayer)
+            if (got > 0) {
+                mining.minedTotal[c.symbol] = (mining.minedTotal[c.symbol] ?: 0.0) + got
+                minedUsd += got * price
+                net.minted += got
+            }
+            toCompanies.forEach { (st, amt) ->
+                val q = mint(companyAccount(st), amt)
+                if (q > 0) st.put("mined_total", (st.optString("mined_total", "0").toBigDecimalOrNull() ?: BigDecimal.ZERO)
+                    .add(BigDecimal.valueOf(q)).stripTrailingZeros().toPlainString())
+                net.minted += q
+            }
+            if (toNpc > 0) {
+                val miners = minerAccount()
+                net.minted += mint(miners, toNpc)
+                // Górnicy sprzedają część nowych nagród (na prąd); reszta zostaje w ich portfelach.
+                val held = engine.accounts[miners]?.bal(c.symbol)?.available ?: BigDecimal.ZERO
+                val sell = BigDecimal.valueOf(toNpc * 0.25).setScale(4, RoundingMode.DOWN).min(held)
+                if (sell.signum() > 0 && engine.orderBook(c.symbol, 1).first.isNotEmpty()) {
+                    try {
+                        val r = engine.placeOrder(miners, c.symbol, "sell", "market", sell, null)
+                        val usd = r.fills.sumOf { it.price.multiply(it.quantity).toDouble() }
+                        permanentImpact(c.symbol, -usd, 0.15)
+                    } catch (_: EngineError) { }
+                }
+            }
+        }
+        mining.minedUsdTotal += minedUsd
+        // Podsumowanie godzinowe do wykresu opłacalności.
+        mining.hourAcc.put("revenue", mining.hourAcc.optDouble("revenue", 0.0) + minedUsd)
+            .put("cost", mining.hourAcc.optDouble("cost", 0.0) + if (mining.noPower) 0.0 else bill.toDouble())
+        mining.hourMinutes += hours * 60.0
+        if (mining.hourMinutes >= 60.0) {
+            mining.history.addLast(JSONObject().put("t", gameTimeLabel()).put("revenue", mining.hourAcc.optDouble("revenue", 0.0))
+                .put("cost", mining.hourAcc.optDouble("cost", 0.0)).put("temp", mining.temperature))
+            while (mining.history.size > 48) mining.history.removeFirst()
+            mining.hourAcc = JSONObject(); mining.hourMinutes = 0.0
+        }
+        if (mining.temperature > 85.0 && rnd.nextDouble() < 0.1) mining.event(simNow, "Za gorąco: ${mining.temperature.toInt()}°C. Sprzęt zwalnia i szybciej się zużywa – rozbuduj chłodzenie.", "warn")
+    }
+
+    private fun fmt2(v: BigDecimal) = v.setScale(2, RoundingMode.HALF_UP).toPlainString()
+
+    /** Cena sprzętu: karty drożeją, gdy akceleratorów brakuje na rynku (i odwrotnie). */
+    private fun hardwarePrice(hw: MiningCatalog.Hardware): BigDecimal {
+        val factor = when (hw.kind) {
+            "gpu" -> sqrt(commodities.priceOf("gpu").toDouble() / (ProdCatalog.good("gpu")?.basePrice?.toDouble() ?: 1800.0))
+            "asic" -> sqrt(commodities.priceOf("chips").toDouble() / (ProdCatalog.good("chips")?.basePrice?.toDouble() ?: 55.0))
+            else -> 1.0
+        }.coerceIn(0.7, 2.2)
+        return BigDecimal.valueOf(hw.price * factor).setScale(2, RoundingMode.HALF_UP)
+    }
+
+    /** Dostawca sprzętu z gospodarki i to, czy ma towar na magazynie. */
+    private fun vendorOf(hw: MiningCatalog.Hardware): Triple<String, JSONObject?, String> {
+        val (symbol, good) = when (hw.kind) { "gpu" -> "NRVA" to "gpu"; "asic" -> "SLCA" to "chips"; else -> "" to "" }
+        val st = companyDevelopment[symbol]
+        return Triple(symbol, st, good)
+    }
+
+    private fun vendorStock(hw: MiningCatalog.Hardware): Double {
+        val (_, st, good) = vendorOf(hw)
+        if (st == null || good.isEmpty()) return 0.0
+        return networkOf(st).stock[good] ?: 0.0
+    }
+
+    @Synchronized
+    fun miningView(): JSONObject {
+        val loc = mining.loc()
+        val units = mining.units()
+        val throttle = mining.throttle(mining.temperature)
+        val powerKw = if (mining.tripped || mining.noPower) 0.0 else units.sumOf { it.watts } / 1000.0
+        val coins = JSONArray()
+        MiningCatalog.coins.forEach { c ->
+            val net = mining.networks[c.symbol] ?: return@forEach
+            val price = coinPrice(c.symbol)
+            val total = net.npcHash + net.playerHash + net.companyHash
+            val perUnitDay = if (total > 0) net.reward * (1440.0 / c.blockMinutes) * price / total else 0.0
+            coins.put(JSONObject().put("symbol", c.symbol).put("name", c.name).put("algo", c.algo).put("unit", c.unit)
+                .put("price", price).put("block_minutes", c.blockMinutes).put("reward", net.reward).put("height", net.height)
+                .put("next_halving", c.halvingBlocks - net.height % c.halvingBlocks)
+                .put("network_hash", total).put("npc_hash", net.npcHash).put("player_hash", net.playerHash)
+                .put("company_hash", net.companyHash).put("difficulty_hash", net.difficultyHash)
+                .put("usd_per_unit_day", perUnitDay).put("mode", mining.poolMode[c.symbol] ?: "pool")
+                .put("mined_total", mining.minedTotal[c.symbol] ?: 0.0)
+                .put("blocks", JSONArray().also { a -> net.log.forEach { a.put(it) } }))
+        }
+        val devices = JSONArray()
+        mining.devices.forEach { d ->
+            val hw = MiningCatalog.hw(d.model) ?: return@forEach
+            val unit = units.firstOrNull { it.device.id == d.id }
+            // Karta w ramie: jej własna moc na algorytmie kopanej przez ramę monety.
+            val rigUnit = if (hw.kind == "gpu" && d.rig != 0) units.firstOrNull { it.device.id == d.rig } else null
+            val gpuHash = if (rigUnit != null && rigUnit.hash > 0 && !d.broken)
+                (hw.hash[rigUnit.algo] ?: 0.0) * mining.conditionMult(d.condition) *
+                    MiningCatalog.modeHash(rigUnit.device.mode) * throttle else 0.0
+            devices.put(d.toJson().put("kind", hw.kind).put("name", hw.name).put("watts", hw.watts)
+                .put("hash", JSONObject().also { o -> hw.hash.forEach { (k, v) -> o.put(k, v) } })
+                .put("psu", hw.psu).put("slots", hw.slots)
+                .put("status", when {
+                    d.broken -> "Uszkodzony"
+                    unit != null -> unit.status
+                    hw.kind == "gpu" && d.rig == 0 -> "W magazynie"
+                    rigUnit != null -> rigUnit.status
+                    else -> "Nie zainstalowano"
+                })
+                .put("unit_watts", unit?.watts ?: if (rigUnit != null && rigUnit.hash > 0) hw.watts * MiningCatalog.modeWatts(rigUnit.device.mode) else 0.0)
+                .put("unit_hash", if (hw.kind == "gpu") gpuHash else (unit?.hash ?: 0.0) * throttle)
+                .put("algo", rigUnit?.algo ?: unit?.algo ?: "")
+                .put("resale", resaleValue(d).toDouble()).put("repair_cost", repairCost(d).toDouble()))
+        }
+        val shop = JSONArray()
+        MiningCatalog.hardware.forEach { hw ->
+            val stock = vendorStock(hw)
+            val (vendor, _, _) = vendorOf(hw)
+            shop.put(JSONObject().put("id", hw.id).put("kind", hw.kind).put("name", hw.name).put("watts", hw.watts)
+                .put("price", hardwarePrice(hw).toDouble()).put("note", hw.note).put("slots", hw.slots).put("psu", hw.psu)
+                .put("hash", JSONObject().also { o -> hw.hash.forEach { (k, v) -> o.put(k, v) } })
+                .put("vendor", vendor).put("in_stock", hw.kind == "rig" || stock >= hw.units)
+                .put("import_price", hardwarePrice(hw).multiply(ProdCatalog.IMPORT_PREMIUM).setScale(2, RoundingMode.HALF_UP).toDouble()))
+        }
+        val locations = JSONArray()
+        MiningCatalog.locations.forEach { l ->
+            locations.put(JSONObject().put("id", l.id).put("name", l.name).put("slots", l.slots).put("max_kw", l.maxKw)
+                .put("cooling_kw", l.coolingKw * MiningCatalog.coolingMult(mining.cooling[l.id] ?: 0))
+                .put("power_price", l.power).put("rent_day", l.rentPerDay).put("price", l.price).put("description", l.description)
+                .put("owned", l.id in mining.owned).put("current", l.id == mining.location)
+                .put("cooling_level", mining.cooling[l.id] ?: 0)
+                .put("cooling_next_cost", if ((mining.cooling[l.id] ?: 0) >= 3) 0.0 else MiningCatalog.coolingCost(l, mining.cooling[l.id] ?: 0)))
+        }
+        val hourCost = powerKw * loc.power + loc.rentPerDay / 24.0
+        var hourRevenue = 0.0
+        MiningCatalog.coins.forEach { c ->
+            val net = mining.networks[c.symbol] ?: return@forEach
+            val total = net.npcHash + net.playerHash + net.companyHash
+            if (total > 0) hourRevenue += net.reward * (60.0 / c.blockMinutes) * coinPrice(c.symbol) * net.playerHash / total *
+                (if (mining.poolMode[c.symbol] == "solo") 1.0 else 0.98)
+        }
+        return JSONObject()
+            .put("game_time", gameTimeLabel()).put("game_day", gameDay())
+            .put("location", JSONObject().put("id", loc.id).put("name", loc.name).put("slots", loc.slots).put("used_slots", mining.usedSlots())
+                .put("max_kw", loc.maxKw).put("power_kw", powerKw).put("cooling_kw", mining.coolingKw())
+                .put("cooling_level", mining.cooling[loc.id] ?: 0).put("cooling_name", MiningCatalog.coolingNames[mining.cooling[loc.id] ?: 0])
+                .put("power_price", loc.power).put("rent_day", loc.rentPerDay).put("ambient", loc.ambient))
+            .put("temperature", mining.temperature).put("throttle", throttle).put("tripped", mining.tripped).put("no_power", mining.noPower)
+            .put("hour_cost", hourCost).put("hour_revenue", hourRevenue)
+            .put("mined_usd_total", mining.minedUsdTotal).put("power_cost_total", mining.powerCostTotal)
+            .put("cash", engine.accounts[playerId]?.bal(LocalEngine.USD)?.available?.toDouble() ?: 0.0)
+            .put("coins", coins).put("devices", devices).put("shop", shop).put("locations", locations)
+            .put("history", JSONArray().also { a -> mining.history.forEach { a.put(it) } })
+            .put("events", JSONArray().also { a -> mining.events.forEach { a.put(it) } })
+            .put("cooling_names", JSONArray().also { a -> MiningCatalog.coolingNames.forEach { a.put(it) } })
+    }
+
+    private fun resaleValue(d: MiningDevice): BigDecimal {
+        val hw = MiningCatalog.hw(d.model) ?: return BigDecimal.ZERO
+        val base = hardwarePrice(hw).toDouble() * 0.5 * (if (d.broken) 0.2 else d.condition / 100.0)
+        return BigDecimal.valueOf(base).setScale(2, RoundingMode.DOWN)
+    }
+
+    private fun repairCost(d: MiningDevice): BigDecimal {
+        val hw = MiningCatalog.hw(d.model) ?: return BigDecimal.ZERO
+        val share = if (d.broken) 0.35 else 0.06
+        return BigDecimal.valueOf(hardwarePrice(hw).toDouble() * share).setScale(2, RoundingMode.HALF_UP)
+    }
+
+    /** Operacje gracza w kopalni. */
+    @Synchronized
+    fun miningAction(op: String, body: JSONObject): JSONObject {
+        if (mining.startedAt == 0L) mining.startedAt = simNow
+        val loc = mining.loc()
+        fun device(): MiningDevice = mining.devices.firstOrNull { it.id == body.optInt("device") } ?: throw EngineError("Nie ma takiego urządzenia")
+        when (op) {
+            "buy" -> {
+                val hw = MiningCatalog.hw(body.optString("model")) ?: throw EngineError("Nieznany sprzęt")
+                val qty = body.optInt("qty", 1).coerceIn(1, 20)
+                repeat(qty) {
+                    val (vendor, st, good) = vendorOf(hw)
+                    val inStock = st != null && (networkOf(st).stock[good] ?: 0.0) >= hw.units
+                    var price = hardwarePrice(hw)
+                    if (hw.kind != "rig" && !inStock) price = price.multiply(ProdCatalog.IMPORT_PREMIUM).setScale(2, RoundingMode.HALF_UP)
+                    val cash = engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO
+                    if (cash < price) throw EngineError("Potrzebujesz ${fmt2(price)} USD")
+                    if ((hw.kind == "rig" || hw.kind == "asic") && mining.usedSlots() >= loc.slots)
+                        throw EngineError("${loc.name}: brak wolnych miejsc (${loc.slots}). Kup większą lokalizację.")
+                    if (hw.kind != "rig" && inStock && st != null) {
+                        val net = networkOf(st)
+                        net.stock[good] = (net.stock[good] ?: 0.0) - hw.units
+                        net.save()
+                        playerPays(price, "economy", st)
+                        commodities.addDemand(good, hw.units); commodities.addSold(good, hw.units)
+                    } else {
+                        playerPays(price, "economy")
+                        if (hw.kind != "rig" && vendor.isNotEmpty()) commodities.addDemand(good, hw.units)
+                    }
+                    mining.seq += 1
+                    val d = MiningDevice(mining.seq, hw.id)
+                    when (hw.kind) {
+                        "rig" -> { d.installed = true; d.coin = "VXC" }
+                        "asic" -> { d.installed = true; d.coin = "BTC" }
+                        else -> {
+                            // Karta trafia do pierwszej ramy z wolnym gniazdem.
+                            val rig = mining.devices.firstOrNull { r ->
+                                MiningCatalog.hw(r.model)?.kind == "rig" && r.installed && mining.gpusOn(r.id).size < (MiningCatalog.hw(r.model)?.slots ?: 0)
+                            }
+                            d.rig = rig?.id ?: 0
+                        }
+                    }
+                    mining.devices.add(d)
+                }
+                mining.event(simNow, "Kupiono: ${hw.name}${if (qty > 1) " ×$qty" else ""}.")
+            }
+            "install" -> {
+                val d = device(); val rigId = body.optInt("rig")
+                val rig = mining.devices.firstOrNull { it.id == rigId && MiningCatalog.hw(it.model)?.kind == "rig" } ?: throw EngineError("Wybierz ramę")
+                if (mining.gpusOn(rig.id).size >= (MiningCatalog.hw(rig.model)?.slots ?: 0)) throw EngineError("Rama jest pełna")
+                d.rig = rig.id
+            }
+            "uninstall" -> { val d = device(); d.rig = 0 }
+            "mode" -> {
+                val mode = body.optString("mode")
+                if (mode !in listOf("eco", "std", "oc")) throw EngineError("Nieznany tryb")
+                device().mode = mode
+            }
+            "coin" -> {
+                val d = device(); val coin = MiningCatalog.coin(body.optString("coin")) ?: throw EngineError("Nieznana moneta")
+                val hw = MiningCatalog.hw(d.model)!!
+                if (hw.kind == "asic" && coin.algo != "SHA-256") throw EngineError("ASIC kopie tylko SHA-256")
+                if (hw.kind == "rig" && coin.algo == "SHA-256") throw EngineError("Karty graficzne nie kopią opłacalnie SHA-256 – do Bitcoina potrzebny jest ASIC")
+                d.coin = coin.symbol
+            }
+            "repair" -> {
+                val d = device(); val cost = repairCost(d)
+                playerPays(cost, "economy")
+                if (d.broken) { d.broken = false; d.condition = max(d.condition, 85.0) } else d.condition = min(100.0, d.condition + 15.0)
+            }
+            "sell" -> {
+                val d = device(); val value = resaleValue(d)
+                if (MiningCatalog.hw(d.model)?.kind == "rig") mining.gpusOn(d.id).forEach { it.rig = 0 }
+                if (value > economyPool) throw EngineError("Rynek wtórny nie ma teraz kupców (brak popytu w gospodarce)")
+                economyPool = economyPool.subtract(value)
+                engine.grantAsset(playerId, LocalEngine.USD, value)
+                mining.devices.remove(d)
+            }
+            "pool" -> {
+                val coin = MiningCatalog.coin(body.optString("coin")) ?: throw EngineError("Nieznana moneta")
+                val mode = body.optString("mode")
+                if (mode !in listOf("pool", "solo")) throw EngineError("Tryb: pool albo solo")
+                mining.poolMode[coin.symbol] = mode
+            }
+            "location" -> {
+                val target = MiningCatalog.location(body.optString("location")) ?: throw EngineError("Nieznana lokalizacja")
+                if (target.id !in mining.owned) {
+                    val price = BigDecimal.valueOf(target.price)
+                    if ((engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO) < price)
+                        throw EngineError("Potrzebujesz ${fmt2(price)} USD na ${target.name}")
+                    playerPays(price, "households")
+                    mining.owned.add(target.id)
+                }
+                if (mining.usedSlots() > target.slots) throw EngineError("${target.name} ma tylko ${target.slots} miejsc")
+                mining.location = target.id
+                mining.event(simNow, "Przeprowadzka: ${target.name}. Prąd ${target.power} USD/kWh.")
+            }
+            "cooling" -> {
+                val level = mining.cooling[loc.id] ?: 0
+                if (level >= 3) throw EngineError("Maksymalne chłodzenie")
+                val cost = BigDecimal.valueOf(MiningCatalog.coolingCost(loc, level)).setScale(2, RoundingMode.HALF_UP)
+                if ((engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO) < cost) throw EngineError("Potrzebujesz ${fmt2(cost)} USD")
+                playerPays(cost, "economy")
+                mining.cooling[loc.id] = level + 1
+                mining.event(simNow, "${loc.name}: ${MiningCatalog.coolingNames[level + 1]}.")
+            }
+            "reset_breaker" -> mining.tripped = false
+            else -> throw EngineError("Nieznana operacja kopalni")
+        }
+        return miningView()
+    }
+
     companion object {
-        const val WARMUP_STEPS = 400
+        /** Giełda: minimalny krok zegara na wywołanie step(), próg nadrabiania i maks. nadrabiana przerwa. */
+        const val MIN_TICK_MS = 1_000L
+        const val CATCHUP_TICK_MS = 90_000L
+        const val CATCHUP_MAX_MS = 3 * 3_600_000L
+        const val BACKFILL_MS = 3 * 3_600_000L
+        /** 2: zegar giełdy = prawdziwy czas (wcześniej przyspieszony razem z grą). */
+        const val MARKET_VERSION = 2
         const val HOUR_MS = 3_600_000L
         const val GAME_STEP_MS = 15 * 60 * 1000L
         const val REGISTRATION_HOURS = 4
@@ -2105,6 +2639,7 @@ class OfflineMarket(
         val IPO_MIN_PROFIT = BigDecimal("200")
         val IPO_MIN_CASH = BigDecimal("1000")
         const val MAX_CATCHUP_HOURS = 168L
+        const val MINERS_NAME = "Górnicy sieci"
         const val MAX_CLOCK_DRIFT_MS = 300_000L
         const val EXPLORE_PROBABILITY = 0.30
         val DEFAULT_CONSUMER_SPEND_RATE = BigDecimal("0.00001")

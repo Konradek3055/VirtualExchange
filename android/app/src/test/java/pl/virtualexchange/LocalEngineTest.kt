@@ -230,9 +230,9 @@ class LocalEngineTest {
             wallClock = { 1_700_000_000_000L },
             consumerSpendRatePerHour = BigDecimal.ZERO,
         )
-        val before = market.clockMs
+        val before = market.gameClockMs
         market.step()
-        assertEquals(before + OfflineMarket.GAME_STEP_MS, market.clockMs)
+        assertEquals(before + OfflineMarket.GAME_STEP_MS, market.gameClockMs)
     }
 
     @Test fun newCompanyDoesNotReceiveArtificialTenDollarQuote() {

@@ -73,6 +73,8 @@ private fun candleEpochMillis(label: String): Long? {
     return null
 }
 
+private const val MAX_FILLED_GAP = 30L
+
 fun fillCandles(candles: List<Candle>, intervalSeconds: Int, continuous: Boolean = true): List<Candle> {
     if (candles.isEmpty() || intervalSeconds <= 0) return emptyList()
     val stepMs = intervalSeconds.toLong() * 1000L
@@ -107,7 +109,9 @@ fun fillCandles(candles: List<Candle>, intervalSeconds: Int, continuous: Boolean
         val priorClose = previousClose
         if (priorTime != null && priorClose != null && stamp > priorTime + stepMs) {
             val missing = (stamp - priorTime) / stepMs - 1L
-            if (missing in 1L..2000L) {
+            // Krótkie przerwy (brak transakcji przez kilka świec) uzupełniamy płaską świecą jak giełdy;
+            // długie (aplikacja była zamknięta) zostawiamy – wykres je ściska zamiast rysować godziny kresek.
+            if (missing in 1L..MAX_FILLED_GAP) {
                 var gapStamp = priorTime + stepMs
                 while (gapStamp < stamp && result.size < 2000) {
                     result.add(Candle(label(gapStamp), priorClose, priorClose, priorClose, priorClose, 0.0))

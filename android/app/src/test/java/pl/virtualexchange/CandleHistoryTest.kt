@@ -181,3 +181,71 @@ class SupplyChainTest {
         assertEquals(1, restored.contractsView(id).getJSONArray("contracts").length())
     }
 }
+
+class MarketRealismTest {
+    @Test fun liveMarketTradesContinuouslyWithRealCandles() {
+        var now = 1_765_000_000_000L
+        val m = OfflineMarket(seed = 31, wallClock = { now })
+        val total = m.economyTotal()
+        repeat(800) { now += 1500; m.step() }          // 20 minut prawdziwego czasu
+        val bars = m.engine.candles("BTC", 60_000L, 30)
+        assertEquals("każda minuta ma świecę", 20, bars.takeLast(20).zipWithNext().count { (a, b) -> b.bucketMs - a.bucketMs == 60_000L } + 1)
+        assertTrue("świece mają knoty", bars.takeLast(20).count { it.high > it.low } >= 18)
+        val stats = m.engine.stats24h("BTC", m.clockMs)
+        assertTrue(stats.trades > 200)
+        // Zegar giełdy = zegar telefonu (świece nie uciekają w przyszłość).
+        assertTrue(bars.last().bucketMs <= now)
+        assertEquals(0, total.compareTo(m.economyTotal()))
+        m.engine.checkInvariants()
+    }
+
+    @Test fun oldAcceleratedSaveIsMigratedToRealTime() {
+        var now = 1_765_000_000_000L
+        val m = OfflineMarket(seed = 32, wallClock = { now })
+        val snap = JSONObject(m.snapshot().toString()).put("marketVersion", 1)
+        now += 60_000L
+        val r = OfflineMarket(seed = 33, restoredState = snap, wallClock = { now })
+        val bars = r.engine.candles("AAPL", 60_000L, 2000)
+        assertTrue(bars.size > 100)
+        assertTrue(bars.last().bucketMs <= now)
+        r.engine.checkInvariants()
+    }
+}
+
+class MiningTest {
+    private fun bd(s: String) = BigDecimal(s)
+
+    @Test fun rigMinesCoinsPaysPowerAndKeepsMoneyConstant() {
+        var now = 1_765_000_000_000L
+        val m = OfflineMarket(seed = 41, wallClock = { now })
+        m.engine.grantAsset(m.playerId, "USD", bd("20000"))
+        m.miningAction("location", JSONObject().put("location", "garage"))
+        m.miningAction("buy", JSONObject().put("model", "rig6"))
+        m.miningAction("buy", JSONObject().put("model", "nx3070").put("qty", 4))
+        val total = m.economyTotal()
+        val vxcBefore = m.engine.accounts[m.playerId]!!.bal("VXC").available
+        repeat(400) { now += 1500; m.step() }
+        val view = m.miningView()
+        assertTrue(m.engine.accounts[m.playerId]!!.bal("VXC").available > vxcBefore)
+        assertTrue(view.getDouble("power_cost_total") > 0.0)
+        assertEquals(0, total.compareTo(m.economyTotal()))
+        m.engine.checkInvariants()
+        val restored = OfflineMarket(seed = 2, restoredState = JSONObject(m.snapshot().toString()), wallClock = { now })
+        assertEquals(5, restored.miningView().getJSONArray("devices").length())
+    }
+
+    @Test fun asicTripsBreakerInSmallRoomAndGpuCannotMineBitcoin() {
+        var now = 1_765_000_000_000L
+        val m = OfflineMarket(seed = 42, wallClock = { now })
+        m.engine.grantAsset(m.playerId, "USD", bd("20000"))
+        m.miningAction("buy", JSONObject().put("model", "hf_s19"))
+        repeat(4) { now += 1500; m.step() }
+        assertTrue(m.miningView().getBoolean("tripped"))
+        val rig = m.miningAction("buy", JSONObject().put("model", "rig6")).getJSONArray("devices")
+        val rigId = (0 until rig.length()).map { rig.getJSONObject(it) }.first { it.getString("kind") == "rig" }.getInt("id")
+        try {
+            m.miningAction("coin", JSONObject().put("device", rigId).put("coin", "BTC"))
+            org.junit.Assert.fail("karty nie powinny kopać SHA-256")
+        } catch (_: pl.virtualexchange.local.EngineError) { }
+    }
+}

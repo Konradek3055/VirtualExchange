@@ -138,48 +138,29 @@ object LocalApi {
                 }
 
                 method == "GET" && route == "stats" -> {
-                    val cutoff = m.clockMs - 86_400_000L
                     val out = JSONObject()
-
                     e.assets.values.forEach { asset ->
-                        val recent = e.recentTrades(asset.symbol, Int.MAX_VALUE)
-                            .filter { it.ts >= cutoff }
-                            .sortedBy { it.id }
-
-                        var volume = BigDecimal.ZERO
-                        recent.forEach { trade ->
-                            volume = volume.add(trade.price.multiply(trade.quantity))
-                        }
-
-                        val first = recent.firstOrNull()?.price
-                        val last = recent.lastOrNull()?.price
-                        val high = recent.maxOfOrNull { it.price }
-                        val low = recent.minOfOrNull { it.price }
-
+                        val st = e.stats24h(asset.symbol, m.clockMs)
+                        val first = st.open
+                        val last = st.last
                         val change = if (first != null && first.signum() > 0 && last != null) {
-                            last.subtract(first)
-                                .multiply(BigDecimal("100"))
-                                .divide(first, 8, RoundingMode.HALF_UP)
-                                .toDouble()
+                            last.subtract(first).multiply(BigDecimal("100")).divide(first, 8, RoundingMode.HALF_UP).toDouble()
                         } else 0.0
-
-                        val holders = e.holderCount(asset.symbol)
-
                         out.put(asset.symbol, JSONObject()
                             .put("change_pct", Math.round(change * 10000.0) / 10000.0)
-                            .put(
-                                "volume_usd",
-                                if (recent.isEmpty()) "0"
-                                else volume.stripTrailingZeros().toPlainString()
-                            )
-                            .put("high", high?.toPlainString() ?: JSONObject.NULL)
-                            .put("low", low?.toPlainString() ?: JSONObject.NULL)
-                            .put("trades", recent.size)
-                            .put("holders", holders))
+                            .put("volume_usd", if (st.trades == 0) "0" else st.volumeUsd.setScale(2, RoundingMode.HALF_UP).toPlainString())
+                            .put("high", st.high?.toPlainString() ?: JSONObject.NULL)
+                            .put("low", st.low?.toPlainString() ?: JSONObject.NULL)
+                            .put("trades", st.trades)
+                            .put("holders", e.holderCount(asset.symbol)))
                     }
-
                     out.toString()
                 }
+
+                method == "GET" && route == "mining" -> m.miningView().toString()
+
+                method == "POST" && parts[0] == "mining" && parts.size == 2 ->
+                    m.miningAction(parts[1], body ?: JSONObject()).toString()
 
                 method == "GET" && route == "assets" ->
                     JSONArray().also { arr -> e.assets.values.sortedBy { it.symbol }.forEach { arr.put(assetJson(it)) } }.toString()
@@ -246,7 +227,7 @@ object LocalApi {
                 method == "POST" && route == "orders" -> {
                     val b = body ?: bad("Brak danych")
                     val price = if (b.isNull("price")) null else dec(b.optString("price"), "Cena")
-                    val r = e.placeOrder(m.playerId, b.optString("symbol"), b.optString("side"),
+                    val r = m.playerOrder(b.optString("symbol"), b.optString("side"),
                         b.optString("order_type"), dec(b.optString("quantity"), "Ilość"), price)
                     JSONObject().put("order_id", r.order.id).put("status", r.order.status)
                         .put("remaining", d(r.order.remaining)).put("symbol", r.order.symbol)

@@ -56,4 +56,12 @@ class ChartTypeTest {
         val raw = fillCandles(input, 60, continuous = false)
         assertEquals(12.0, raw[1].open, 1e-9)
     }
+
+    @Test fun longPauseIsNotPaintedAsHoursOfFlatCandles() {
+        val input = listOf(
+            Candle("2026-11-25 08:00", 9.0, 10.0, 8.0, 9.5, 2.0),
+            Candle("2026-11-25 10:00", 9.6, 10.0, 9.0, 9.8, 1.0),
+        )
+        assertEquals(2, fillCandles(input, 60).size)
+    }
 }
