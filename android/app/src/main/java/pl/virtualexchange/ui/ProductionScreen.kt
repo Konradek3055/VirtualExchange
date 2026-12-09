@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -219,10 +220,10 @@ fun ProductionScreen(store: Store, key: String, onBack: () -> Unit) {
                     onPort = { id -> connectFrom = if (connectFrom == id) null else id },
                     onMoved = { id, x, y -> act("move", JSONObject().put("node", id).put("x", x).put("y", y)) },
                 )
-                CameraButtons(camera, Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                CameraButtons(camera, Modifier.align(if (selected != null) Alignment.TopEnd else Alignment.BottomEnd).padding(10.dp)) {
                     Text("Ułóż jako drzewo", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Tv.Gold)
-                            .clickable { camera.pan = Offset(0f, 0f); camera.scale = 0.8f; act("layout", JSONObject(), "Ułożono sieć od surowców do sklepów.") }
+                            .clickable { act("layout", JSONObject(), "Ułożono sieć od surowców do sklepów."); camera.fitted = false }
                             .padding(horizontal = 10.dp, vertical = 8.dp))
                 }
                 if (connectFrom != null) {
@@ -276,16 +277,16 @@ private fun SummaryStrip(v: JSONObject) {
     val expense = v.optString("last_expense", "0").toDoubleOrNull() ?: 0.0
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         StatChip("Ludzie", "$employees/$required", if (employees < required) Tv.Down else Tv.Up, Modifier.weight(1f))
-        StatChip("PRZYCHÓD/h", fmtUsd(revenue), Tv.Up, Modifier.weight(1f))
-        StatChip("KOSZT/h", fmtUsd(expense), Tv.Down, Modifier.weight(1f))
-        StatChip("WYNIK/h", fmtUsd(revenue - expense), if (revenue >= expense) Tv.Up else Tv.Down, Modifier.weight(1f))
+        StatChip("Przychód/h", fmtUsd(revenue), Tv.Up, Modifier.weight(1f))
+        StatChip("Koszt/h", fmtUsd(expense), Tv.Down, Modifier.weight(1f))
+        StatChip("Wynik/h", fmtUsd(revenue - expense), if (revenue >= expense) Tv.Up else Tv.Down, Modifier.weight(1f))
     }
 }
 
 @Composable
 private fun StatChip(label: String, value: String, color: Color, modifier: Modifier) {
     Column(modifier.clip(RoundedCornerShape(8.dp)).background(Tv.Card).padding(horizontal = 8.dp, vertical = 6.dp)) {
-        Text(label, color = Tv.Muted, fontSize = 11.sp)
+        Text(label, color = Tv.Muted, fontSize = 11.sp, maxLines = 1)
         Text(value, color = color, fontSize = 12.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
     }
 }
@@ -294,6 +295,24 @@ private fun StatChip(label: String, value: String, color: Color, modifier: Modif
 private class GraphCamera {
     var pan by mutableStateOf(Offset(0f, 0f))
     var scale by mutableFloatStateOf(1f)
+    /** Rozmiar okna w px (do dopasowania widoku). */
+    var viewW by mutableFloatStateOf(0f)
+    var viewH by mutableFloatStateOf(0f)
+    var fitted by mutableStateOf(false)
+
+    /** Ustawia kamerę tak, żeby prostokąt [minX..maxX]×[minY..maxY] (dp) zmieścił się w oknie. */
+    fun fit(minX: Float, minY: Float, maxX: Float, maxY: Float, density: Float, minScale: Float = 0.45f, maxScale: Float = 1f) {
+        if (viewW <= 0f || viewH <= 0f) return
+        val w = (maxX - minX + 48f) * density
+        val h = (maxY - minY + 48f) * density
+        val s = minOf(viewW / w, viewH / h).coerceIn(minScale, maxScale)
+        scale = s
+        pan = Offset(
+            if (w * s <= viewW) (viewW - (maxX - minX) * density * s) / 2f - minX * density * s else 24f * density - minX * density * s,
+            if (h * s <= viewH) (viewH - (maxY - minY) * density * s) / 2f - minY * density * s else 24f * density - minY * density * s,
+        )
+        fitted = true
+    }
 }
 
 @Composable
@@ -318,6 +337,7 @@ private fun GraphViewport(camera: GraphCamera, modifier: Modifier, content: @Com
     Box(
         modifier
             .clipToBounds()
+            .onSizeChanged { camera.viewW = it.width.toFloat(); camera.viewH = it.height.toFloat() }
             .background(Color(0xFF0E1216))
             .pointerInput(Unit) {
                 detectTransformGestures { centroid, panDelta, zoom, _ ->
@@ -374,6 +394,15 @@ private fun GraphCanvas(
         0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "flowPhase")
     fun posDp(node: JSONObject): Offset =
         dragPos[node.optInt("id")] ?: Offset(node.optDouble("x", 0.0).toFloat(), node.optDouble("y", 0.0).toFloat())
+
+    // Pierwsze wejście (i po „Ułóż jako drzewo”): cała sieć mieści się w oknie.
+    LaunchedEffect(camera.fitted, camera.viewW, data.nodes.size) {
+        if (!camera.fitted && camera.viewW > 0f && data.nodes.isNotEmpty()) {
+            val xs = data.nodes.map { it.optDouble("x", 0.0).toFloat() }
+            val ys = data.nodes.map { it.optDouble("y", 0.0).toFloat() }
+            camera.fit(xs.min(), ys.min(), xs.max() + NODE_W.value, ys.max() + NODE_H.value, density.density)
+        }
+    }
 
     GraphViewport(camera, modifier) {
         Canvas(Modifier.fillMaxSize()) {
@@ -509,6 +538,14 @@ private fun TechTreeView(store: Store, key: String, onChanged: () -> Unit) {
     val byId = nodes.associateBy { it.optString("id") }
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(0.35f, 1f,
         infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulseA")
+    val dens = LocalDensity.current.density
+    // Na start widać wszystkie wiersze drzewa; w poziomie przesuwa się palcem.
+    LaunchedEffect(camera.viewW, nodes.size) {
+        if (!camera.fitted && camera.viewW > 0f && nodes.isNotEmpty()) {
+            val maxRow = nodes.maxOf { it.optInt("row") }
+            camera.fit(0f, 0f, 20f + 2 * TECH_DX + TECH_W.value, 20f + maxRow * TECH_DY + TECH_H.value, dens, minScale = 0.5f, maxScale = 0.9f)
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         GraphViewport(camera, Modifier.fillMaxSize()) {
@@ -572,8 +609,8 @@ private fun TechTreeView(store: Store, key: String, onChanged: () -> Unit) {
                 }
             }
         }
-        CameraButtons(camera, Modifier.align(Alignment.TopEnd).padding(8.dp))
         val sel = selected?.let { byId[it] }
+        if (sel == null) CameraButtons(camera, Modifier.align(Alignment.BottomEnd).padding(10.dp))
         if (sel != null) {
             TechPanel(sel, v, busy, message, Modifier.align(Alignment.BottomCenter), onClose = { selected = null }) {
                 busy = true
@@ -588,8 +625,8 @@ private fun TechTreeView(store: Store, key: String, onChanged: () -> Unit) {
                 }
             }
         } else {
-            Text("Dotknij technologii, żeby zobaczyć wymagania. Przesuwaj palcem, przybliżaj dwoma.",
-                color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
+            Text("Dotknij technologii: wymagania i badanie.\nPrzesuwaj palcem, przybliżaj dwoma.",
+                color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
                     .clip(RoundedCornerShape(6.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(8.dp))
         }
     }
