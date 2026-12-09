@@ -165,4 +165,14 @@ class ScreenShots {
     @Test fun profile() { val s = store(); shot("16-profil") { pl.virtualexchange.ui.ProfileScreen(s, null) } }
 
     @Test fun changelog() { val s = store(); shot("17-co-nowego") { pl.virtualexchange.ui.ChangelogScreen(s) } }
+
+    @Test fun miningShop() { val s = store(); shot("18-kopalnia-sklep", settleMs = 3500, before = {
+        rule.onNodeWithText("Sklep").performClick()
+    }) { MiningScreen(s) {} } }
+
+    @Test fun companies() { val s = store(); shot("19-firmy", settleMs = 3000) {
+        pl.virtualexchange.ui.TvCompanyTab(s, kotlinx.coroutines.MainScope())
+    } }
+
+    @Test fun portfolio() { val s = store(); shot("20-portfel") { pl.virtualexchange.ui.TvPortfolioTab(s, kotlinx.coroutines.MainScope()) } }
 }

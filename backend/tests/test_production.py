@@ -209,3 +209,15 @@ def test_banned_owner_company_is_frozen(client):
     with transaction() as db:
         db.execute("UPDATE accounts SET banned=0 WHERE id=?", (p["id"],))
     assert client.get(f"/companies/{key}/development", headers=h).json()["operating_hours"] == before
+
+
+def test_admin_overview_counts_companies(client):
+    from test_social import _owner_code
+    client.post("/auth/register", json={"username": "Szef", "password": "sekret123"})
+    owner = client.post("/auth/login", json={"username": "Szef", "password": "sekret123", "owner_code": _owner_code()}).json()
+    p, h = _player(client, "Przedsiebiorca")
+    _company(client, h)
+    stats = client.get("/admin/overview", headers={"X-API-Key": owner["api_key"]}).json()["stats"]
+    assert stats["companies"] == 1 and stats["companies_operating"] == 1 and stats["companies_cash"] > 0
+    assert stats["economy_error"] == ""
+    assert client.get("/server/info").json()["companies"] == 1

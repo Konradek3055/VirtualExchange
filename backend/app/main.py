@@ -449,7 +449,9 @@ def server_info():
         miners = mining.active_miners(db)
         trades = db.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
         assets = db.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
-    return {"version": "1.1", "players": players, "miners": miners, "trades": trades, "assets": assets,
+        production.init_tables(db)
+        companies = db.execute("SELECT COUNT(*) FROM player_companies").fetchone()[0]
+    return {"version": "1.1", "players": players, "miners": miners, "trades": trades, "assets": assets, "companies": companies,
             "mining_time_scale": mining.time_scale(), "bots": market_bots.bots_enabled()}
 
 @app.get("/market/sentiment")

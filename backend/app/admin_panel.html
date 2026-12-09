@@ -91,8 +91,10 @@ async function load() {
   $("login").style.display = "none"; $("app").style.display = "grid"; $("logout").style.display = "inline-block";
   const s = d.stats;
   $("stats").innerHTML = [["Gracze", s.players], ["Online (15 min)", s.online_15min], ["Transakcje", s.trades], ["Transakcje 24 h", s.trades_24h],
-    ["Otwarte zlecenia", s.open_orders], ["Aktywa", s.assets], ["Górnicy", s.miners], ["Wiadomości", s.chat_messages], ["USD w obiegu", fmt(s.usd_total)]]
-    .map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+    ["Otwarte zlecenia", s.open_orders], ["Aktywa", s.assets], ["Górnicy", s.miners], ["Wiadomości", s.chat_messages], ["USD w obiegu", fmt(s.usd_total)],
+    ["Firmy (działa)", `${s.companies} (${s.companies_operating})`], ["Kasa firm", fmt(s.companies_cash)], ["Moc koparek firm", s.company_farm_hash + " MH/s"]]
+    .map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("") +
+    (s.economy_error ? `<div class="stat"><b class="banned">!</b><span>${s.economy_error.replace(/</g, "&lt;")}</span></div>` : "");
   $("players").innerHTML = d.players.map((p, i) => `<tr>
       <td>${i + 1}</td><td class="${p.banned ? "banned" : ""}">${p.username}${p.has_password ? "" : ' <span class="tag">bez hasła</span>'}</td>
       <td class="${p.role === "admin" || p.role === "owner" ? "admin" : ""}">${p.role}</td><td class="num">${fmt(p.equity)}</td><td class="num">${fmt(p.usd)}</td><td>${ago(p.last_seen)}</td>

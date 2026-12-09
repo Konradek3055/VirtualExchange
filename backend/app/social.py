@@ -502,6 +502,32 @@ def admin_overview() -> dict:
         return admin_overview_db(db)
 
 
+def _active_miners(db) -> int:
+    from . import mining
+    return mining.active_miners(db)
+
+
+def _company_stats(db) -> dict:
+    """Firmy graczy w panelu: ile ich jest, ile działa, ile mają gotówki i mocy koparek, czy gospodarka nie stoi."""
+    from . import production
+    production.init_tables(db)
+    n = operating = 0
+    cash = Decimal(0)
+    farm_hash = 0.0
+    for r in db.execute("SELECT state FROM player_companies"):
+        st = json.loads(r["state"])
+        n += 1
+        operating += st.get("stage") in ("OPERATING", "IPO_REVIEW", "PUBLIC")
+        try:
+            cash += Decimal(str(st.get("cash", "0")))
+        except Exception:
+            pass
+        farm_hash += float(st.get("farm_hash", 0.0) or 0.0)
+    err = db.execute("SELECT value FROM production_meta WHERE key='economy_error'").fetchone()
+    return {"companies": n, "companies_operating": operating, "companies_cash": float(cash),
+            "company_farm_hash": round(farm_hash, 1), "economy_error": err["value"] if err else ""}
+
+
 def admin_overview_db(db) -> dict:
     if True:
         eq = equities(db)
@@ -521,7 +547,8 @@ def admin_overview_db(db) -> dict:
             "open_orders": db.execute("SELECT COUNT(*) FROM orders WHERE status IN ('OPEN','PARTIAL')").fetchone()[0],
             "assets": db.execute("SELECT COUNT(*) FROM assets").fetchone()[0],
             "chat_messages": db.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0],
-            "miners": db.execute("SELECT COUNT(*) FROM mining_farms").fetchone()[0],
+            "miners": _active_miners(db),
+            **_company_stats(db),
             "usd_total": float(sum(Decimal(r["available"] or "0") + Decimal(r["locked"] or "0")
                                    for r in db.execute("SELECT available,locked FROM balances WHERE symbol='USD'"))),
         }

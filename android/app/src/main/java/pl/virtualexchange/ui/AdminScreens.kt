@@ -103,7 +103,11 @@ fun AdminScreen(store: Store) {
                     "Transakcje 24 h" to stats.optInt("trades_24h").toString(), "Otwarte zlecenia" to stats.optInt("open_orders").toString(),
                     "Górnicy" to stats.optInt("miners").toString(), "Wiadomości" to stats.optInt("chat_messages").toString(),
                     "Aktywa" to stats.optInt("assets").toString(), "USD w obiegu" to fmtCompact(stats.optDouble("usd_total")),
+                    "Firmy (działa)" to "${stats.optInt("companies")} (${stats.optInt("companies_operating")})",
+                    "Kasa firm" to fmtCompact(stats.optDouble("companies_cash")),
                 )
+                if (stats.optString("economy_error").isNotBlank())
+                    Text(stats.optString("economy_error") + " – sprawdź log serwera.", color = Tv.Down, fontSize = 13.sp)
                 tiles.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { (l, v) ->
