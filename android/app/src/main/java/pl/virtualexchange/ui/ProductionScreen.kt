@@ -83,7 +83,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val NODE_W = 196.dp
-private val NODE_H = 112.dp
+private val NODE_H = 124.dp
 
 private fun goodColor(good: String): Color = when (good) {
     "energy" -> Color(0xFFF0B90B)
@@ -512,9 +512,9 @@ private fun GraphCanvas(
 /* ---------------------------------------------------------------- drzewo technologii */
 
 private val TECH_W = 178.dp
-private val TECH_H = 104.dp
+private val TECH_H = 118.dp
 private const val TECH_DX = 214f
-private const val TECH_DY = 128f
+private const val TECH_DY = 140f
 
 private fun techPos(t: JSONObject) = Offset(20f + t.optInt("col") * TECH_DX, 20f + t.optInt("row") * TECH_DY)
 
