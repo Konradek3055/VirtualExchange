@@ -66,7 +66,7 @@ private fun tempColor(t: Double): Color = when {
 
 /** Temperatura rdzenia karty: otoczenie farmy + ciepło z poboru mocy, zużyta karta grzeje się mocniej. */
 private fun cardTemp(farm: Double, watts: Double, condition: Double, running: Boolean): Double =
-    if (!running) farm else (farm + 8 + watts * 0.07 + (100 - condition) * 0.06).coerceAtMost(105.0)
+    if (!running) farm else (farm + 4 + watts * 0.035 + (100 - condition) * 0.05).coerceAtMost(105.0)
 
 private fun hashText(v: Double, unit: String) = when {
     v >= 1_000_000 -> n1(v / 1_000_000) + " E" + unit.drop(1)

@@ -120,12 +120,11 @@ fun VeLogoMark(size: Dp, draw: Float, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(size * 0.62f)) {
+            val w = this.size.width; val h = this.size.height
             val p = Path().apply {
-                moveTo(0f, this@Canvas.size.height * 0.08f)
-                lineTo(this@Canvas.size.width * 0.32f, this@Canvas.size.height * 0.92f)
-                lineTo(this@Canvas.size.width * 0.58f, this@Canvas.size.height * 0.40f)
-                lineTo(this@Canvas.size.width * 0.74f, this@Canvas.size.height * 0.62f)
-                lineTo(this@Canvas.size.width, this@Canvas.size.height * 0.02f)
+                moveTo(w * 0.08f, h * 0.12f)
+                lineTo(w * 0.5f, h * 0.9f)
+                lineTo(w * 0.92f, h * 0.12f)
             }
             val pm = PathMeasure().apply { setPath(p, false) }
             val seg = Path()
@@ -172,7 +171,7 @@ fun FirstLaunchIntro(onDone: () -> Unit) {
     Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
         Canvas(Modifier.fillMaxSize()) {
             backdrop(t, phase(t, 0.2f, 1.5f))
-            val fade = 1f - 0.65f * phase(t, 2.4f, 3.4f)
+            val fade = 1f - 0.8f * phase(t, 2.2f, 3.2f)
             candleChart(phase(t, 0.1f, 2.4f), fade, size.height * 0.12f, size.height * 0.52f)
         }
         Column(
@@ -228,8 +227,8 @@ private fun Pillar(icon: ImageVector, title: String, sub: String, a: Float) {
 
 /** Każde kolejne uruchomienie: krótki znak i nazwa (~1,4 s), potem płynne zniknięcie. */
 @Composable
-fun QuickSplash(onDone: () -> Unit) {
-    val t = rememberSeconds()
+fun QuickSplash(holdForPreview: Boolean = false, onDone: () -> Unit) {
+    val t = if (holdForPreview) 0.9f else rememberSeconds()
     LaunchedEffect(t >= 1.45f) { if (t >= 1.45f) onDone() }
     val out = 1f - phase(t, 1.05f, 1.45f)
     Box(Modifier.fillMaxSize().alpha(out).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {

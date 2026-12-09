@@ -137,7 +137,7 @@ class ScreenShots {
 
     @Test fun introFirst() { shot("11-intro-pierwsze", settleMs = 6800) { pl.virtualexchange.ui.FirstLaunchIntro {} } }
 
-    @Test fun introQuick() { shot("12-intro-krotkie", settleMs = 640) { pl.virtualexchange.ui.QuickSplash {} } }
+    @Test fun introQuick() { shot("12-intro-krotkie", settleMs = 640) { pl.virtualexchange.ui.QuickSplash(holdForPreview = true) {} } }
 
     @Test fun arcadeDemo() { shot("13-gpu-demo", settleMs = 800, before = {
         rule.onNodeWithText("Demo graficzne").performClick()

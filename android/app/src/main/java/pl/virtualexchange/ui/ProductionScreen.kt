@@ -523,9 +523,9 @@ private fun GraphCanvas(
 /* ---------------------------------------------------------------- drzewa rozwoju */
 
 private val TECH_W = 184.dp
-private val TECH_H = 136.dp
+private val TECH_H = 152.dp
 private const val TECH_DX = 222f
-private const val TECH_DY = 158f
+private const val TECH_DY = 174f
 
 private fun techPos(t: JSONObject) = Offset(20f + t.optInt("col") * TECH_DX, 20f + t.optInt("row") * TECH_DY)
 
@@ -685,9 +685,9 @@ private fun TechTreeView(store: Store, key: String, onChanged: () -> Unit) {
                     onSpeedup = { research(sel.optString("id"), true) }) { research(sel.optString("id")) }
             } else {
                 CameraButtons(camera, Modifier.align(Alignment.BottomEnd).padding(10.dp))
-                Text(if (message.isNotBlank()) message else "Dotknij węzła: poziomy, efekty i wymagania.\nZłoty przycisk na kafelku od razu ulepsza.",
+                Text(if (message.isNotBlank()) message else "Dotknij węzła po szczegóły",
                     color = if (message.isNotBlank()) Tv.Gold else Tv.Muted, fontSize = 11.sp,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).widthIn(max = 250.dp)
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).widthIn(max = 220.dp)
                         .clip(RoundedCornerShape(6.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(8.dp))
             }
         }
