@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -162,9 +163,21 @@ fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /** Zakładki tekstowe z krótkim podkreśleniem, jak na giełdach (Binance/OKX). */
+/** Kropka dziesiętna pokazywana jako przecinek (zamiana 1:1, kursor bez przesunięć). */
+object DecimalCommaTransformation : androidx.compose.ui.text.input.VisualTransformation {
+    override fun filter(text: androidx.compose.ui.text.AnnotatedString) = androidx.compose.ui.text.input.TransformedText(
+        androidx.compose.ui.text.AnnotatedString(text.text.replace('.', ',')), androidx.compose.ui.text.input.OffsetMapping.Identity)
+}
+
+/** Nazwa do list: bez dopisku „(symulacja)” – w aplikacji wszystko jest symulacją, dopisek tylko zaśmieca wiersze. */
+fun displayName(name: String): String = name.removeSuffix(" (symulacja)")
+
 @Composable
 fun TvTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, big: Boolean = false) {
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(if (big) 20.dp else 18.dp)) {
+    val scroll = rememberScrollState()
+    // Zakładki, które nie mieszczą się na ekranie, wygaszają się przy prawej krawędzi – widać, że można przewinąć.
+    Box(modifier) {
+    Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(if (big) 20.dp else 18.dp)) {
         labels.forEachIndexed { i, label ->
             val sel = i == selected
             Column(
@@ -182,6 +195,9 @@ fun TvTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifie
                 )
             }
         }
+    }
+    if (scroll.canScrollForward) Box(Modifier.align(Alignment.CenterEnd).width(36.dp).height(if (big) 40.dp else 34.dp)
+        .background(Brush.horizontalGradient(listOf(Color.Transparent, Tv.Bg))))
     }
 }
 
@@ -298,6 +314,8 @@ fun TvStepper(value: String, onChange: (String) -> Unit, placeholder: String, on
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center),
                 cursorBrush = SolidColor(Tv.Gold),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                // Wyświetlamy polski przecinek; wartość w pamięci zostaje z kropką (tak ją wysyła formularz).
+                visualTransformation = DecimalCommaTransformation,
                 modifier = Modifier.fillMaxWidth(),
             )
         }

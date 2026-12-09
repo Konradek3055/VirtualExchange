@@ -230,11 +230,18 @@ fun ProfileScreen(store: Store, username: String?) {
         p = try { Api.getObject("profile/$name", auth = Api.loggedIn) } catch (e: Exception) { error = e.message ?: ""; null }
     }
     // W trybie offline profil budujemy z portfela.
+    // W trybie offline: wartość i największe pozycje liczone z portfela na telefonie.
+    val offlineRows = if (Api.offline) store.portfolio.map { row ->
+        val q = (row.optString("available").toDoubleOrNull() ?: 0.0) + (row.optString("locked").toDoubleOrNull() ?: 0.0)
+        val usd = if (row.optString("symbol") == "USD") q else q * (store.assets.firstOrNull { it.optString("symbol") == row.optString("symbol") }
+            ?.optString("last_price")?.toDoubleOrNull() ?: 0.0)
+        row.optString("symbol") to usd
+    } else emptyList()
     val data = p ?: if (Api.offline) JSONObject().put("username", store.username.ifBlank { "Gracz" }).put("role", "player")
-        .put("equity", store.portfolio.sumOf { row ->
-            val q = (row.optString("available").toDoubleOrNull() ?: 0.0) + (row.optString("locked").toDoubleOrNull() ?: 0.0)
-            if (row.optString("symbol") == "USD") q else q * (store.assets.firstOrNull { it.optString("symbol") == row.optString("symbol") }
-                ?.optString("last_price")?.toDoubleOrNull() ?: 0.0)
+        .put("equity", offlineRows.sumOf { it.second })
+        .put("holdings", org.json.JSONArray().also { a ->
+            offlineRows.filter { it.first != "USD" && it.second >= 0.01 }.sortedByDescending { it.second }.take(8)
+                .forEach { (s, usd) -> a.put(JSONObject().put("symbol", s).put("usd", usd)) }
         }) else null
     if (data == null) {
         Text(if (error.isNotBlank()) error else "Wczytywanie profilu…", color = Tv.Muted, modifier = Modifier.padding(16.dp))

@@ -251,7 +251,10 @@ fun ProductionScreen(store: Store, key: String, startTab: Int = 0, onBack: () ->
                             .clickable { act("layout", JSONObject(), "Ułożono sieć od surowców do sklepów."); camera.fitted = false }
                             .padding(horizontal = 10.dp, vertical = 8.dp))
                 }
-                if (connectFrom == null && selected == null && data.nodes.isNotEmpty()) {
+                // Podpowiedź znika po chwili, żeby nie zasłaniała zakładów.
+                var hint by remember(key) { mutableStateOf(true) }
+                LaunchedEffect(key) { delay(6_000); hint = false }
+                if (hint && connectFrom == null && selected == null && data.nodes.isNotEmpty()) {
                     Text("Przesuwaj palcem · przytrzymaj zakład, by go przenieść", color = Tv.Muted, fontSize = 11.sp,
                         modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).widthIn(max = 200.dp)
                             .clip(RoundedCornerShape(6.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(8.dp))
@@ -798,7 +801,9 @@ private fun TechTreeView(store: Store, key: String, onChanged: () -> Unit) {
                     onSpeedup = { research(sel.optString("id"), true) }) { research(sel.optString("id")) }
             } else {
                 CameraButtons(camera, Modifier.align(Alignment.BottomEnd).padding(10.dp))
-                Text(if (message.isNotBlank()) message else "Dotknij węzła po szczegóły",
+                var hint by remember { mutableStateOf(true) }
+                LaunchedEffect(Unit) { delay(6_000); hint = false }
+                if (hint || message.isNotBlank()) Text(if (message.isNotBlank()) message else "Dotknij węzła po szczegóły",
                     color = if (message.isNotBlank()) Tv.Gold else Tv.Muted, fontSize = 11.sp,
                     modifier = Modifier.align(Alignment.BottomStart).padding(10.dp).widthIn(max = 220.dp)
                         .clip(RoundedCornerShape(6.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(8.dp))

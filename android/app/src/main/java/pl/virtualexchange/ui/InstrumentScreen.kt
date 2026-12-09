@@ -106,7 +106,7 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
                         Text("≈ ${fmtUsd(last)} USD", color = Tv.Light, fontSize = 12.sp)
                         Text("  " + (pct?.let { fmtPct(it) } ?: "0,00%"), color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
-                    Text(asset?.optString("name").orEmpty(), color = Tv.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(displayName(asset?.optString("name").orEmpty()), color = Tv.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp))
                 }
                 Column(Modifier.width(150.dp)) {
@@ -141,7 +141,7 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
             }
             HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
             TvChart(
-                store.candles, symbol, asset?.optString("name").orEmpty(),
+                store.candles, symbol, displayName(asset?.optString("name").orEmpty()),
                 intervalSec, rangeReq, store.indicators, store.tool, drawings,
                 onDrawingsChange = { list -> store.drawings[symbol] = list },
                 onToolDone = { store.tool = DrawTool.NONE },

@@ -76,11 +76,12 @@ fun MarketRow(store: Store, asset: JSONObject, onOpen: () -> Unit) {
                     )
                 }
             }
-            Text("Wol ${fmtCompact(volume24(store, symbol))}", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(displayName(asset.optString("name", symbol)), color = Tv.Muted, fontSize = 12.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
         Column(Modifier.padding(end = 12.dp).widthIn(max = 150.dp), horizontalAlignment = Alignment.End) {
             Text(fmtPx(price), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFamily = Mono, maxLines = 1)
-            Text(asset.optString("name", symbol), color = Tv.Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text("Wol ${fmtCompact(volume24(store, symbol))}", color = Tv.Muted, fontSize = 11.sp, maxLines = 1,
                 modifier = Modifier.padding(top = 2.dp))
         }
         ChangeChip(changePct(store, symbol))
@@ -197,7 +198,7 @@ private fun pctQty(store: Store, side: String, kind: String, price: String, pct:
         ?.optString("available")?.toBigDecimalOrNull() ?: return ""
     val share = available.multiply(BigDecimal(pct)).divide(BigDecimal(100))
     val result = if (side == "buy") {
-        val p = (if (kind == "limit") price.toBigDecimalOrNull() else store.asks.firstOrNull()?.price?.toBigDecimalOrNull())
+        val p = (if (kind == "limit") price.replace(',', '.').toBigDecimalOrNull() else store.asks.firstOrNull()?.price?.toBigDecimalOrNull())
             ?: return ""
         if (p.signum() <= 0) return ""
         share.divide(p, 8, RoundingMode.DOWN)
@@ -310,7 +311,7 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
     val pct = changePct(store, store.selected)
     val symbolRow = store.portfolio.firstOrNull { it.optString("symbol") == store.selected }
     val usdRow = store.portfolio.firstOrNull { it.optString("symbol") == "USD" }
-    val refPrice = (if (kind == "limit") price.toDoubleOrNull() else store.asks.firstOrNull()?.price?.toDoubleOrNull())
+    val refPrice = (if (kind == "limit") price.replace(',', '.').toDoubleOrNull() else store.asks.firstOrNull()?.price?.toDoubleOrNull())
         ?: store.lastPrice.toDoubleOrNull() ?: 0.0
     val priceDecimals = if (refPrice >= 1.0) 2 else 6
     val priceStep = when {
@@ -327,7 +328,7 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
     val qtyDecimals = if (qtyStep < 1.0) 4 else 0
     val usdAvail = usdRow?.dec("available") ?: 0.0
     val assetAvail = symbolRow?.dec("available") ?: 0.0
-    val estimate = (qty.toDoubleOrNull() ?: 0.0) * refPrice
+    val estimate = (qty.replace(',', '.').toDoubleOrNull() ?: 0.0) * refPrice
     val openOrders = store.orders.filter(::isOpen)
     val sideColor = if (side == "buy") Tv.Up else Tv.Down
 
