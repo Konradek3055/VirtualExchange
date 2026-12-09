@@ -48,7 +48,14 @@ object LocalApi {
                 method == "GET" && route == "me" -> JSONObject()
                     .put("id", m.playerId)
                     .put("username", e.accounts[m.playerId]?.name ?: "Gracz")
+                    .put("role", "player")
                     .toString()
+
+                // Narzędzia dewelopera (tylko symulacja offline na telefonie).
+                method == "POST" && route == "dev/grant" ->
+                    m.devGrant(java.math.BigDecimal((body ?: JSONObject()).optString("amount", "10000"))).toString()
+                method == "POST" && route == "dev/advance" ->
+                    m.devAdvance((body ?: JSONObject()).optDouble("hours", 1.0)).toString()
 
                 method == "GET" && route == "bots" -> m.botOverview().toString()
                 method == "GET" && route == "market/sentiment" -> m.cryptoSentiment().toString()

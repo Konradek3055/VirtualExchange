@@ -159,4 +159,10 @@ class ScreenShots {
         rule.onNodeWithText("Candle Flyer").performClick()
         repeat(4) { tick() }
     }) { pl.virtualexchange.ui.GpuArcade(listOf("NX 4090"), 135.0, 320.0) {} } }
+
+    @Test fun devPanel() { val s = store(); shot("15-panel-dewelopera") { pl.virtualexchange.ui.DevScreen(s) {} } }
+
+    @Test fun profile() { val s = store(); shot("16-profil") { pl.virtualexchange.ui.ProfileScreen(s, null) } }
+
+    @Test fun changelog() { val s = store(); shot("17-co-nowego") { pl.virtualexchange.ui.ChangelogScreen(s) } }
 }

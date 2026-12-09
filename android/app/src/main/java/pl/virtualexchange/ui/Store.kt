@@ -24,6 +24,12 @@ class Store {
     var bots by mutableStateOf(listOf<JSONObject>())
     var sentiment by mutableStateOf<JSONObject?>(null)
     var leaderboard by mutableStateOf(listOf<JSONObject>())
+    var role by mutableStateOf("player")
+    var notifications by mutableStateOf(listOf<JSONObject>())
+    var unread by mutableStateOf(0)
+    var announcement by mutableStateOf("")
+    var latestVersion by mutableStateOf("")
+    val isAdmin get() = role == "admin" && !Api.offline
     var candles by mutableStateOf(listOf<Candle>())
     var selected by mutableStateOf("BTC")
     /** Strona formularza ustawiana z ekranu instrumentu (Kup / Sprzedaj). */
@@ -101,6 +107,7 @@ class Store {
             val identity = Api.getObject("me", auth = true)
             userId = identity.optInt("id", -1)
             username = identity.optString("username", "")
+            role = identity.optString("role", "player")
             portfolio = Api.getArray("portfolio", true).objects()
             orders = Api.getArray("orders", true).objects()
             accountError = ""
@@ -120,11 +127,22 @@ class Store {
             bots = if (Api.offline) try { Api.getArray("bots").objects() } catch (_: Exception) { emptyList() } else emptyList()
             leaderboard = if (Api.offline) emptyList() else try { Api.getArray("leaderboard").objects() } catch (_: Exception) { emptyList() }
             sentiment = try { Api.getObject("market/sentiment") } catch (_: Exception) { null }
+            if (!Api.offline && Api.loggedIn) refreshNotifications()
             try { refreshSparks() } catch (_: Exception) {}
             status = if (Api.offline) "OFFLINE · symulacja z botami" else "ONLINE · wspólny rynek"
         } catch (error: Exception) {
             status = "BŁĄD RYNKU: ${error.message}"
         }
         refreshAccount()
+    }
+
+    suspend fun refreshNotifications() {
+        try {
+            val n = Api.getObject("notifications", auth = true)
+            notifications = n.optJSONArray("items").objects()
+            unread = n.optInt("unread")
+            announcement = n.optString("announcement")
+        } catch (_: Exception) { }
+        if (latestVersion.isEmpty()) latestVersion = try { Api.getObject("app/version").optString("latest") } catch (_: Exception) { "" }
     }
 }

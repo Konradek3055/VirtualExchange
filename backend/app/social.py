@@ -1,0 +1,465 @@
+"""Konta z hasłem, role, czat, powiadomienia, ustawienia serwera i panel administratora.
+
+- Hasła: PBKDF2-SHA256 (biblioteka standardowa), sól per konto.
+- Pierwsze konto założone przez /auth/register zostaje administratorem (albo nazwy z VE_ADMIN_USERS).
+- Konta systemowe i boty mają klucze zaczynające się od "bot-" / "sys-" i nie mogą się logować.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from collections import defaultdict, deque
+from decimal import Decimal
+
+from fastapi import HTTPException
+
+from .db import connect, transaction
+from .engine import D, get_balance, set_balance
+
+APP_LATEST_VERSION = "1.0"
+CHANGELOG = [
+    {"version": "1.0", "items": [
+        "Konta z hasłem, czat graczy i powiadomienia",
+        "Kopalnia online: wspólne sieci BTC, VXC i KRN",
+        "Ranking graczy i profile",
+        "Drzewa rozwoju firm, nowe wprowadzenie i samouczek",
+        "Panel administratora",
+    ]},
+]
+DEFAULT_SETTINGS = {
+    "announcement": "",
+    "maintenance": "0",
+    "bots_paused": "0",
+    "mining_time_scale": "",
+    "latest_app_version": APP_LATEST_VERSION,
+    "chat_enabled": "1",
+    "starting_usd": "10000",
+}
+
+
+# ---------------------------------------------------------------- baza
+
+def init_tables(db) -> None:
+    cols = {r[1] for r in db.execute("PRAGMA table_info(accounts)")}
+    for column, decl in {
+        "password_hash": "TEXT",
+        "role": "TEXT NOT NULL DEFAULT 'player'",
+        "banned": "INTEGER NOT NULL DEFAULT 0",
+        "muted_until": "INTEGER NOT NULL DEFAULT 0",
+        "created_at": "INTEGER NOT NULL DEFAULT 0",
+        "last_seen": "INTEGER NOT NULL DEFAULT 0",
+    }.items():
+        if column not in cols:
+            db.execute(f"ALTER TABLE accounts ADD COLUMN {column} {decl}")
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS chat_messages(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        username TEXT NOT NULL,
+        channel TEXT NOT NULL DEFAULT 'global',
+        text TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'player',
+        deleted INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_channel ON chat_messages(channel,id);
+    CREATE TABLE IF NOT EXISTS notifications(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER,
+        kind TEXT NOT NULL DEFAULT 'info',
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_notif_account ON notifications(account_id,id);
+    CREATE TABLE IF NOT EXISTS notification_reads(
+        account_id INTEGER PRIMARY KEY,
+        last_read INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS server_settings(
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS admin_log(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        admin_id INTEGER NOT NULL,
+        admin TEXT NOT NULL,
+        action TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+    );
+    """)
+
+
+def setting(key: str) -> str:
+    with connect() as db:
+        row = db.execute("SELECT value FROM server_settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else DEFAULT_SETTINGS.get(key, "")
+
+
+def all_settings() -> dict:
+    out = dict(DEFAULT_SETTINGS)
+    with connect() as db:
+        for r in db.execute("SELECT key,value FROM server_settings"):
+            out[r["key"]] = r["value"]
+    return out
+
+
+def set_setting(db, key: str, value: str) -> None:
+    db.execute("INSERT INTO server_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (key, value))
+
+
+def notify(db, account_id: int | None, text: str, kind: str = "info") -> None:
+    """Powiadomienie dla gracza (account_id) albo dla wszystkich (None)."""
+    db.execute("INSERT INTO notifications(account_id,kind,text,created_at) VALUES(?,?,?,?)",
+               (account_id, kind, text[:300], int(time.time())))
+
+
+def is_system_key(key: str) -> bool:
+    return key.startswith("bot-") or key.startswith("sys-")
+
+
+# ---------------------------------------------------------------- hasła i konta
+
+def _hash(password: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 120_000).hex()
+
+
+def make_password(password: str) -> str:
+    salt = secrets.token_hex(12)
+    return f"pbkdf2${salt}${_hash(password, salt)}"
+
+
+def check_password(password: str, stored: str | None) -> bool:
+    if not stored or not stored.startswith("pbkdf2$"):
+        return False
+    _, salt, digest = stored.split("$", 2)
+    return hmac.compare_digest(_hash(password, salt), digest)
+
+
+def _validate(username: str, password: str) -> None:
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_]{3,24}", username or ""):
+        raise HTTPException(400, "Nazwa: 3–24 znaki, litery, cyfry i _")
+    if len(password or "") < 6:
+        raise HTTPException(400, "Hasło musi mieć co najmniej 6 znaków")
+
+
+def _admin_names() -> set[str]:
+    return {n.strip().lower() for n in os.environ.get("VE_ADMIN_USERS", "").split(",") if n.strip()}
+
+
+def register(username: str, password: str) -> dict:
+    _validate(username, password)
+    key = secrets.token_urlsafe(32)
+    now = int(time.time())
+    with transaction() as db:
+        if db.execute("SELECT 1 FROM accounts WHERE lower(username)=lower(?)", (username,)).fetchone():
+            raise HTTPException(409, "Ta nazwa jest już zajęta")
+        has_admin = db.execute("SELECT 1 FROM accounts WHERE role='admin'").fetchone() is not None
+        role = "admin" if (not has_admin or username.lower() in _admin_names()) else "player"
+        cur = db.execute("INSERT INTO accounts(username,api_key,password_hash,role,created_at,last_seen) VALUES(?,?,?,?,?,?)",
+                         (username, key, make_password(password), role, now, now))
+        start = D(setting("starting_usd") or "10000")
+        set_balance(db, cur.lastrowid, "USD", start, D("0"))
+        notify(db, cur.lastrowid, f"Witaj na serwerze, {username}! Na start masz {start} USD.", "welcome")
+    return {"id": cur.lastrowid, "username": username, "api_key": key, "role": role, "starting_usd": str(start)}
+
+
+def login(username: str, password: str) -> dict:
+    with connect() as db:
+        row = db.execute("SELECT id,username,api_key,password_hash,role,banned FROM accounts WHERE lower(username)=lower(?)",
+                         (username or "",)).fetchone()
+    if row is None or is_system_key(row["api_key"]) or not check_password(password or "", row["password_hash"]):
+        raise HTTPException(401, "Zła nazwa albo hasło")
+    if row["banned"]:
+        raise HTTPException(403, "Konto zablokowane przez administratora")
+    return {"id": row["id"], "username": row["username"], "api_key": row["api_key"], "role": row["role"]}
+
+
+def set_password(account_id: int, password: str) -> dict:
+    if len(password or "") < 6:
+        raise HTTPException(400, "Hasło musi mieć co najmniej 6 znaków")
+    with transaction() as db:
+        db.execute("UPDATE accounts SET password_hash=? WHERE id=?", (make_password(password), account_id))
+    return {"ok": True}
+
+
+def touch(account_id: int) -> None:
+    with connect() as db:
+        db.execute("UPDATE accounts SET last_seen=? WHERE id=?", (int(time.time()), account_id))
+        db.commit()
+
+
+# ---------------------------------------------------------------- limity zapytań
+
+class RateLimiter:
+    """Prosty limit na klucz: [rate] zapytań na sekundę z zapasem [burst]."""
+
+    def __init__(self, rate: float, burst: int):
+        self.rate, self.burst = rate, burst
+        self.state: dict[str, tuple[float, float]] = {}
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        tokens, last = self.state.get(key, (float(self.burst), now))
+        tokens = min(self.burst, tokens + (now - last) * self.rate)
+        if tokens < 1:
+            self.state[key] = (tokens, now)
+            return False
+        self.state[key] = (tokens - 1, now)
+        if len(self.state) > 20_000:
+            self.state.clear()
+        return True
+
+
+def rate_limit_enabled() -> bool:
+    explicit = os.environ.get("VE_RATE_LIMIT_ENABLED")
+    if explicit is not None:
+        return explicit == "1"
+    return "PYTEST_CURRENT_TEST" not in os.environ
+
+
+api_limiter = RateLimiter(rate=float(os.environ.get("VE_RATE_LIMIT", "15")), burst=40)
+chat_limiter = RateLimiter(rate=0.5, burst=3)
+
+
+# ---------------------------------------------------------------- czat
+
+CHANNELS = {"global": "Ogólny", "trade": "Handel", "mining": "Kopalnie"}
+
+
+def chat_list(channel: str, after: int = 0, limit: int = 60) -> list[dict]:
+    channel = channel if channel in CHANNELS else "global"
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id,account_id,username,channel,text,role,created_at FROM chat_messages "
+            "WHERE channel=? AND deleted=0 AND id>? ORDER BY id DESC LIMIT ?", (channel, after, max(1, min(limit, 200)))
+        ).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def chat_post(account: dict, channel: str, text: str) -> dict:
+    channel = channel if channel in CHANNELS else "global"
+    text = " ".join((text or "").split())[:300]
+    if not text:
+        raise HTTPException(400, "Pusta wiadomość")
+    if setting("chat_enabled") != "1" and account.get("role") != "admin":
+        raise HTTPException(403, "Czat jest wyłączony przez administratora")
+    if account.get("muted_until", 0) > time.time():
+        left = int((account["muted_until"] - time.time()) // 60) + 1
+        raise HTTPException(403, f"Wyciszono Cię na czacie (jeszcze {left} min)")
+    if rate_limit_enabled() and not chat_limiter.allow(str(account["id"])):
+        raise HTTPException(429, "Zwolnij – za dużo wiadomości naraz")
+    with transaction() as db:
+        cur = db.execute("INSERT INTO chat_messages(account_id,username,channel,text,role,created_at) VALUES(?,?,?,?,?,?)",
+                         (account["id"], account["username"], channel, text, account.get("role", "player"), int(time.time())))
+        mid = cur.lastrowid
+    return {"id": mid, "account_id": account["id"], "username": account["username"], "channel": channel, "text": text,
+            "role": account.get("role", "player"), "created_at": int(time.time())}
+
+
+# ---------------------------------------------------------------- powiadomienia
+
+def notifications(account_id: int, limit: int = 50) -> dict:
+    with connect() as db:
+        rows = db.execute("SELECT id,kind,text,created_at,account_id FROM notifications "
+                          "WHERE account_id IS NULL OR account_id=? ORDER BY id DESC LIMIT ?", (account_id, limit)).fetchall()
+        read = db.execute("SELECT last_read FROM notification_reads WHERE account_id=?", (account_id,)).fetchone()
+    last = read["last_read"] if read else 0
+    items = [dict(r, unread=r["id"] > last, broadcast=r["account_id"] is None) for r in rows]
+    return {"items": items, "unread": sum(1 for i in items if i["unread"]), "announcement": setting("announcement")}
+
+
+def mark_read(account_id: int) -> dict:
+    with transaction() as db:
+        top = db.execute("SELECT COALESCE(MAX(id),0) FROM notifications WHERE account_id IS NULL OR account_id=?",
+                         (account_id,)).fetchone()[0]
+        db.execute("INSERT INTO notification_reads(account_id,last_read) VALUES(?,?) "
+                   "ON CONFLICT(account_id) DO UPDATE SET last_read=excluded.last_read", (account_id, top))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- profile i ranking
+
+def equities(db) -> dict[int, Decimal]:
+    rows = db.execute(
+        "SELECT a.id, b.symbol, b.available, b.locked, s.last_price FROM accounts a "
+        "JOIN balances b ON b.account_id=a.id LEFT JOIN assets s ON s.symbol=b.symbol "
+        "WHERE a.api_key NOT LIKE 'bot-%' AND a.api_key NOT LIKE 'sys-%'").fetchall()
+    out: dict[int, Decimal] = defaultdict(Decimal)
+    for r in rows:
+        qty = Decimal(r["available"] or "0") + Decimal(r["locked"] or "0")
+        out[r["id"]] += qty if r["symbol"] == "USD" else qty * Decimal(r["last_price"] or "0")
+    return out
+
+
+def profile(username: str) -> dict:
+    with connect() as db:
+        acc = db.execute("SELECT id,username,role,created_at,last_seen,api_key FROM accounts WHERE lower(username)=lower(?)",
+                         (username,)).fetchone()
+        if acc is None or is_system_key(acc["api_key"]):
+            raise HTTPException(404, "Nie ma takiego gracza")
+        eq = equities(db)
+        ranked = sorted(eq.items(), key=lambda kv: kv[1], reverse=True)
+        rank = next((i + 1 for i, (aid, _) in enumerate(ranked) if aid == acc["id"]), None)
+        holdings = []
+        for r in db.execute("SELECT b.symbol,b.available,b.locked,s.last_price,s.name FROM balances b LEFT JOIN assets s ON s.symbol=b.symbol "
+                            "WHERE b.account_id=?", (acc["id"],)):
+            qty = Decimal(r["available"] or "0") + Decimal(r["locked"] or "0")
+            if qty <= 0:
+                continue
+            value = qty if r["symbol"] == "USD" else qty * Decimal(r["last_price"] or "0")
+            holdings.append({"symbol": r["symbol"], "name": r["name"] or r["symbol"], "quantity": float(qty), "usd": float(value)})
+        holdings.sort(key=lambda h: h["usd"], reverse=True)
+        trades = db.execute("SELECT COUNT(*) FROM trades WHERE buyer_id=? OR seller_id=?", (acc["id"], acc["id"])).fetchone()[0]
+        created = db.execute("SELECT COUNT(*) FROM assets WHERE creator_id=?", (acc["id"],)).fetchone()[0]
+        farm = db.execute("SELECT state FROM mining_farms WHERE account_id=?", (acc["id"],)).fetchone()
+        messages = db.execute("SELECT COUNT(*) FROM chat_messages WHERE account_id=?", (acc["id"],)).fetchone()[0]
+    mining = json.loads(farm["state"]) if farm else None
+    return {
+        "id": acc["id"], "username": acc["username"], "role": acc["role"], "created_at": acc["created_at"],
+        "last_seen": acc["last_seen"], "equity": float(eq.get(acc["id"], Decimal(0))), "rank": rank, "players": len(ranked),
+        "holdings": holdings[:8], "trades": trades, "companies": created, "chat_messages": messages,
+        "mining": None if mining is None else {
+            "devices": len(mining.get("devices", [])), "mined_usd_total": mining.get("mined_usd_total", 0.0),
+            "location": mining.get("location", "room")},
+    }
+
+
+# ---------------------------------------------------------------- administracja
+
+def require_admin(account: dict) -> None:
+    if account.get("role") != "admin":
+        raise HTTPException(403, "Tylko dla administratora")
+
+
+def _log(db, admin: dict, action: str, details: str = "") -> None:
+    db.execute("INSERT INTO admin_log(admin_id,admin,action,details,created_at) VALUES(?,?,?,?,?)",
+               (admin["id"], admin["username"], action, details[:500], int(time.time())))
+
+
+def admin_overview() -> dict:
+    with connect() as db:
+        eq = equities(db)
+        players = []
+        for r in db.execute("SELECT id,username,role,banned,muted_until,created_at,last_seen,api_key,password_hash FROM accounts ORDER BY id"):
+            if is_system_key(r["api_key"]):
+                continue
+            usd = get_balance(db, r["id"], "USD")[0]
+            players.append({"id": r["id"], "username": r["username"], "role": r["role"], "banned": bool(r["banned"]),
+                            "muted_until": r["muted_until"], "created_at": r["created_at"], "last_seen": r["last_seen"],
+                            "equity": float(eq.get(r["id"], Decimal(0))), "usd": float(usd), "has_password": bool(r["password_hash"])})
+        stats = {
+            "players": len(players),
+            "online_15min": sum(1 for p in players if p["last_seen"] > time.time() - 900),
+            "trades": db.execute("SELECT COUNT(*) FROM trades").fetchone()[0],
+            "trades_24h": db.execute("SELECT COUNT(*) FROM trades WHERE created_at > datetime('now','-1 day')").fetchone()[0],
+            "open_orders": db.execute("SELECT COUNT(*) FROM orders WHERE status IN ('OPEN','PARTIAL')").fetchone()[0],
+            "assets": db.execute("SELECT COUNT(*) FROM assets").fetchone()[0],
+            "chat_messages": db.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0],
+            "miners": db.execute("SELECT COUNT(*) FROM mining_farms").fetchone()[0],
+            "usd_total": float(sum(Decimal(r["available"] or "0") + Decimal(r["locked"] or "0")
+                                   for r in db.execute("SELECT available,locked FROM balances WHERE symbol='USD'"))),
+        }
+        log = [dict(r) for r in db.execute("SELECT admin,action,details,created_at FROM admin_log ORDER BY id DESC LIMIT 40")]
+        assets = [dict(r) for r in db.execute("SELECT symbol,name,last_price,total_supply,creator_id FROM assets ORDER BY symbol")]
+    players.sort(key=lambda p: p["equity"], reverse=True)
+    return {"stats": stats, "players": players, "settings": all_settings(), "log": log, "assets": assets}
+
+
+def admin_player(admin: dict, player_id: int, op: str, body: dict) -> dict:
+    with transaction() as db:
+        row = db.execute("SELECT id,username,api_key,role FROM accounts WHERE id=?", (player_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Nie ma takiego gracza")
+        name = row["username"]
+        if op == "grant":
+            symbol = str(body.get("symbol", "USD")).upper()
+            amount = D(str(body.get("amount", "0")))
+            if not db.execute("SELECT 1 FROM assets WHERE symbol=?", (symbol,)).fetchone() and symbol != "USD":
+                raise HTTPException(404, "Nie ma takiego aktywa")
+            av, lk = get_balance(db, player_id, symbol)
+            if av + amount < 0:
+                raise HTTPException(400, "Saldo nie może być ujemne")
+            set_balance(db, player_id, symbol, av + amount, lk)
+            notify(db, player_id, f"Administrator {'dodał' if amount >= 0 else 'odjął'} {abs(amount)} {symbol}.", "admin")
+            _log(db, admin, "grant", f"{name}: {amount} {symbol}")
+        elif op == "ban":
+            banned = 1 if body.get("banned", True) else 0
+            if player_id == admin["id"]:
+                raise HTTPException(400, "Nie możesz zablokować siebie")
+            db.execute("UPDATE accounts SET banned=? WHERE id=?", (banned, player_id))
+            _log(db, admin, "ban" if banned else "unban", name)
+        elif op == "mute":
+            minutes = max(0, int(body.get("minutes", 60)))
+            db.execute("UPDATE accounts SET muted_until=? WHERE id=?", (int(time.time()) + minutes * 60 if minutes else 0, player_id))
+            if minutes:
+                notify(db, player_id, f"Administrator wyciszył Cię na czacie na {minutes} min.", "admin")
+            _log(db, admin, "mute", f"{name}: {minutes} min")
+        elif op == "role":
+            role = str(body.get("role", "player"))
+            if role not in ("player", "admin"):
+                raise HTTPException(400, "Rola: player albo admin")
+            if player_id == admin["id"] and role != "admin":
+                raise HTTPException(400, "Nie odbieraj sobie uprawnień")
+            db.execute("UPDATE accounts SET role=? WHERE id=?", (role, player_id))
+            _log(db, admin, "role", f"{name}: {role}")
+        elif op == "password":
+            pw = str(body.get("password", ""))
+            if len(pw) < 6:
+                raise HTTPException(400, "Hasło musi mieć co najmniej 6 znaków")
+            db.execute("UPDATE accounts SET password_hash=? WHERE id=?", (make_password(pw), player_id))
+            _log(db, admin, "password", name)
+        else:
+            raise HTTPException(400, "Nieznana operacja")
+    return admin_overview()
+
+
+def admin_broadcast(admin: dict, text: str) -> dict:
+    text = (text or "").strip()
+    if not text:
+        raise HTTPException(400, "Pusta wiadomość")
+    with transaction() as db:
+        notify(db, None, text, "broadcast")
+        db.execute("INSERT INTO chat_messages(account_id,username,channel,text,role,created_at) VALUES(?,?,?,?,?,?)",
+                   (admin["id"], admin["username"], "global", "📢 " + text[:290], "admin", int(time.time())))
+        _log(db, admin, "broadcast", text)
+    return {"ok": True}
+
+
+def admin_settings(admin: dict, values: dict) -> dict:
+    with transaction() as db:
+        for key, value in values.items():
+            if key not in DEFAULT_SETTINGS:
+                raise HTTPException(400, f"Nieznane ustawienie: {key}")
+            set_setting(db, key, str(value))
+            _log(db, admin, "setting", f"{key}={value}")
+    return all_settings()
+
+
+def admin_asset_price(admin: dict, symbol: str, price: str) -> dict:
+    p = D(str(price))
+    if p <= 0:
+        raise HTTPException(400, "Cena musi być dodatnia")
+    with transaction() as db:
+        if db.execute("UPDATE assets SET last_price=? WHERE symbol=?", (str(p), symbol.upper())).rowcount == 0:
+            raise HTTPException(404, "Nie ma takiego aktywa")
+        _log(db, admin, "price", f"{symbol.upper()}={p}")
+    return {"ok": True}
+
+
+def admin_delete_message(admin: dict, message_id: int) -> dict:
+    with transaction() as db:
+        db.execute("UPDATE chat_messages SET deleted=1 WHERE id=?", (message_id,))
+        _log(db, admin, "chat-delete", str(message_id))
+    return {"ok": True}
+
+
+def app_version() -> dict:
+    return {"latest": setting("latest_app_version") or APP_LATEST_VERSION, "changelog": CHANGELOG,
+            "announcement": setting("announcement"), "maintenance": setting("maintenance") == "1"}

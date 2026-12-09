@@ -23,6 +23,8 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.ShowChart
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.HorizontalDivider
@@ -251,7 +253,7 @@ fun TvBackHeader(title: String, onBack: () -> Unit, trailing: @Composable RowSco
 fun TvInput(
     label: String, value: String, onChange: (String) -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true, suffix: String = "",
-    keyboard: KeyboardType = KeyboardType.Text, placeholder: String = "",
+    keyboard: KeyboardType = KeyboardType.Text, placeholder: String = "", secret: Boolean = false,
 ) {
     Column(modifier) {
         if (label.isNotEmpty()) Text(label, color = Tv.Muted, fontSize = 12.sp)
@@ -266,7 +268,9 @@ fun TvInput(
                     value, onChange, enabled = enabled, singleLine = true,
                     textStyle = TextStyle(color = if (enabled) Color.White else Tv.Muted, fontSize = 14.sp),
                     cursorBrush = SolidColor(Tv.Gold),
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+                    keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard),
+                    visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        else androidx.compose.ui.text.input.VisualTransformation.None,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -306,7 +310,8 @@ fun TvStepper(value: String, onChange: (String) -> Unit, placeholder: String, on
 
 /** Górny pasek ekranu Start: profil, wyszukiwarka i stan połączenia. */
 @Composable
-fun TvTopBar(status: String, onRefresh: () -> Unit, onMenu: () -> Unit = {}, onSearch: () -> Unit = {}) {
+fun TvTopBar(status: String, onRefresh: () -> Unit, onMenu: () -> Unit = {}, onSearch: () -> Unit = {},
+             unread: Int = 0, onChat: () -> Unit = {}, onBell: () -> Unit = {}) {
     val dot = when {
         status.startsWith("ONLINE") -> Tv.Up
         status.startsWith("BŁĄD") -> Tv.Down
@@ -332,7 +337,13 @@ fun TvTopBar(status: String, onRefresh: () -> Unit, onMenu: () -> Unit = {}, onS
             Icon(Icons.Outlined.Search, null, tint = Tv.Muted, modifier = Modifier.size(18.dp))
             Text("Szukaj: BTC, NRVA, FERR…", color = Tv.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 8.dp), maxLines = 1)
         }
-        IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, contentDescription = "Odśwież", tint = Tv.Light) }
+        IconButton(onClick = onChat) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.Chat, contentDescription = "Czat", tint = Tv.Light) }
+        Box {
+            IconButton(onClick = onBell) { Icon(Icons.Outlined.Notifications, contentDescription = "Powiadomienia", tint = Tv.Light) }
+            if (unread > 0) Text(if (unread > 9) "9+" else "$unread", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).clip(CircleShape).background(Tv.Down)
+                    .padding(horizontal = 4.dp, vertical = 1.dp))
+        }
         IconButton(onClick = onMenu) { Icon(Icons.Outlined.Settings, contentDescription = "Ustawienia", tint = Tv.Light) }
     }
 }

@@ -496,6 +496,9 @@ async def run_loop(interval: float, on_symbols: callable) -> None:
     while True:
         await asyncio.sleep(interval)
         try:
+            from .social import setting
+            if setting("bots_paused") == "1":
+                continue
             touched = await asyncio.to_thread(step_once)
             if touched:
                 await on_symbols(touched)

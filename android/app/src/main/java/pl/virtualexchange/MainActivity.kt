@@ -31,6 +31,13 @@ import pl.virtualexchange.ui.FirstLaunchIntro
 import pl.virtualexchange.ui.IntroPrefs
 import pl.virtualexchange.ui.QuickSplash
 import pl.virtualexchange.ui.InstrumentScreen
+import pl.virtualexchange.ui.AdminScreen
+import pl.virtualexchange.ui.ChangelogScreen
+import pl.virtualexchange.ui.ChatScreen
+import pl.virtualexchange.ui.DevScreen
+import pl.virtualexchange.ui.GpuArcade
+import pl.virtualexchange.ui.NotificationsScreen
+import pl.virtualexchange.ui.ProfileScreen
 import pl.virtualexchange.ui.MiningScreen
 import pl.virtualexchange.ui.Store
 import pl.virtualexchange.ui.Tv
@@ -78,7 +85,7 @@ private object Tab {
 }
 
 /** Ekrany otwierane nad sekcją (z przyciskiem wstecz). */
-private enum class Overlay { INSTRUMENT, SETTINGS, ECONOMY }
+private enum class Overlay { INSTRUMENT, SETTINGS, ECONOMY, CHAT, NOTIFICATIONS, PROFILE, CHANGELOG, ADMIN, DEV, ARCADE }
 
 @Composable
 fun ExchangeApp() {
@@ -86,6 +93,13 @@ fun ExchangeApp() {
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(Tab.HOME) }
     var overlay by remember { mutableStateOf<Overlay?>(null) }
+    var profileOf by remember { mutableStateOf<String?>(null) }
+    fun open(name: String) {
+        overlay = when (name) {
+            "chat" -> Overlay.CHAT; "notifications" -> Overlay.NOTIFICATIONS; "profile" -> { profileOf = null; Overlay.PROFILE }
+            "changelog" -> Overlay.CHANGELOG; "admin" -> Overlay.ADMIN; "dev" -> Overlay.DEV; else -> null
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -100,7 +114,8 @@ fun ExchangeApp() {
     DisposableEffect(Unit) { onDispose { Api.disconnect(); Api.pauseBots() } }
 
     BackHandler(enabled = overlay != null || tab != Tab.HOME) {
-        if (overlay == Overlay.ECONOMY) overlay = Overlay.SETTINGS
+        if (overlay in setOf(Overlay.ECONOMY, Overlay.ADMIN, Overlay.DEV, Overlay.CHANGELOG)) overlay = Overlay.SETTINGS
+        else if (overlay == Overlay.ARCADE) overlay = Overlay.DEV
         else if (overlay != null) overlay = null
         else tab = Tab.HOME
     }
@@ -115,11 +130,14 @@ fun ExchangeApp() {
                     onRefresh = { scope.launch { store.refreshAll() } },
                     onMenu = { overlay = Overlay.SETTINGS },
                     onSearch = { tab = Tab.MARKETS },
+                    unread = store.unread,
+                    onChat = { overlay = Overlay.CHAT },
+                    onBell = { overlay = Overlay.NOTIFICATIONS },
                 )
             }
         },
         bottomBar = {
-            if (overlay != Overlay.INSTRUMENT) TvBottomBar(tab) { tab = it; overlay = null }
+            if (overlay != Overlay.INSTRUMENT && overlay != Overlay.CHAT && overlay != Overlay.ARCADE) TvBottomBar(tab) { tab = it; overlay = null }
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize().background(Tv.Bg)) {
@@ -131,8 +149,33 @@ fun ExchangeApp() {
                 )
                 Overlay.SETTINGS -> Column {
                     TvBackHeader("Ustawienia", onBack = { overlay = null })
-                    TvMenuTab(store, scope, onEconomy = { overlay = Overlay.ECONOMY })
+                    TvMenuTab(store, scope, onEconomy = { overlay = Overlay.ECONOMY }, onOpen = { open(it) })
                 }
+                Overlay.CHAT -> Column {
+                    TvBackHeader("Czat graczy", onBack = { overlay = null })
+                    ChatScreen(store) { name -> profileOf = name; overlay = Overlay.PROFILE }
+                }
+                Overlay.NOTIFICATIONS -> Column {
+                    TvBackHeader("Powiadomienia", onBack = { overlay = null })
+                    NotificationsScreen(store)
+                }
+                Overlay.PROFILE -> Column {
+                    TvBackHeader(profileOf ?: "Mój profil", onBack = { overlay = null })
+                    ProfileScreen(store, profileOf)
+                }
+                Overlay.CHANGELOG -> Column {
+                    TvBackHeader("Co nowego", onBack = { overlay = Overlay.SETTINGS })
+                    ChangelogScreen(store)
+                }
+                Overlay.ADMIN -> Column {
+                    TvBackHeader("Panel administratora", onBack = { overlay = Overlay.SETTINGS })
+                    AdminScreen(store)
+                }
+                Overlay.DEV -> Column {
+                    TvBackHeader("Panel dewelopera", onBack = { overlay = Overlay.SETTINGS })
+                    DevScreen(store) { overlay = Overlay.ARCADE }
+                }
+                Overlay.ARCADE -> GpuArcade(listOf("NX 4090", "NX 3070"), 197.0, 460.0) { overlay = Overlay.DEV }
                 Overlay.ECONOMY -> Column {
                     TvBackHeader("Gospodarka serwera", onBack = { overlay = Overlay.SETTINGS })
                     TvEconomyTab(store, scope)
@@ -147,6 +190,12 @@ fun ExchangeApp() {
                         onCompanies = { tab = Tab.FIRMS },
                         onSettings = { overlay = Overlay.SETTINGS },
                         onMining = { tab = Tab.MINING },
+                        onGo = { target ->
+                            when (target) {
+                                "trade" -> tab = Tab.TRADE; "mining" -> tab = Tab.MINING; "firms" -> tab = Tab.FIRMS
+                                else -> open(target)
+                            }
+                        },
                     )
                     Tab.MARKETS -> TvMarketTab(store, onOpen = openInstrument)
                     Tab.TRADE -> TvTradeTab(store, scope, onChart = openInstrument)

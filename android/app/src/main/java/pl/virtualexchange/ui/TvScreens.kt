@@ -766,8 +766,13 @@ private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}) {
+fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, onOpen: (String) -> Unit = {}) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var offline by remember { mutableStateOf(Api.offline) }
+    var password by remember { mutableStateOf("") }
+    var showAdvanced by remember { mutableStateOf(false) }
+    var devTaps by remember { mutableIntStateOf(0) }
+    var devMode by remember { mutableStateOf(UiPrefs.flag(ctx, "dev_mode")) }
     var url by remember { mutableStateOf(Api.baseUrl) }
     var key by remember { mutableStateOf(Api.apiKey) }
     var username by remember { mutableStateOf("") }
@@ -828,36 +833,73 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}) {
             }, shape = RoundedCornerShape(6.dp)) { Text("Zacznij symulację od nowa") }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvInput("Adres serwera", url, { url = it })
-                TvInput("Klucz API", key, { key = it })
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { Api.save(url, key); Api.connect(store.selected); scope.launch { store.refreshAll() } },
-                        shape = RoundedCornerShape(6.dp)) { Text("Zapisz") }
-                    OutlinedButton(onClick = { key = "demo-token" }, shape = RoundedCornerShape(6.dp)) { Text("Klucz demo") }
-                }
-                TvInput("Nazwa nowego gracza", username, { username = it })
-                OutlinedButton(
-                    onClick = {
-                        Api.save(url, key)
-                        scope.launch {
-                            try {
-                                val response = Api.register(username)
-                                key = response.optString("api_key")
-                                Api.save(url, key)
-                                store.message = "Utworzono konto z wirtualnymi USD"
-                                store.refreshAll()
-                            } catch (error: Exception) {
-                                store.message = error.message ?: "Rejestracja nie powiodła się"
-                            }
+                TvInput("Adres serwera", url, { url = it }, placeholder = "np. 192.168.1.20:8000")
+                if (Api.loggedIn) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Tv.Card).padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Zalogowano jako ${store.username.ifBlank { "…" }}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (store.role == "admin") "Administrator serwera" else "Gracz", color = if (store.role == "admin") Tv.Gold else Tv.Muted, fontSize = 12.sp)
                         }
-                    },
-                    shape = RoundedCornerShape(6.dp),
-                ) { Text("Utwórz konto") }
+                        OutlinedButton(onClick = {
+                            Api.logout(); key = ""; store.username = ""; store.role = "player"
+                            store.message = "Wylogowano"
+                        }, shape = RoundedCornerShape(6.dp)) { Text("Wyloguj") }
+                    }
+                    if (store.accountError.isNotBlank()) Text(store.accountError, color = Tv.Down, fontSize = 12.sp)
+                } else {
+                    TvInput("Nazwa gracza", username, { username = it })
+                    TvInput("Hasło", password, { password = it }, secret = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            Api.save(url, "")
+                            scope.launch {
+                                try {
+                                    val r = Api.login(username, password)
+                                    key = Api.apiKey; password = ""
+                                    store.message = "Witaj ponownie, ${r.optString("username")}!"
+                                    Api.connect(store.selected); store.refreshAll()
+                                } catch (error: Exception) { store.message = error.message ?: "Logowanie nie powiodło się" }
+                            }
+                        }, shape = RoundedCornerShape(6.dp)) { Text("Zaloguj") }
+                        OutlinedButton(onClick = {
+                            Api.save(url, "")
+                            scope.launch {
+                                try {
+                                    val r = Api.registerAccount(username, password)
+                                    key = Api.apiKey; password = ""
+                                    store.message = if (r.optString("role") == "admin") "Konto utworzone – jesteś administratorem serwera"
+                                        else "Konto utworzone. Na start masz ${r.optString("starting_usd")} USD"
+                                    Api.connect(store.selected); store.refreshAll()
+                                } catch (error: Exception) { store.message = error.message ?: "Rejestracja nie powiodła się" }
+                            }
+                        }, shape = RoundedCornerShape(6.dp)) { Text("Załóż konto") }
+                    }
+                    Text("Pierwsze konto założone na serwerze zostaje administratorem.", color = Tv.Muted, fontSize = 11.sp)
+                }
+                Text(if (showAdvanced) "Ukryj zaawansowane" else "Zaawansowane (klucz API)", color = Tv.Muted, fontSize = 12.sp,
+                    modifier = Modifier.clickable { showAdvanced = !showAdvanced })
+                if (showAdvanced) {
+                    TvInput("Klucz API", key, { key = it })
+                    Button(onClick = { Api.save(url, key); Api.connect(store.selected); scope.launch { store.refreshAll() } },
+                        shape = RoundedCornerShape(6.dp)) { Text("Zapisz adres i klucz") }
+                }
             }
         }
         if (store.message.isNotBlank()) Text(store.message, color = Tv.Muted, fontSize = 12.sp)
         HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
+        SettingsRow("Profil", "Twój portfel, ranking i samouczek") { onOpen("profile") }
+        SettingsRow("Czat graczy", "Kanały: ogólny, handel, kopalnie") { onOpen("chat") }
+        SettingsRow("Powiadomienia", if (store.unread > 0) "${store.unread} nowych" else "Ogłoszenia i zdarzenia") { onOpen("notifications") }
+        SettingsRow("Co nowego", "Wersja $APP_VERSION i lista zmian") { onOpen("changelog") }
+        if (store.isAdmin) SettingsRow("Panel administratora", "Gracze, ogłoszenia, ustawienia serwera") { onOpen("admin") }
+        if (devMode) SettingsRow("Panel dewelopera", "Gotówka, czas gry, diagnostyka") { onOpen("dev") }
         SettingsRow("Gospodarka serwera", "Regiony, gospodarstwa, księgowość (tryb online)", onEconomy)
+        Text("VirtualExchange $APP_VERSION" + if (devMode) " · tryb dewelopera" else "", color = Tv.Muted, fontSize = 12.sp,
+            modifier = Modifier.clickable {
+                devTaps++
+                if (devTaps >= 7 && !devMode) { UiPrefs.set(ctx, "dev_mode"); devMode = true; store.message = "Włączono tryb dewelopera" }
+            }.padding(vertical = 6.dp))
         Spacer(Modifier.height(16.dp))
     }
 }

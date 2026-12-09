@@ -99,6 +99,13 @@ def cooling_cost(loc: dict, level: int) -> float:
 
 def time_scale() -> float:
     try:
+        from .social import setting
+        custom = setting("mining_time_scale")
+        if custom:
+            return max(1.0, float(custom))
+    except Exception:
+        pass
+    try:
         return max(1.0, float(os.environ.get("VE_MINING_TIME_SCALE", "60")))
     except ValueError:
         return 60.0
@@ -200,9 +207,12 @@ def _time_label(minutes: float) -> str:
     return f"dzień {day}, {m // 60:02d}:{m % 60:02d}"
 
 
-def _event(farm: dict, minutes: float, text: str, tone: str = "info") -> None:
+def _event(farm: dict, minutes: float, text: str, tone: str = "info", db=None, account_id: int | None = None) -> None:
     farm["events"].insert(0, {"t": _time_label(minutes), "text": text, "tone": tone})
     del farm["events"][40:]
+    if db is not None and account_id is not None and tone == "bad":
+        from .social import notify
+        notify(db, account_id, "Kopalnia: " + text, "mining")
 
 
 def _price(db, symbol: str) -> float:
@@ -325,7 +335,7 @@ def _farm_hour(db, account_id: int, farm: dict, hours: float, now_min: float, po
     was = farm["tripped"]
     farm["tripped"] = heat > loc["max_kw"] + 1e-9
     if farm["tripped"] and not was:
-        _event(farm, now_min, f"Wybiło bezpiecznik: {heat:.1f} kW > {loc['max_kw']} kW przyłącza.", "bad")
+        _event(farm, now_min, f"Wybiło bezpiecznik: {heat:.1f} kW > {loc['max_kw']} kW przyłącza.", "bad", db, account_id)
     running = [] if farm["tripped"] else [u for u in units if u["watts"] > 0]
     heat = sum(u["watts"] for u in running) / 1000.0
     bill = Decimal(str(round(heat * hours * loc["power"] + loc["rent_day"] * hours / 24.0, 2)))
@@ -333,7 +343,7 @@ def _farm_hour(db, account_id: int, farm: dict, hours: float, now_min: float, po
     farm["no_power"] = bill > 0 and _usd(db, account_id) < bill
     if farm["no_power"]:
         if not was_np:
-            _event(farm, now_min, f"Brak środków na prąd ({bill} USD) – koparki stoją.", "bad")
+            _event(farm, now_min, f"Brak środków na prąd ({bill} USD) – koparki stoją.", "bad", db, account_id)
     elif bill > 0:
         _transfer_usd(db, account_id, power_acc, bill)
         farm["power_cost_total"] += float(bill)
@@ -349,7 +359,7 @@ def _farm_hour(db, account_id: int, farm: dict, hours: float, now_min: float, po
             d["condition"] = max(0.0, d["condition"] - _wear(farm["temperature"], u["device"].get("mode", "std")) * hours)
             if d["condition"] < 25.0 and _rnd.random() < (25.0 - d["condition"]) * 0.0006 * hours:
                 d["broken"] = True
-                _event(farm, now_min, f"Awaria: {HW[d['model']]['name']} (stan {int(d['condition'])}%).", "bad")
+                _event(farm, now_min, f"Awaria: {HW[d['model']]['name']} (stan {int(d['condition'])}%).", "bad", db, account_id)
     farm["hour_acc"]["cost"] = farm["hour_acc"].get("cost", 0.0) + (0.0 if farm["no_power"] else float(bill))
     hashes: dict[str, float] = {}
     for u in active:

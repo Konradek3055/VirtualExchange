@@ -48,6 +48,7 @@ fun TvHomeTab(
     onCompanies: () -> Unit,
     onSettings: () -> Unit = {},
     onMining: () -> Unit = {},
+    onGo: (String) -> Unit = {},
 ) {
     var showValues by remember { mutableStateOf(true) }
     var list by remember { mutableIntStateOf(0) }
@@ -101,6 +102,13 @@ fun TvHomeTab(
                 }
             }
         }
+        if (store.announcement.isNotBlank()) item {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                .background(Tv.Gold.copy(alpha = 0.12f)).padding(10.dp)) {
+                Text(store.announcement, color = Tv.Light, fontSize = 12.sp)
+            }
+        }
+        item { TutorialCard(store, onGo) }
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Shortcut("Rynki", Icons.Outlined.BarChart, Modifier.weight(1f), onMarket)

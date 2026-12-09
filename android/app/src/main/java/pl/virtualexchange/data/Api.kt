@@ -228,6 +228,24 @@ object Api {
 
     suspend fun delete(path: String) = JSONObject(call("DELETE", path, null, true))
 
+    /** Logowanie nazwą i hasłem: zapisuje klucz API konta na telefonie. */
+    suspend fun login(username: String, password: String): JSONObject {
+        val r = post("auth/login", JSONObject().put("username", username.trim()).put("password", password), auth = false)
+        save(baseUrl, r.optString("api_key"))
+        return r
+    }
+
+    /** Nowe konto z hasłem (pierwsze konto na serwerze zostaje administratorem). */
+    suspend fun registerAccount(username: String, password: String): JSONObject {
+        val r = post("auth/register", JSONObject().put("username", username.trim()).put("password", password), auth = false)
+        save(baseUrl, r.optString("api_key"))
+        return r
+    }
+
+    fun logout() = save(baseUrl, "")
+
+    val loggedIn: Boolean get() = offline || (apiKey.isNotBlank() && apiKey != "demo-token")
+
     /** Rejestracja nowego konta (10 000 wirtualnych USD). Zwraca JSON z api_key. */
     suspend fun register(username: String) =
         post("accounts", JSONObject().put("username", username.trim()), auth = false)

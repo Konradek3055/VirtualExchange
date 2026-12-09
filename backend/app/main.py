@@ -9,6 +9,9 @@ from .economy.api import router as economy_router
 from .economy import scheduler as economy_scheduler
 from . import market_bots
 from . import mining
+from . import social
+from fastapi import Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
 from contextlib import asynccontextmanager
@@ -43,14 +46,33 @@ app.include_router(economy_router)
 app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["*"],allow_headers=["*"])
 sockets = {}
 
+@app.middleware("http")
+async def rate_limit(request: Request, call_next):
+    if request.url.path not in ("/health", "/admin/panel") and social.rate_limit_enabled():
+        who = request.headers.get("x-api-key") or (request.client.host if request.client else "?")
+        if not social.api_limiter.allow(who):
+            return JSONResponse({"detail": "Za dużo zapytań – zwolnij na chwilę"}, status_code=429)
+    return await call_next(request)
+
+_seen: dict[int, float] = {}
+
 def account_from_key(key):
     if not key:
-        raise HTTPException(401,"API key required")
+        raise HTTPException(401,"Zaloguj się (brak klucza API)")
     with connect() as db:
-        row = db.execute("SELECT id,username FROM accounts WHERE api_key=?",(key,)).fetchone()
+        row = db.execute("SELECT id,username,role,banned,muted_until FROM accounts WHERE api_key=?",(key,)).fetchone()
     if row is None:
-        raise HTTPException(401,"Invalid API key")
-    return dict(row)
+        raise HTTPException(401,"Nieprawidłowy klucz API – zaloguj się ponownie")
+    account = dict(row)
+    if account["banned"]:
+        raise HTTPException(403,"Konto zablokowane przez administratora")
+    if account["role"] != "admin" and social.setting("maintenance") == "1":
+        raise HTTPException(503,"Przerwa techniczna – serwer wróci za chwilę")
+    now = time.time()
+    if now - _seen.get(account["id"], 0) > 60:
+        _seen[account["id"]] = now
+        social.touch(account["id"])
+    return account
 
 @app.get("/health")
 def health():
@@ -215,6 +237,100 @@ def bots():
         return []
     return market_bots.bot_overview()
 
+# ---------------------------------------------------------------- konta, czat, powiadomienia, admin
+
+@app.post("/auth/register")
+def auth_register(body:dict):
+    return social.register(str(body.get("username","")).strip(), str(body.get("password","")))
+
+@app.post("/auth/login")
+def auth_login(body:dict):
+    return social.login(str(body.get("username","")).strip(), str(body.get("password","")))
+
+@app.post("/auth/password")
+def auth_password(body:dict, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return social.set_password(account["id"], str(body.get("password","")))
+
+@app.get("/app/version")
+def app_version():
+    return social.app_version()
+
+@app.get("/chat")
+def chat_list(channel:str="global", after:int=0, x_api_key:str|None=Header(default=None)):
+    account_from_key(x_api_key)
+    return social.chat_list(channel, after)
+
+@app.post("/chat")
+async def chat_post(body:dict, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    msg = social.chat_post(account, str(body.get("channel","global")), str(body.get("text","")))
+    for ws in list(sockets.get("*", set())):
+        try:
+            await ws.send_json({"type":"chat","channel":msg["channel"]})
+        except Exception:
+            sockets["*"].discard(ws)
+    return msg
+
+@app.get("/notifications")
+def notifications(x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return social.notifications(account["id"])
+
+@app.post("/notifications/read")
+def notifications_read(x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return social.mark_read(account["id"])
+
+@app.get("/profile/{username}")
+def profile(username:str):
+    return social.profile(username)
+
+def _admin(x_api_key):
+    account = account_from_key(x_api_key)
+    social.require_admin(account)
+    return account
+
+@app.get("/admin/overview")
+def admin_overview(x_api_key:str|None=Header(default=None)):
+    _admin(x_api_key)
+    data = social.admin_overview()
+    data["mining_time_scale"] = mining.time_scale()
+    return data
+
+@app.post("/admin/players/{player_id}/{op}")
+def admin_player(player_id:int, op:str, body:dict, x_api_key:str|None=Header(default=None)):
+    return social.admin_player(_admin(x_api_key), player_id, op, body or {})
+
+@app.post("/admin/broadcast")
+def admin_broadcast(body:dict, x_api_key:str|None=Header(default=None)):
+    return social.admin_broadcast(_admin(x_api_key), str(body.get("text","")))
+
+@app.post("/admin/settings")
+def admin_settings(body:dict, x_api_key:str|None=Header(default=None)):
+    return social.admin_settings(_admin(x_api_key), body or {})
+
+@app.post("/admin/assets/{symbol}/price")
+def admin_asset_price(symbol:str, body:dict, x_api_key:str|None=Header(default=None)):
+    return social.admin_asset_price(_admin(x_api_key), symbol, str(body.get("price","0")))
+
+@app.post("/admin/mining/step")
+def admin_mining_step(body:dict, x_api_key:str|None=Header(default=None)):
+    _admin(x_api_key)
+    hours = max(0.0, min(48.0, float(body.get("hours", 1))))
+    for _ in range(int(hours * 12)):
+        mining.step(5.0)
+    return {"ok": True, "hours": hours}
+
+@app.delete("/admin/chat/{message_id}")
+def admin_chat_delete(message_id:int, x_api_key:str|None=Header(default=None)):
+    return social.admin_delete_message(_admin(x_api_key), message_id)
+
+@app.get("/admin/panel", response_class=HTMLResponse)
+def admin_panel():
+    from pathlib import Path
+    return (Path(__file__).parent / "admin_panel.html").read_text(encoding="utf-8")
+
 @app.get("/mining")
 def mining_view(x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
@@ -235,7 +351,7 @@ def leaderboard(limit:int=20):
         rows = db.execute(
             "SELECT a.id, a.username, b.symbol, b.available, b.locked, s.last_price FROM accounts a "
             "JOIN balances b ON b.account_id=a.id LEFT JOIN assets s ON s.symbol=b.symbol "
-            "WHERE a.api_key NOT LIKE 'bot-%' AND a.api_key NOT LIKE 'sys-%'"
+            "WHERE a.api_key NOT LIKE 'bot-%' AND a.api_key NOT LIKE 'sys-%' AND a.banned=0"
         ).fetchall()
         farms = {r["account_id"] for r in db.execute("SELECT account_id FROM mining_farms")}
     totals = {}

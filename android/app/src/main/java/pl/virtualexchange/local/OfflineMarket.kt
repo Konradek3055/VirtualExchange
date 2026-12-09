@@ -1690,6 +1690,21 @@ class OfflineMarket(
         return productionView(key)
     }
 
+    /** Panel dewelopera: dodaje gotówkę graczowi (poza obiegiem gospodarki – tylko do testów). */
+    @Synchronized
+    fun devGrant(amount: java.math.BigDecimal): JSONObject {
+        engine.grantAsset(playerId, LocalEngine.USD, amount)
+        return JSONObject().put("ok", true).put("usd", engine.accounts[playerId]?.bal(LocalEngine.USD)?.available?.toPlainString())
+    }
+
+    /** Panel dewelopera: przewija czas gry o [hours] godzin (gospodarka, badania, kopalnia). */
+    @Synchronized
+    fun devAdvance(hours: Double): JSONObject {
+        val steps = (hours.coerceIn(0.0, 168.0) * HOUR_MS / GAME_STEP_MS).toInt()
+        repeat(steps) { step() }
+        return JSONObject().put("ok", true).put("steps", steps)
+    }
+
     /** Tylko testy: zalicza węzeł wraz z wymaganiami. */
     @Synchronized
     internal fun completeTechForTest(key: String, id: String) {

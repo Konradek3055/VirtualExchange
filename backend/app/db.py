@@ -111,6 +111,8 @@ def init_db():
         migrate(db)
         from .mining import init_tables as init_mining
         init_mining(db)
+        from .social import init_tables as init_social
+        init_social(db)
         db.commit()
 
 @contextmanager
