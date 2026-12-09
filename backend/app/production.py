@@ -1668,6 +1668,39 @@ def economy_hour() -> None:
                 st["_float_for"] = cid
 
 
+def sell_ownerless_coins() -> int:
+    """Spółka bez właściciela nie ma kto sprzedać urobku koparek: system wystawia monety z rachunku giełdowego
+    zleceniem rynkowym, a wpływ trafia do kasy (stąd dywidendy dla akcjonariuszy). Zwraca liczbę spółek."""
+    from .engine import place_order
+    from .schemas import OrderIn
+    with connect() as db:
+        init_tables(db)
+        rows = [(r["id"], json.loads(r["state"])) for r in db.execute("SELECT id, state FROM player_companies")]
+    done = 0
+    for cid, st in rows:
+        acc = st.get("treasury_account")
+        if st.get("stage") != "PUBLIC" or not st.get("ownerless") or not acc:
+            continue
+        with connect() as db:
+            qty = get_balance(db, acc, COIN)[0].quantize(D("0.00000001"), rounding=ROUND_DOWN)
+        if qty <= 0:
+            continue
+        try:
+            place_order(acc, OrderIn(symbol=COIN, side="sell", order_type="market", quantity=str(qty)))
+        except HTTPException:
+            continue   # brak rynku – monety poczekają do następnej godziny
+        with transaction() as db:
+            row = db.execute("SELECT state FROM player_companies WHERE id=?", (cid,)).fetchone()
+            cur = json.loads(row["state"])
+            got = _sweep_treasury(db, cur)
+            if got > 0:
+                cur.setdefault("events", []).insert(0, f"Sprzedaż urobku bez właściciela: +{got} USD")
+                del cur["events"][20:]
+            _save(db, cid, cur)
+        done += 1
+    return done
+
+
 def ipo_float_orders() -> None:
     """Po debiucie: konto emitenta wystawia 25% akcji po cenie emisyjnej (prawdziwa księga zleceń)."""
     from .engine import place_order
@@ -1717,3 +1750,4 @@ def tick(game_minutes: float) -> None:
             _set_meta(db, "economy_error", "")
     if hours:
         ipo_float_orders()
+        sell_ownerless_coins()

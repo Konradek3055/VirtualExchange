@@ -477,3 +477,29 @@ def test_bankrupt_both_sides_never_go_negative(client):
         assert D(_state(farm)["cash"]) >= 0 and D(_state(plant)["cash"]) >= 0
     row = _contract_row(contract)
     assert row["failed_total"] > 0 and D(row["penalties"]) >= 0
+
+
+def test_ownerless_company_coins_are_sold_into_cash(client):
+    p, h = _player(client, "Gornik")
+    key = _company(client, h)
+    cid = int(key.split("-")[1])
+    _patch(key, stage="PUBLIC", ownerless=True)
+    with transaction() as db:
+        st = _state(key)
+        acc = production.treasury(db, cid, st)
+        db.execute("UPDATE player_companies SET state=? WHERE id=?", (json.dumps(st), cid))
+        db.execute("DELETE FROM orders WHERE symbol='VXC'")
+        set_balance(db, acc, "VXC", D("2"), D("0"))
+    _, hb = _player(client, "KupiecVXC", usd="100000")
+    r = client.post("/orders", json={"symbol": "VXC", "side": "buy", "order_type": "limit", "price": "10", "quantity": "2"}, headers=hb)
+    assert r.status_code == 200, r.text
+    cash = D(_state(key)["cash"])
+    assert production.sell_ownerless_coins() == 1
+    assert D(_state(key)["cash"]) == cash + D("20")
+    with connect() as db:
+        assert get_balance(db, acc, "VXC")[0] == 0
+    # Firma z właścicielem nie jest ruszana.
+    _patch(key, ownerless=False)
+    with transaction() as db:
+        set_balance(db, acc, "VXC", D("1"), D("0"))
+    assert production.sell_ownerless_coins() == 0
