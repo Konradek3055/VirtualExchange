@@ -100,6 +100,7 @@ class ProductionEconomyTest {
         var now = 1_699_999_200_000L
         val (m, id) = operatingCompany({ now }) { now += OfflineMarket.HOUR_MS }
         m.buildFacility(id, "farm", 40.0, 100.0)
+        m.completeTechForTest(id, "food")
         m.buildFacility(id, "food_plant", 300.0, 100.0)
         m.buildFacility(id, "store", 560.0, 100.0)
         m.linkFacilities(id, 1, 2)
@@ -129,6 +130,7 @@ class ProductionEconomyTest {
     @Test fun cryptoFarmMintsCoinsIntoCompanyAccountAndSnapshotRestores() {
         var now = 1_699_999_200_000L
         val (m, id) = operatingCompany({ now }) { now += OfflineMarket.HOUR_MS }
+        m.completeTechForTest(id, "crypto")
         m.buildFacility(id, "crypto_farm", 0.0, 0.0)
         repeat(12) { now += OfflineMarket.HOUR_MS / 4; m.step() }
         assertTrue(m.productionView(id).getString("coins").toBigDecimal().signum() > 0)
@@ -164,6 +166,7 @@ class SupplyChainTest {
         m.engine.grantAsset(m.playerId, "USD", bd("300000"))
         val id = m.foundPrivateCompany("Chip Test", "Test", "technology", "sp_zoo", bd("250000")).getString("business_id")
         repeat(24) { now += OfflineMarket.HOUR_MS; m.step() }
+        m.completeTechForTest(id, "ai")
         m.buildFacility(id, "gpu_lab", 0.0, 0.0)
         m.manageCompanyStaff(id, "hire", 12)
         try {
@@ -247,5 +250,33 @@ class MiningTest {
             m.miningAction("coin", JSONObject().put("device", rigId).put("coin", "BTC"))
             org.junit.Assert.fail("karty nie powinny kopać SHA-256")
         } catch (_: pl.virtualexchange.local.EngineError) { }
+    }
+}
+
+class TechTreeTest {
+    private fun bd(s: String) = BigDecimal(s)
+
+    @Test fun lockedFacilityNeedsResearchAndResearchTakesGameTime() {
+        var now = 1_765_000_000_000L
+        val m = OfflineMarket(seed = 51, wallClock = { now })
+        m.engine.grantAsset(m.playerId, "USD", bd("100000"))
+        val id = m.foundPrivateCompany("Huta Test", "Test", "industry", "sp_zoo", bd("60000")).getString("business_id")
+        repeat(24) { now += OfflineMarket.HOUR_MS; m.step() }
+        try {
+            m.buildFacility(id, "smelter", 0.0, 0.0)
+            org.junit.Assert.fail("huta wymaga Metalurgii")
+        } catch (_: pl.virtualexchange.local.EngineError) { }
+        m.buildFacility(id, "ore_mine", 0.0, 0.0)
+        val total = m.economyTotal()
+        val view = m.startResearch(id, "metal")
+        assertEquals("metal", view.getString("active"))
+        assertEquals(0, total.compareTo(m.economyTotal()))
+        repeat(40) { now += 1500; m.step() }          // 40 × 15 min gry = 10 h > 8 h badań
+        val after = m.techView(id)
+        val metal = (0 until after.getJSONArray("nodes").length()).map { after.getJSONArray("nodes").getJSONObject(it) }.first { it.getString("id") == "metal" }
+        assertEquals("done", metal.getString("status"))
+        m.buildFacility(id, "smelter", 240.0, 0.0)
+        val laid = m.layoutNetwork(id)
+        assertTrue(laid.getJSONObject("network").getJSONArray("nodes").length() == 2)
     }
 }

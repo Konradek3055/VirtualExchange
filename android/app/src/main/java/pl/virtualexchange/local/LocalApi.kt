@@ -133,6 +133,7 @@ object LocalApi {
                         "move" -> m.moveFacility(key, b.optInt("node"), b.optDouble("x", 0.0), b.optDouble("y", 0.0))
                         "autobuy" -> m.setFacilityAutoBuy(key, b.optInt("node"), b.optBoolean("enabled", true))
                         "sell-coins" -> m.sellMinedCoins(key, b.optString("quantity"))
+                        "layout" -> m.layoutNetwork(key)
                         else -> bad("Nieznana operacja produkcji", 404)
                     }.toString()
                 }
@@ -158,6 +159,12 @@ object LocalApi {
                 }
 
                 method == "GET" && route == "mining" -> m.miningView().toString()
+
+                method == "GET" && parts[0] == "companies" && parts.size == 3 && parts[2] == "tech" ->
+                    m.techView(parts[1]).toString()
+
+                method == "POST" && parts[0] == "companies" && parts.size == 3 && parts[2] == "tech" ->
+                    m.startResearch(parts[1], (body ?: JSONObject()).optString("tech")).toString()
 
                 method == "POST" && parts[0] == "mining" && parts.size == 2 ->
                     m.miningAction(parts[1], body ?: JSONObject()).toString()

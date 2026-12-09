@@ -341,3 +341,86 @@ class NodeReport {
 
 internal fun Double.r3(): Double = kotlin.math.round(this * 1000.0) / 1000.0
 internal fun minD(a: Double, b: Double) = min(a, b)
+
+/**
+ * Drzewo technologii firmy gracza: nowe typy zakładów i usprawnienia odblokowuje się badaniami.
+ * Każdy węzeł ma koszt (płace badaczy), czas w godzinach gry i wymagania: wcześniejsze technologie,
+ * minimalne zatrudnienie i reputację. Firmy botów i giganci mają technologię „od zawsze”.
+ */
+object TechTree {
+    class Tech(
+        val id: String, val name: String, val icon: String, val cost: Int, val hours: Int,
+        val requires: List<String>, val unlocks: List<String> = emptyList(),
+        val effect: String, val description: String,
+        val col: Int, val row: Int,
+        val minEmployees: Int = 0, val minReputation: Double = 0.0,
+    )
+
+    val techs = listOf(
+        Tech("base", "Działalność gospodarcza", "🏢", 0, 0, emptyList(),
+            listOf("farm", "ore_mine", "oil_well", "silicon_pit", "store"),
+            "Surowce i sklep", "Rejestracja firmy: wolno wydobywać surowce, uprawiać ziemię i prowadzić sklep.", 0, 2),
+        Tech("food", "Przetwórstwo żywności", "🥫", 2_500, 6, listOf("base"), listOf("food_plant"),
+            "Zakład spożywczy", "Linie produkcyjne i normy sanitarne – zboże zamienia się w żywność dla sklepów.", 1, 0),
+        Tech("energy", "Energetyka", "⚡", 5_000, 8, listOf("base"), listOf("power_plant"),
+            "Własna elektrownia", "Turbina na ropę: tańszy prąd niż z sieci dla połączonych zakładów.", 1, 1),
+        Tech("metal", "Metalurgia", "🔥", 4_000, 8, listOf("base"), listOf("smelter"),
+            "Huta stali", "Wielki piec i walcownia – z rudy powstaje stal.", 1, 2),
+        Tech("heavy", "Ciężki sprzęt górniczy", "⛏", 6_000, 10, listOf("base"), emptyList(),
+            "+25% wydobycia surowców", "Większe koparki i taśmociągi w kopalniach, szybach i na polach.", 1, 3),
+        Tech("storage", "Magazyn wysokiego składowania", "📦", 3_500, 6, listOf("base"), emptyList(),
+            "Magazyn ×3", "Regały i wózki widłowe: mniej towaru marnuje się przy nadprodukcji.", 1, 4),
+        Tech("lean", "Lean manufacturing", "📈", 8_000, 12, listOf("food"), emptyList(),
+            "+10% produkcji zakładów", "Kaizen i standaryzacja pracy – mniej przestojów na każdej linii.", 2, 0),
+        Tech("refine", "Rafinacja ropy", "⛽", 6_000, 10, listOf("energy"), listOf("refinery"),
+            "Rafineria", "Destylacja frakcyjna: z ropy powstaje paliwo dla ludzi i transportu.", 2, 1),
+        Tech("semis", "Półprzewodniki", "▦", 14_000, 16, listOf("energy", "metal"), listOf("chip_fab"),
+            "Fabryka chipów", "Clean room i fotolitografia starszej generacji – krzem zamienia się w chipy.", 2, 2, minEmployees = 12),
+        Tech("crypto", "Kryptografia i koparki", "₿", 9_000, 12, listOf("energy"), listOf("crypto_farm"),
+            "Koparka VXC", "Firmowa serwerownia kopiąca VirtualCoin w sieci VexHash.", 2, 3),
+        Tech("contracts", "Logistyka kontraktowa", "🚚", 6_000, 10, listOf("storage"), emptyList(),
+            "Kary umowne −50%, sklepy +25%", "Planowanie dostaw i bufor bezpieczeństwa – mniej braków w umowach.", 2, 4),
+        Tech("heat", "Odzysk ciepła", "♨", 9_000, 12, listOf("refine"), emptyList(),
+            "−20% zużycia energii", "Wymienniki ciepła i kogeneracja: odpadowe ciepło wraca do procesu.", 3, 1),
+        Tech("automation", "Automatyzacja", "🤖", 25_000, 24, listOf("lean", "semis"), emptyList(),
+            "−25% potrzebnych pracowników", "Sterowniki PLC i roboty przemysłowe przy powtarzalnych czynnościach.", 3, 0),
+        Tech("machines", "Budowa maszyn", "⚙", 16_000, 20, listOf("semis", "metal"), listOf("machine_works"),
+            "Fabryka maszyn", "Obrabiarki CNC ze stali i sterowników – maszyny dla przemysłu i ludzi.", 3, 2),
+        Tech("electronics", "Elektronika użytkowa", "📱", 18_000, 20, listOf("semis"), listOf("electronics_plant"),
+            "Montownia elektroniki", "Montaż SMT: telefony i laptopy z chipów i stali.", 3, 3),
+        Tech("ecommerce", "Sprzedaż online", "🛒", 10_000, 12, listOf("contracts"), emptyList(),
+            "Sklepy +50%", "Sklep internetowy i kurierzy – więcej klientów na tę samą sieć sklepów.", 3, 4),
+        Tech("robotics", "Robotyka", "🦾", 40_000, 36, listOf("automation", "machines"), emptyList(),
+            "+15% produkcji, −15% pracowników", "Linie w pełni zrobotyzowane, praca na trzy zmiany.", 4, 0),
+        Tech("euv", "Litografia EUV", "🔬", 60_000, 48, listOf("machines"), listOf("litho_factory"),
+            "Fabryka litografów", "Źródło światła 13,5 nm i optyka próżniowa. Najtrudniejsza maszyna świata.", 4, 2, minReputation = 55.0),
+        Tech("foundry", "Odlewnia 3 nm", "🏭", 80_000, 48, listOf("euv"), listOf("foundry"),
+            "Odlewnia wafli", "Proces 3 nm: wafle krzemowe naświetlane maszynami EUV.", 5, 2, minEmployees = 25),
+        Tech("ai", "Akceleratory AI", "🧠", 45_000, 36, listOf("foundry", "electronics"), listOf("gpu_lab"),
+            "Montaż akceleratorów", "Projekt chipów do sieci neuronowych – najdroższy towar gospodarki.", 6, 2),
+    )
+    private val byId = techs.associateBy { it.id }
+    fun tech(id: String) = byId[id]
+    /** Technologia odblokowująca dany typ zakładu. */
+    fun unlockOf(facility: String): Tech? = techs.firstOrNull { facility in it.unlocks }
+
+    /** Wszystkie wymagane wcześniej technologie (do „zaliczenia” już zbudowanych zakładów w starych zapisach). */
+    fun withPrerequisites(id: String, out: MutableSet<String> = linkedSetOf()): Set<String> {
+        val t = byId[id] ?: return out
+        if (out.add(id)) t.requires.forEach { withPrerequisites(it, out) }
+        return out
+    }
+
+    class Effects(val output: Double, val raw: Double, val energy: Double, val workers: Double,
+                  val storage: Double, val retail: Double, val penalty: Double)
+
+    fun effects(done: Set<String>): Effects = Effects(
+        output = (if ("lean" in done) 1.10 else 1.0) * (if ("robotics" in done) 1.15 else 1.0),
+        raw = if ("heavy" in done) 1.25 else 1.0,
+        energy = if ("heat" in done) 0.80 else 1.0,
+        workers = (if ("automation" in done) 0.75 else 1.0) * (if ("robotics" in done) 0.85 else 1.0),
+        storage = if ("storage" in done) 3.0 else 1.0,
+        retail = 1.0 + (if ("contracts" in done) 0.25 else 0.0) + (if ("ecommerce" in done) 0.5 else 0.0),
+        penalty = if ("contracts" in done) 0.5 else 1.0,
+    )
+}
