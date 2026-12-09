@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -474,8 +476,8 @@ private fun BearBreaker() {
 
 /** Przeciąganie przesuwa paletkę, krótkie dotknięcie bez ruchu to „strzał”. */
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.awaitEachGestureCompat(onMove: (Float) -> Unit, onTap: () -> Unit) {
-    androidx.compose.foundation.gestures.awaitEachGesture {
-        val down = androidx.compose.foundation.gestures.awaitFirstDown()
+    awaitEachGesture {
+        val down = awaitFirstDown()
         onMove(down.position.x)
         var moved = 0f
         while (true) {
