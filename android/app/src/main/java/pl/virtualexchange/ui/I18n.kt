@@ -47,6 +47,7 @@ object I18n {
     private var byPrefix: Map<String, List<Template>> = emptyMap()
     private var wildcard: List<Template> = emptyList()
     private var fragments: List<Pair<String, String>> = emptyList()
+    private var fragmentTemplates: List<Template> = emptyList()
     private val cache = HashMap<String, String>()
     private var loaded = false
 
@@ -82,10 +83,13 @@ object I18n {
             val pre = HashMap<String, MutableList<Template>>()
             val wild = ArrayList<Template>()
             val frag = ArrayList<Pair<String, String>>()
+            val fragT = ArrayList<Template>()
             for (i in 0 until arr.length()) {
                 val e = arr.getJSONArray(i)
                 val pl = e.getString(0); val en = e.getString(1); val kind = e.optString(2)
-                if (kind.contains('f')) frag += pl to en
+                if (kind.contains('f')) {
+                    if (pl.contains("{}")) fragmentTemplate(pl, en)?.let { fragT += it } else frag += pl to en
+                }
                 if (!pl.contains("{}")) { ex[pl] = en; continue }
                 val plParts = pl.split("{}")
                 val pattern = plParts.joinToString("(.+?)") { Regex.escape(it) }
@@ -95,9 +99,26 @@ object I18n {
             }
             exact = ex; byPrefix = pre; wildcard = wild
             fragments = frag.filter { it.first.trim().length >= 4 }.sortedByDescending { it.first.length }
+            fragmentTemplates = fragT
         } catch (e: Exception) {
             Log.w("VirtualExchange", "Brak słownika tłumaczeń – zostaje polski", e)
         }
+    }
+
+    /**
+     * Wzorzec zdania wyszukiwany wewnątrz dłuższego tekstu (np. zdania opisu sprzętu z serwera).
+     * Brzegowe spacje pomijamy; końcowe {} łapie jedną liczbę lub słowo.
+     */
+    private fun fragmentTemplate(pl: String, en: String): Template? {
+        val p = pl.trim(); val e = en.trim()
+        val parts = p.split("{}")
+        if (parts.joinToString("").trim().length < 6) return null
+        val sb = StringBuilder()
+        parts.forEachIndexed { i, part ->
+            sb.append(Regex.escape(part))
+            if (i < parts.size - 1) sb.append(if (i == parts.size - 2 && parts.last().isEmpty()) "([\\d\\s,.%+−-]*\\d|\\S+)" else "(.+?)")
+        }
+        return Template(Regex(sb.toString()), e.split("{}"))
     }
 
     /** Tekst w bieżącym języku. W trybie polskim zwraca wejście bez zmian. */
@@ -132,9 +153,25 @@ object I18n {
                 return sb.toString()
             }
         }
-        // Teksty sklejane z kilku kawałków: podmieniamy znane fragmenty.
+        // Teksty sklejane z kilku kawałków: najpierw osobno każdy element „a · b · c” i każda linia.
         var s = text
+        if (depth < 3) {
+            for (sep in arrayOf("\n", " · ", " • ")) {
+                if (s.contains(sep)) {
+                    val pieces = s.split(sep)
+                    s = pieces.joinToString(sep) { translate(it, depth + 1) }
+                }
+            }
+        }
+        // Na końcu znane fragmenty i zdania-wzorce w środku tekstu.
         for ((pl, en) in fragments) if (s.contains(pl)) s = s.replace(pl, en)
+        for (t in fragmentTemplates) {
+            s = t.regex.replace(s) { m ->
+                val sb = StringBuilder(t.parts[0])
+                for (g in 1 until t.parts.size) sb.append(m.groupValues[g]).append(t.parts[g])
+                sb.toString()
+            }
+        }
         return s
     }
 }

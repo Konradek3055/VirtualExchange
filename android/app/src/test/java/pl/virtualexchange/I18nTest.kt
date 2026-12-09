@@ -26,6 +26,10 @@ class I18nTest {
         assertEquals("You need 1 500,00 USD", I18n.tr("Potrzebujesz 1 500,00 USD"))
         // Wstawiony fragment też jest tłumaczony.
         assertEquals("The company needs 50 USD for: Steelworks (cash: 10 USD)", I18n.tr("Firma potrzebuje 50 USD na: Huta stali (kasa: 10 USD)"))
+        // Elementy sklejane przez „ · ” i zdania opisu z serwera w środku dłuższego tekstu.
+        assertEquals("Garage · power 0,19 USD/kWh", I18n.tr("Garaż · prąd 0,19 USD/kWh"))
+        assertEquals("Mines VXC best (4,64 W per 1 MH/s). At your power price (0,19 USD/kWh) a profit of about 2,29 USD per game day, payback after ~85 days.",
+            I18n.tr("Najlepiej kopie VXC (4,64 W na 1 MH/s). Przy Twoim prądzie (0,19 USD/kWh) zysk ok. 2,29 USD na dobę gry, zwrot po ~85 dniach."))
         // Nieznany tekst zostaje bez zmian.
         assertEquals("BTC/USD", I18n.tr("BTC/USD"))
         assertEquals("", I18n.tr(""))
