@@ -36,6 +36,13 @@ produkcji i wprowadzają spółki na giełdę. Wszystkie pieniądze są wirtualn
 - Wspólne sieci BTC, VXC i KRN dla wszystkich graczy: trudność, halving, wypłaty z puli albo solo.
 - Lokalizacje z limitem mocy, ramy z kartami, układy ASIC, chłodzenie, temperatura, zużycie i awarie.
 - Hurtownia ze wspólnym magazynem i importem. Opis opłacalności sprzętu (zwrot, próg ceny prądu) liczony z bieżącego rynku.
+- Karty konsumenckie (tańsze, mało pamięci) i profesjonalne akceleratory do centrów danych (dużo pamięci, ograniczone dostawy). Moduł SXM wchodzi tylko do serwera 8×GPU z NVLink.
+
+**Laboratorium AI** (online)
+- Rama albo serwer w trybie „AI” zamiast kopania tworzy klaster. Liczy się realnie wykorzystana moc (MFU), a karty na riserach PCIe skalują się dużo gorzej niż w serwerze z NVLink.
+- Trening według prawdziwych zależności: koszt ok. 6 × parametry × tokeny, jakość z prawa skalowania Chinchilla (optimum ok. 20 tokenów na parametr), ok. 16 B pamięci kart na parametr. To pamięć ogranicza rozmiar modelu.
+- Dane kupuje się w trzech zbiorach o różnej cenie i jakości. Pieniądze trafiają do gospodarstw domowych.
+- Gotowy model udostępniasz po wybranej cenie. Klienci wybierają według jakości i ceny między modelami graczy a laboratoriami spoza gry, które z czasem się poprawiają. Gdy klaster trenuje, nie obsługuje klientów.
 
 **Firmy i gospodarka**
 - Rejestracja firmy, zakłady, łańcuchy dostaw od surowca do sklepu, drzewa rozwoju dla każdej branży.

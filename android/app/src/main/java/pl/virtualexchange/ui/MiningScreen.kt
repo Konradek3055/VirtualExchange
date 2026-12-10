@@ -113,6 +113,7 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
     var detail by remember { mutableStateOf<Int?>(null) }
     var message by remember { mutableStateOf("") }
     var arcade by remember { mutableStateOf(false) }
+    var segment by remember { mutableStateOf("all") }
 
     suspend fun reload() {
         try {
@@ -176,7 +177,7 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
             item { MiningHeader(v, loc, busy, onResetBreaker = { act("reset_breaker", ok = "Bezpiecznik włączony.") }) }
             item {
                 Column {
-                    TvTabs(listOf("Farma", "Sklep", "Sieci", "Miejsca", "Dziennik"), tab, { tab = it },
+                    TvTabs(listOf("Farma", "Sklep", "AI", "Sieci", "Miejsca", "Dziennik"), tab, { tab = it },
                         Modifier.padding(horizontal = 16.dp), big = true)
                     HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
                     if (message.isNotBlank()) {
@@ -188,13 +189,14 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
                 0 -> farmItems(this, v, devices, coins, onDevice = { detail = it }, onShop = { tab = 1 },
                     onInstall = { gpu, rig -> act("install", JSONObject().put("device", gpu).put("rig", rig), "Sprzęt zamontowany.") },
                     onSecret = { arcade = true })
-                1 -> shopItems(this, v, coins, loc, busy) { model, imported ->
+                1 -> shopItems(this, v, coins, loc, busy, segment, { segment = it }) { model, imported ->
                     act("buy", JSONObject().put("model", model).put("import", imported),
                         if (imported) "Zamówiono import – sprzęt przyjedzie za kilka godzin gry." else "Kupiono sprzęt.")
                 }
-                2 -> networkItems(this, coins, busy, onMode = { coin, mode -> act("pool", JSONObject().put("coin", coin).put("mode", mode)) },
+                2 -> item { AiLabPanel(store, onFarm = { tab = 0 }) }
+                3 -> networkItems(this, coins, busy, onMode = { coin, mode -> act("pool", JSONObject().put("coin", coin).put("mode", mode)) },
                     onTrade = onTrade)
-                3 -> locationItems(this, v, busy,
+                4 -> locationItems(this, v, busy,
                     onLocation = { id -> act("location", JSONObject().put("location", id)) },
                     onCooling = { act("cooling", ok = "Chłodzenie rozbudowane.") })
                 else -> logItems(this, v)
@@ -527,7 +529,7 @@ private fun ProfitBars(hist: List<JSONObject>, modifier: Modifier) {
 
 private fun shopItems(
     scope: androidx.compose.foundation.lazy.LazyListScope, v: JSONObject, coins: List<JSONObject>, loc: JSONObject,
-    busy: Boolean, onBuy: (String, Boolean) -> Unit,
+    busy: Boolean, segment: String, onSegment: (String) -> Unit, onBuy: (String, Boolean) -> Unit,
 ) = with(scope) {
     val shop = v.optJSONArray("shop").objs()
     val power = loc.optDouble("power_price", 0.2)
@@ -535,6 +537,7 @@ private fun shopItems(
     val bestPerAlgo = coins.groupBy { it.optString("algo") }.mapValues { (_, list) -> list.maxOf { it.optDouble("usd_per_unit_day") } }
     val bestCoin = coins.groupBy { it.optString("algo") }.mapValues { (_, list) -> list.maxBy { it.optDouble("usd_per_unit_day") }.optString("symbol") }
     val nextDelivery = v.optJSONObject("shop_info")?.optDouble("next_delivery_hours")
+    val hasPro = shop.any { it.optString("segment") == "pro" }
     item {
         var more by remember { mutableStateOf(false) }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -550,9 +553,23 @@ private fun shopItems(
                 color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         }
     }
+    if (hasPro) item {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(6.dp)).background(Tv.Chip).padding(2.dp)) {
+            listOf("all" to "Wszystko", "consumer" to "Konsumenckie", "pro" to "Profesjonalne").forEach { (id, label) ->
+                Pill(label, segment == id) { onSegment(id) }
+            }
+        }
+        Text(when (segment) {
+            "consumer" -> "Karty do gier: tańsze, dobre do kopania i małych modeli AI, mało pamięci, w ramie na riserach."
+            "pro" -> "Akceleratory do centrów danych: dużo pamięci i mocy do AI, drogie, słabo opłacalne w kopaniu, ograniczone dostawy."
+            else -> "Karty do kopania i małych modeli są konsumenckie; duże modele AI wymagają pamięci kart profesjonalnych."
+        }, color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+    }
     listOf("gpu" to "Karty graficzne", "asic" to "Koparki ASIC", "rig" to "Ramy i zasilacze").forEach { (kind, title) ->
+        val list = shop.filter { it.optString("kind") == kind && (segment == "all" || kind == "asic" || it.optString("segment", "consumer") == segment) }
+        if (list.isEmpty()) return@forEach
         item { TvSection(title, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
-        items(shop.filter { it.optString("kind") == kind }, key = { "shop-" + it.optString("id") }) { item ->
+        items(list, key = { "shop-" + it.optString("id") }) { item ->
             val hash = item.optJSONObject("hash") ?: JSONObject()
             val algos = hash.keys().asSequence().toList()
             val best = algos.maxByOrNull { (hash.optDouble(it) * (bestPerAlgo[it] ?: 0.0)) }
@@ -567,6 +584,8 @@ private fun shopItems(
                     Column(Modifier.weight(1f).padding(start = if (kind != "rig") 10.dp else 0.dp)) {
                         Text(item.optString("name"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         if (kind == "rig") Text(item.optString("note"), color = Tv.Muted, fontSize = 11.sp)
+                        if (item.optString("segment") == "pro") Text(if (item.optBoolean("server_only")) "Profesjonalna · SXM – tylko w serwerze z NVLink"
+                            else "Profesjonalna", color = Tv.Gold, fontSize = 11.sp)
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(fmtUsd(price) + " USD", color = Color.White, fontSize = 14.sp, fontFamily = Mono)
@@ -580,7 +599,8 @@ private fun shopItems(
                     }
                 }
                 if (kind == "rig") {
-                    Text("${item.optInt("slots")} gniazd · zasilacz ${item.optDouble("psu").toInt()} W", color = Tv.Light, fontSize = 12.sp,
+                    Text("${item.optInt("slots")} gniazd · zasilacz ${item.optDouble("psu").toInt()} W" +
+                        if (item.optString("fabric") == "nvlink") " · NVLink" else " · risery PCIe x1", color = Tv.Light, fontSize = 12.sp,
                         modifier = Modifier.padding(top = 6.dp))
                 } else {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -588,6 +608,16 @@ private fun shopItems(
                             Column {
                                 Text(a, color = Tv.Muted, fontSize = 10.sp)
                                 Text(n1(hash.optDouble(a)) + if (a == "SHA-256") " TH/s" else " MH/s", color = Tv.Light, fontSize = 12.sp, fontFamily = Mono)
+                            }
+                        }
+                        if (kind == "gpu" && item.optInt("vram") > 0) {
+                            Column {
+                                Text("Pamięć", color = Tv.Muted, fontSize = 10.sp)
+                                Text("${item.optInt("vram")} GB", color = Tv.Light, fontSize = 12.sp, fontFamily = Mono)
+                            }
+                            Column {
+                                Text("AI", color = Tv.Muted, fontSize = 10.sp)
+                                Text("${n0(item.optDouble("tflops"))} TFLOPS", color = Tv.Light, fontSize = 12.sp, fontFamily = Mono)
                             }
                         }
                         Column {
@@ -785,6 +815,9 @@ private fun DeviceSheet(
                 TvKv("Przepracowane", "${d.optDouble("hours").toInt()} h gry")
             }
             TvKv("Moc teraz", n1(d.optDouble("unit_hash")) + if (kind == "asic") " TH/s" else " MH/s")
+            if (kind == "gpu" && d.optInt("vram") > 0)
+                TvKv("Pamięć · AI", "${d.optInt("vram")} GB · ${n0(d.optDouble("tflops"))} TFLOPS" +
+                    if (d.optString("segment") == "pro") " · profesjonalna" else " · konsumencka")
             TvKv("Pobór", "${d.optDouble("unit_watts").toInt()} W")
             if (kind == "rig") TvKv("Zasilacz", "${d.optDouble("psu").toInt()} W · karty: ${devices.count { it.optInt("rig") == d.optInt("id") }}/${d.optInt("slots")}")
             if (kind == "rig" || kind == "asic") {
@@ -795,7 +828,13 @@ private fun DeviceSheet(
                             if (!busy) onAction("coin", JSONObject().put("coin", c.optString("symbol")))
                         }
                     }
+                    // Trening modeli liczy serwer – tryb AI tylko online.
+                    if (kind == "rig" && !Api.offline) Pill("AI · trening modeli", d.optString("coin") == "AI") {
+                        if (!busy) onAction("coin", JSONObject().put("coin", "AI"))
+                    }
                 }
+                if (kind == "rig" && d.optString("coin") == "AI") Text("Karty tej ramy pracują w Laboratorium AI (zakładka „AI”) i nie kopią.",
+                    color = Tv.Gold, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
                 Text("Tryb pracy", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
                 Row(Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).background(Tv.Chip).padding(2.dp)) {
                     listOf("eco" to "Eco −18% mocy, −34% prądu", "std" to "Standard", "oc" to "OC +14% mocy, +32% prądu").forEach { (m, label) ->
