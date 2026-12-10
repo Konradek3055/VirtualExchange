@@ -12,6 +12,7 @@ import pl.virtualexchange.data.Api
 import pl.virtualexchange.data.RefreshPlanner
 import pl.virtualexchange.data.Candle
 import pl.virtualexchange.data.CandleSync
+import pl.virtualexchange.data.Signals
 import pl.virtualexchange.data.Level
 import pl.virtualexchange.data.objects
 import pl.virtualexchange.data.parseCandles
@@ -86,7 +87,16 @@ class Store {
     private val refreshLock = Mutex()
 
     /** Sygnał z gniazda rynku – tylko zapamiętanie (bez sieci); pobiera pętla [runRefreshLoop]. */
-    fun onSignal(symbol: String) = planner.onSignal(symbol, selected)
+    /** Sygnał z gniazda: instrument, zmiana gdzieś na rynku („~”) albo zdarzenie konta / stan gniazda v2. */
+    fun onSignal(signal: String) {
+        when (signal) {
+            Signals.ACCOUNT -> planner.onAccountEvent(notifications = false)
+            Signals.NOTIFICATIONS -> planner.onAccountEvent(notifications = true)
+            Signals.PUSH_ON -> planner.push = true
+            Signals.PUSH_OFF -> planner.push = false
+            else -> planner.onSignal(signal, selected)
+        }
+    }
 
     /** Jedyna pętla odświeżania w tle (uruchamiana raz w MainActivity). */
     suspend fun runRefreshLoop() {

@@ -13,6 +13,9 @@ import org.json.JSONObject
  *  - lista aktywów (ceny w listach) i konto: po dowolnym sygnale najwyżej co [ASSETS_MIN_MS] / [ACCOUNT_MIN_MS],
  *    bez sygnałów co [PERIOD_MS] (zrealizowane zlecenie na innym instrumencie widać więc najpóźniej po ok. 3 s),
  *  - statystyki 24 h, ranking i nastroje co [SLOW_MS], powiadomienia co [PERIOD_MS], miniwykresy co [SPARKS_MS].
+ * Z gniazdem v2 ([push] = true) konto i powiadomienia odświeżają się po zdarzeniach WŁASNEGO konta (najwyżej co
+ * [EVENT_MIN_MS]), a nie po każdej transakcji na rynku; odpytywanie zostaje jako siatka bezpieczeństwa co
+ * [PUSH_ACCOUNT_MS] / [SLOW_MS] (zmiany bez zdarzenia, np. narastające wydobycie). Po zerwaniu gniazda – jak wyżej.
  * Sygnały, które przyjdą w trakcie pobierania, nie giną: planista liczy je numerami kolejnymi i [done] odhacza
  * tylko te, które były znane w chwili [plan].
  *
@@ -26,6 +29,8 @@ class RefreshPlanner(private val clock: () -> Long = System::currentTimeMillis) 
         val parts: Set<Part>,
         internal val marketSeq: Long,
         internal val anySeq: Long,
+        internal val accountEvt: Long = 0,
+        internal val notifEvt: Long = 0,
     )
 
     companion object {
@@ -36,6 +41,8 @@ class RefreshPlanner(private val clock: () -> Long = System::currentTimeMillis) 
         const val PERIOD_MS = 5_000L
         const val SLOW_MS = 15_000L
         const val SPARKS_MS = 30_000L
+        const val EVENT_MIN_MS = 1_000L
+        const val PUSH_ACCOUNT_MS = 10_000L
     }
 
     private val last = HashMap<Part, Long>()
@@ -45,6 +52,14 @@ class RefreshPlanner(private val clock: () -> Long = System::currentTimeMillis) 
     private var anySeq = 0L
     private var assetsHandled = 0L
     private var accountHandled = 0L
+    private var accountEvt = 0L
+    private var accountEvtHandled = 0L
+    private var notifEvt = 0L
+    private var notifEvtHandled = 0L
+
+    /** Czy działa gniazdo v2 ze zdarzeniami konta. */
+    @get:Synchronized @set:Synchronized
+    var push = false
 
     /**
      * Sygnał z gniazda rynku. [symbol]: instrument transakcji, `"*"` = nie wiadomo jaki (tryb offline, ponowne
@@ -54,6 +69,13 @@ class RefreshPlanner(private val clock: () -> Long = System::currentTimeMillis) 
     fun onSignal(symbol: String, selected: String) {
         anySeq++
         if (symbol == "*" || symbol.equals(selected, ignoreCase = true)) marketSeq++
+    }
+
+    /** Zdarzenie konta z gniazda v2; [notifications] = także nowe powiadomienie. */
+    @Synchronized
+    fun onAccountEvent(notifications: Boolean) {
+        accountEvt++
+        if (notifications) notifEvt++
     }
 
     /** Wymuś pobranie wskazanych części przy najbliższym planie (np. po akcji gracza, zmianie instrumentu). */
@@ -72,13 +94,17 @@ class RefreshPlanner(private val clock: () -> Long = System::currentTimeMillis) 
             (marketSeq > marketHandled && since(Part.MARKET, now) >= MARKET_MIN_MS)) due += Part.MARKET
         if (Part.ASSETS in forced || since(Part.ASSETS, now) >= PERIOD_MS ||
             (anySeq > assetsHandled && since(Part.ASSETS, now) >= ASSETS_MIN_MS)) due += Part.ASSETS
-        if (Part.ACCOUNT in forced || since(Part.ACCOUNT, now) >= PERIOD_MS ||
-            (anySeq > accountHandled && since(Part.ACCOUNT, now) >= ACCOUNT_MIN_MS)) due += Part.ACCOUNT
+        val acc = since(Part.ACCOUNT, now)
+        if (Part.ACCOUNT in forced || acc >= (if (push) PUSH_ACCOUNT_MS else PERIOD_MS) ||
+            (accountEvt > accountEvtHandled && acc >= EVENT_MIN_MS) ||
+            (!push && anySeq > accountHandled && acc >= ACCOUNT_MIN_MS)) due += Part.ACCOUNT
         if (Part.STATS in forced || since(Part.STATS, now) >= SLOW_MS) due += Part.STATS
-        if (Part.NOTIFICATIONS in forced || since(Part.NOTIFICATIONS, now) >= PERIOD_MS) due += Part.NOTIFICATIONS
+        val notif = since(Part.NOTIFICATIONS, now)
+        if (Part.NOTIFICATIONS in forced || notif >= (if (push) SLOW_MS else PERIOD_MS) ||
+            (notifEvt > notifEvtHandled && notif >= EVENT_MIN_MS)) due += Part.NOTIFICATIONS
         if (Part.LISTS in forced || since(Part.LISTS, now) >= SLOW_MS) due += Part.LISTS
         if (Part.SPARKS in forced || since(Part.SPARKS, now) >= SPARKS_MS) due += Part.SPARKS
-        return Plan(due, marketSeq, anySeq)
+        return Plan(due, marketSeq, anySeq, accountEvt, notifEvt)
     }
 
     /** Odhacza części z planu jako pobrane (także nieudane – ponowna próba w kolejnym cyklu, nie w pętli). */
@@ -91,7 +117,11 @@ class RefreshPlanner(private val clock: () -> Long = System::currentTimeMillis) 
         }
         if (Part.MARKET in parts) marketHandled = maxOf(marketHandled, plan.marketSeq)
         if (Part.ASSETS in parts) assetsHandled = maxOf(assetsHandled, plan.anySeq)
-        if (Part.ACCOUNT in parts) accountHandled = maxOf(accountHandled, plan.anySeq)
+        if (Part.ACCOUNT in parts) {
+            accountHandled = maxOf(accountHandled, plan.anySeq)
+            accountEvtHandled = maxOf(accountEvtHandled, plan.accountEvt)
+        }
+        if (Part.NOTIFICATIONS in parts) notifEvtHandled = maxOf(notifEvtHandled, plan.notifEvt)
     }
 
     /** Plan „wszystko teraz” (dawne refreshAll po akcji gracza) – bez miniwykresów, jeśli są świeże. */
@@ -100,12 +130,12 @@ class RefreshPlanner(private val clock: () -> Long = System::currentTimeMillis) 
         val now = clock()
         val parts = Part.values().toMutableSet()
         if (since(Part.SPARKS, now) < SPARKS_MS) parts -= Part.SPARKS
-        return Plan(parts, marketSeq, anySeq)
+        return Plan(parts, marketSeq, anySeq, accountEvt, notifEvt)
     }
 
     /** Plan jednej części na żądanie (np. rynek po zmianie instrumentu, konto po złożeniu zlecenia). */
     @Synchronized
-    fun planOnly(vararg parts: Part): Plan = Plan(parts.toSet(), marketSeq, anySeq)
+    fun planOnly(vararg parts: Part): Plan = Plan(parts.toSet(), marketSeq, anySeq, accountEvt, notifEvt)
 }
 
 /**

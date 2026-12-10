@@ -13,6 +13,7 @@ from . import ai_lab
 from . import candles as candles_store
 from . import mining
 from . import social
+from . import ws_hub
 from fastapi import Request, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
@@ -48,6 +49,7 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(market_bots.run_loop(market_bots.bot_interval_seconds(), notify_many)))
     if os.environ.get("VE_PROFILE_DB") == "1":
         tasks.append(asyncio.create_task(_log_lock_stats()))
+    tasks.append(asyncio.create_task(ws_hub.hub.run(ws_validate_many)))
     # Uzupełnianie historii świec w tle (paczkami) – serwer przyjmuje graczy od razu.
     stop_backfill = threading.Event()
     backfill = asyncio.create_task(asyncio.to_thread(candles_store.backfill_all, 0.02, stop_backfill))
@@ -135,11 +137,22 @@ async def security_headers(request: Request, call_next):
 
 _seen: dict[int, float] = {}
 
+_ACCOUNT_SQL = "SELECT id,username,role,banned,muted_until,must_change_password,reset_expires FROM accounts WHERE api_key=?"
+
 def account_from_key(key, allow_password_change: bool = False):
     if not key:
         raise HTTPException(401,"Zaloguj się (brak klucza API)")
     with connect() as db:
-        row = db.execute("SELECT id,username,role,banned,muted_until,must_change_password,reset_expires FROM accounts WHERE api_key=?",(key,)).fetchone()
+        row = db.execute(_ACCOUNT_SQL,(key,)).fetchone()
+    account = _check_account(row, allow_password_change)
+    now = time.time()
+    if now - _seen.get(account["id"], 0) > 60:
+        _seen[account["id"]] = now
+        social.touch(account["id"])
+    return account
+
+def _check_account(row, allow_password_change: bool = False) -> dict:
+    """Te same reguły dostępu dla API i gniazda v2 (bez zapisu „ostatnio widziany”)."""
     if row is None:
         raise HTTPException(401,"Nieprawidłowy klucz API – zaloguj się ponownie")
     if social.reset_expired(row):
@@ -151,11 +164,29 @@ def account_from_key(key, allow_password_change: bool = False):
         raise HTTPException(403,"Musisz ustawić nowe hasło (Ustawienia → Zmień hasło)")
     if account["role"] not in social.STAFF and social.setting("maintenance") == "1":
         raise HTTPException(503,"Przerwa techniczna – serwer wróci za chwilę")
-    now = time.time()
-    if now - _seen.get(account["id"], 0) > 60:
-        _seen[account["id"]] = now
-        social.touch(account["id"])
     return account
+
+_WS_CLOSE = {401: ws_hub.CLOSE_UNAUTHORIZED, 403: ws_hub.CLOSE_FORBIDDEN, 503: ws_hub.CLOSE_MAINTENANCE}
+
+def ws_validate_many(keys: list[str]) -> dict[str, tuple[int | None, int]]:
+    """Klucz → (id konta albo None, kod zamknięcia gniazda). Jedno połączenie z bazą na całą paczkę."""
+    out = {}
+    with connect() as db:
+        for key in keys:
+            try:
+                out[key] = (_check_account(db.execute(_ACCOUNT_SQL, (key,)).fetchone())["id"], 1000)
+            except HTTPException as e:
+                out[key] = (None, _WS_CLOSE.get(e.status_code, ws_hub.CLOSE_FORBIDDEN))
+    return out
+
+def ws_validate(key: str) -> tuple[int | None, int]:
+    return ws_validate_many([key])[key]
+
+def access_changed() -> None:
+    """Po zmianie klucza, hasła, banie, usunięciu konta, zmianie ustawień: limit wraca na adres,
+    gniazda v2 są od razu sprawdzane i zamykane, jeśli straciły dostęp."""
+    social.forget_rate_keys()
+    ws_hub.hub.request_recheck()
 
 @app.get("/health")
 def health():
@@ -396,7 +427,7 @@ def auth_rotate(x_api_key:str|None=Header(default=None)):
     try:
         return social.rotate_key(account["id"])
     finally:
-        social.forget_rate_keys()
+        access_changed()
 
 @app.post("/auth/password")
 def auth_password(body:dict, x_api_key:str|None=Header(default=None)):
@@ -404,7 +435,7 @@ def auth_password(body:dict, x_api_key:str|None=Header(default=None)):
     try:
         return social.change_password(account["id"], str(body.get("old_password","")), str(body.get("password","")))
     finally:
-        social.forget_rate_keys()
+        access_changed()
 
 @app.post("/auth/delete")
 def auth_delete(body:dict, x_api_key:str|None=Header(default=None)):
@@ -412,7 +443,7 @@ def auth_delete(body:dict, x_api_key:str|None=Header(default=None)):
     try:
         return social.delete_own_account(account, str(body.get("password","")), str(body.get("confirm","")))
     finally:
-        social.forget_rate_keys()
+        access_changed()
 
 @app.post("/auth/privacy")
 def auth_privacy(body:dict, x_api_key:str|None=Header(default=None)):
@@ -481,7 +512,7 @@ def admin_player(player_id:int, op:str, body:dict, x_api_key:str|None=Header(def
     try:
         return social.admin_player(_admin(x_api_key), player_id, op, body or {})
     finally:
-        social.forget_rate_keys()   # ban, reset hasła, usunięcie – klucz gracza nie wyznacza już kubełka konta
+        access_changed()   # ban, reset hasła, usunięcie – limit konta i gniazda v2 od razu
 
 @app.post("/admin/broadcast")
 def admin_broadcast(body:dict, x_api_key:str|None=Header(default=None)):
@@ -489,7 +520,10 @@ def admin_broadcast(body:dict, x_api_key:str|None=Header(default=None)):
 
 @app.post("/admin/settings")
 def admin_settings(body:dict, x_api_key:str|None=Header(default=None)):
-    return social.admin_settings(_admin(x_api_key), body or {})
+    try:
+        return social.admin_settings(_admin(x_api_key), body or {})
+    finally:
+        access_changed()   # np. przerwa techniczna zamyka gniazda graczy
 
 @app.post("/admin/assets/{symbol}/price")
 def admin_asset_price(symbol:str, body:dict, x_api_key:str|None=Header(default=None)):
@@ -592,6 +626,7 @@ async def _send_or_drop(target, ws, payload):
 
 async def notify(symbol):
     symbol = symbol.upper()
+    ws_hub.hub.publish(symbol)
     payload = {"type":"update","symbol":symbol}
     jobs = [_send_or_drop(target, ws, payload) for target in (symbol, "*") for ws in list(sockets.get(target,set()))]
     if jobs:
@@ -605,6 +640,7 @@ async def notify_many(symbols):
 async def add_order(body:OrderIn,x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
     result = place_order(account["id"],body)
+    ws_hub.hub.account_event(account["id"], "order")
     await notify(result["symbol"])
     return result
 
@@ -612,6 +648,7 @@ async def add_order(body:OrderIn,x_api_key:str|None=Header(default=None)):
 async def delete_order(order_id:int,x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
     result = cancel_order(account["id"],order_id)
+    ws_hub.hub.account_event(account["id"], "order")
     await notify(result["symbol"])
     return result
 
@@ -766,20 +803,46 @@ def client_ip(conn) -> str:
 
 
 _ws_by_ip: dict[str, int] = {}
+_ws_total = 0
+
+def _take_ws_slot(ip: str) -> bool:
+    """Limit gniazd z adresu i łącznie – wspólny dla starych gniazd rynku i /ws/v2."""
+    global _ws_total
+    if _ws_by_ip.get(ip, 0) >= WS_PER_IP or _ws_total >= WS_TOTAL:
+        return False
+    _ws_by_ip[ip] = _ws_by_ip.get(ip, 0) + 1
+    _ws_total += 1
+    return True
+
+def _release_ws_slot(ip: str) -> None:
+    global _ws_total
+    _ws_total -= 1
+    _ws_by_ip[ip] = _ws_by_ip.get(ip, 1) - 1
+    if _ws_by_ip[ip] <= 0:
+        _ws_by_ip.pop(ip, None)
+
+@app.websocket("/ws/v2")
+async def ws_v2(ws: WebSocket):
+    """Jedno gniazdo gracza z logowaniem i subskrypcjami (protokół w app/ws_hub.py). Musi być zarejestrowane
+    przed /ws/{symbol}, inaczej „v2” zostałoby potraktowane jak symbol instrumentu."""
+    ip = client_ip(ws)
+    if not _take_ws_slot(ip):
+        await ws.close(code=1008)
+        return
+    try:
+        await ws_hub.hub.serve(ws, ip, ws_validate)
+    finally:
+        _release_ws_slot(ip)
 
 async def _serve_socket(ws: WebSocket, key: str):
     ip = client_ip(ws)
-    total = sum(len(v) for v in sockets.values())
-    if _ws_by_ip.get(ip, 0) >= WS_PER_IP or total >= WS_TOTAL:
+    if not _take_ws_slot(ip):
         await ws.close(code=1008)          # policy violation: za dużo połączeń
         return
-    _ws_by_ip[ip] = _ws_by_ip.get(ip, 0) + 1
     try:
         await ws.accept()
     except Exception:
-        _ws_by_ip[ip] -= 1
-        if _ws_by_ip[ip] <= 0:
-            _ws_by_ip.pop(ip, None)
+        _release_ws_slot(ip)
         raise
     sockets.setdefault(key,set()).add(ws)
     try:
@@ -792,9 +855,7 @@ async def _serve_socket(ws: WebSocket, key: str):
         log.debug("WebSocket %s closed with error", key, exc_info=True)
     finally:
         sockets.get(key,set()).discard(ws)
-        _ws_by_ip[ip] = _ws_by_ip.get(ip, 1) - 1
-        if _ws_by_ip[ip] <= 0:
-            _ws_by_ip.pop(ip, None)
+        _release_ws_slot(ip)
 
 @app.websocket("/ws/market")
 async def global_market_ws(ws:WebSocket):

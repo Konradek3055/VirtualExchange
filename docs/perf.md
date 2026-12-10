@@ -295,3 +295,55 @@ od razu zabierają kubełek konta.
 - CPU i opóźnienia jak w etapie 5 (różnice w granicach szumu) – koszt warstwy limitów jest niewidoczny.
 - „Uchwyty po” 2–3 to zapytania jeszcze w toku w chwili ostatniej próbki; 3000 wyszukań klucza w jednym procesie
   nie zmienia liczby otwartych plików (brak wycieku).
+
+## Etap 4 – jedno gniazdo z logowaniem (`/ws/v2`)
+
+Dotąd każdy gracz słuchał `/ws/market`: komunikat po KAŻDEJ zmianie na DOWOLNYM instrumencie, a aplikacja po
+każdym takim sygnale (najwyżej co 3 s) pobierała konto – także gdy jej właściciel nic nie robił. Zmiana instrumentu
+zamykała gniazdo i otwierała nowe. Teraz (protokół opisany w `backend/app/ws_hub.py`):
+
+- logowanie pierwszą wiadomością (klucz nie trafia do adresu URL ani logów pośredników), najpóźniej po 5 s;
+  limit gniazd czekających na logowanie z adresu (20) i łącznie (200); po zalogowaniu najwyżej 5 gniazd na konto,
+  limit wiadomości od klienta (5/s, zapas 20), najwyżej 20 subskrypcji, wiadomość do 4 KB;
+- `update` od razu tylko dla zasubskrybowanego (oglądanego) instrumentu; zmiany reszty rynku w jednej paczce
+  `market` najwyżej raz na sekundę;
+- zdarzenia konta (`account`: transakcja, zlecenie, powiadomienie) **tylko do gniazd właściciela** – z obserwacji
+  tabel `trades` i `notifications` (sam odczyt po id), więc obejmują też boty, kopanie i gospodarkę bez zmian
+  w ścieżce pieniędzy. Zdarzenie mówi tylko „coś się zmieniło”; dane aplikacja pobiera zwykłym API z kluczem;
+- ban, zmiana klucza, zmiana/reset hasła, usunięcie konta, zmiana ustawień serwera (przerwa techniczna) – gniazda
+  sprawdzane od razu i zamykane (4403 / 4401 / 4503); pełne sprawdzenie co 30 s (zmiany z konsoli `manage.py`);
+- każde gniazdo ma własną kolejkę wysyłki (64): telefon, który przestał odbierać, nie spowalnia zleceń ani innych
+  graczy – przy przepełnieniu jego gniazdo jest zamykane (1013), aplikacja łączy się ponownie;
+- `/ws/market` i `/ws/{symbol}` zostają dla starej aplikacji; nowa aplikacja na starym serwerze (który `/ws/v2`
+  bierze za instrument „V2”) sama wraca do `/ws/market`.
+
+Aplikacja: jedno gniazdo, zmiana instrumentu = `subscribe`/`unsubscribe`; przy działającym v2 konto odświeża się
+po zdarzeniach własnego konta (najwyżej co 1 s) i dodatkowo co 10 s (zmiany bez zdarzenia, np. narastające
+wydobycie), powiadomienia po zdarzeniu albo co 15 s. Po zerwaniu gniazda – częste odpytywanie jak w etapie 3.
+
+Testy (`tests/test_ws_v2.py`, 8): zdarzenia konta tylko u właściciela (transakcja A↔C nie dociera do B; osobiste
+powiadomienie A nie dociera do B; ogłoszenie dociera do wszystkich), subskrypcje i paczki, logowanie wymagane
+i sprawdzane (brak, zły klucz, za długi klucz, śmieci, przekroczony czas), limity przed i po zalogowaniu, ban i
+zmiana klucza zamykają gniazdo od razu, stare gniazda działają. Test izolacji sprawdzony mutacją: po zmianie
+wysyłki zdarzeń konta na „do wszystkich” test się wywraca.
+
+### Pomiar (`clients.py --mode v4` = v3 + gniazdo v2; limity zapytań wyłączone jak w etapach 1–5)
+
+| graczy | zapytań/s | zapytań/s na gracza | świeżość rynku p50 / p95 ms | najwolniejsza grupa p95 ms | CPU śr / maks | RAM maks MB | uchwyty bazy maks / po | 5xx | błędy | zerwania WS | KB/s na gracza |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 26.6 | 2.7 | 135 / 254 | co 15 s: 105 | 16% / 94% | 89 | 15 / 0 | 0 | 0 | 0 | 2.4 |
+| 25 | 65.5 | 2.6 | 777 / 1040 | co 15 s: 353 | 35% / 133% | 114 | 42 / 0 | 0 | 0 | 0 | 2.3 |
+| 50 | 101.3 | 2.0 | – | co 15 s: 847 | 55% / 133% | 138 | 90 / 0 | 0 | 0 | 0 | 2.0 |
+
+Porównanie z v3 (etap 5) na tej samej bazie:
+
+- zapytania na gracza 3,4 / 3,3 / 2,5 → 2,7 / 2,6 / 2,0 na s (−20…25%) – konto nie jest już pobierane po każdej
+  transakcji cudzych graczy;
+- CPU średnio 18 / 44 / 72% → 16 / 35 / 55% (przy 50 graczach −17 pkt. proc.);
+- komunikaty gniazda na gracza 1,1–1,3 → 0,6–0,7 na s;
+- świeżość rynku w v4 liczona jest tylko z aktualizacji oglądanego instrumentu (AAPL), a boty handlują nim teraz
+  rzadko – próbka jest mała (przy 50 graczach w 40 s nie było ani jednej transakcji AAPL), więc tej kolumny nie
+  porównuję. Aktualizacja zasubskrybowanego instrumentu wychodzi od razu, bez czekania na paczkę;
+- pierwszy przebieg wykazał 5 / 27 / 56 zerwań: limit 5 gniazd czekających na logowanie z jednego adresu był za
+  ciasny, gdy wielu graczy łączy się naraz zza jednego adresu (tu wszyscy z 127.0.0.1; w praktyce CGNAT po
+  restarcie serwera). Domyślny limit podniesiony do 20 (`VE_WS_PENDING_PER_IP`), w pomiarze 1000 – zerwań 0.

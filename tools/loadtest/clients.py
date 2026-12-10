@@ -45,7 +45,9 @@ class Stats:
         self.errors = 0
         self.error_kinds: dict[str, int] = defaultdict(int)
         self.ws_messages = 0
+        self.account_events = 0
         self.ws_drops = 0
+        self.ws_drop_kinds: dict[str, int] = defaultdict(int)
         self.refreshes = 0
         self.freshness: list[float] = []
 
@@ -150,12 +152,12 @@ def label_epoch(label: str) -> int:
 
 
 async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str, stop: float, st: Stats,
-                    incremental: bool = False) -> None:
-    ws_url = url.replace("https://", "wss://").replace("http://", "ws://").rstrip("/") + "/ws/market"
+                    incremental: bool = False, push: bool = False) -> None:
+    ws_url = url.replace("https://", "wss://").replace("http://", "ws://").rstrip("/") + ("/ws/v2" if push else "/ws/market")
     limits = httpx.Limits(max_connections=4, max_keepalive_connections=4)
-    sig = {"market": 0, "any": 0, "since": None}
+    sig = {"market": 0, "any": 0, "since": None, "acct": 0, "notif": 0}
     last = {}
-    handled = {"market": 0, "assets": 0, "account": 0}
+    handled = {"market": 0, "assets": 0, "account": 0, "acct": 0, "notif": 0}
     trades_at = [0.0]
     raw = {"candles": [], "full_at": 0.0}      # v3: świece w pamięci do pobierania przyrostowego
 
@@ -168,10 +170,26 @@ async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str,
             while time.time() < stop:
                 try:
                     async with websockets.connect(ws_url, ping_interval=20, open_timeout=15) as ws:
+                        if push:                       # v4: logowanie pierwszą wiadomością, subskrypcja oglądanego
+                            await ws.send(json.dumps({"type": "auth", "key": key}))
+                            hello = json.loads(await asyncio.wait_for(ws.recv(), 10))
+                            if hello.get("type") != "hello":
+                                raise RuntimeError(f"brak hello: {hello}")
+                            await ws.send(json.dumps({"type": "subscribe", "symbols": [symbol], "market": True}))
                         while time.time() < stop:
                             msg = await asyncio.wait_for(ws.recv(), timeout=max(0.1, stop - time.time()))
                             st.ws_messages += 1
-                            target = signal_symbol(msg)
+                            if push:
+                                m = json.loads(msg)
+                                if m.get("type") == "account":
+                                    st.account_events += 1
+                                    sig["acct"] += 1
+                                    if "notification" in m.get("reasons", []):
+                                        sig["notif"] += 1
+                                    continue
+                                target = m.get("symbol") if m.get("type") == "update" else ("~" if m.get("type") == "market" else None)
+                            else:
+                                target = signal_symbol(msg)
                             if target is None:
                                 continue
                             sig["any"] += 1
@@ -181,9 +199,11 @@ async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str,
                                     sig["since"] = time.perf_counter()
                 except asyncio.TimeoutError:
                     return
-                except Exception:
+                except Exception as e:
                     if time.time() < stop:
                         st.ws_drops += 1
+                        code = getattr(getattr(e, "rcvd", None), "code", None) or getattr(e, "status_code", None)
+                        st.ws_drop_kinds[f"{type(e).__name__}:{code}"] += 1
                         await asyncio.sleep(2)
 
         async def loop() -> None:
@@ -196,9 +216,18 @@ async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str,
                     due.add("market")
                 if since("assets", now) >= PERIOD or (a_seq > handled["assets"] and since("assets", now) >= SIGNAL_MIN):
                     due.add("assets")
-                if since("account", now) >= PERIOD or (a_seq > handled["account"] and since("account", now) >= SIGNAL_MIN):
-                    due.add("account")
-                for part, every in (("stats", SLOW), ("lists", SLOW), ("notifications", PERIOD), ("sparks", SPARKS)):
+                acct_seq, notif_seq = sig["acct"], sig["notif"]
+                if push:                               # v4: konto po zdarzeniach własnego konta, siatka co 10 s
+                    if since("account", now) >= 10_000 or (acct_seq > handled["acct"] and since("account", now) >= 1_000):
+                        due.add("account")
+                    if since("notifications", now) >= SLOW or (notif_seq > handled["notif"] and since("notifications", now) >= 1_000):
+                        due.add("notifications")
+                else:
+                    if since("account", now) >= PERIOD or (a_seq > handled["account"] and since("account", now) >= SIGNAL_MIN):
+                        due.add("account")
+                    if since("notifications", now) >= PERIOD:
+                        due.add("notifications")
+                for part, every in (("stats", SLOW), ("lists", SLOW), ("sparks", SPARKS)):
                     if since(part, now) >= every:
                         due.add(part)
                 if due:
@@ -254,6 +283,9 @@ async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str,
                         handled["assets"] = max(handled["assets"], a_seq)
                     if "account" in due:
                         handled["account"] = max(handled["account"], a_seq)
+                        handled["acct"] = max(handled["acct"], acct_seq)
+                    if "notifications" in due:
+                        handled["notif"] = max(handled["notif"], notif_seq)
                 await asyncio.sleep(0.25)
 
         await asyncio.gather(socket(), loop())
@@ -271,12 +303,13 @@ async def run(a) -> dict:
     if a.mode == "legacy":
         jobs = [client(i, a.url, keys[i], symbols, a.symbol, stop, st) for i in range(a.clients)]
     else:
-        jobs = [client_v2(i, a.url, keys[i], symbols, a.symbol, stop, st, incremental=a.mode == "v3") for i in range(a.clients)]
+        jobs = [client_v2(i, a.url, keys[i], symbols, a.symbol, stop, st, incremental=a.mode in ("v3", "v4"),
+                          push=a.mode == "v4") for i in range(a.clients)]
     await asyncio.gather(*jobs)
     took = time.time() - t0
     summary = dict(clients=a.clients, duration_s=round(took, 1), requests=st.requests, rps=round(st.requests / took, 1),
                    wire_mb=round(st.bytes / 1e6, 2), wire_kbps_per_client=round(st.bytes / took / 1024 / a.clients, 1),
-                   codes=dict(st.codes), errors=st.errors, error_kinds=dict(st.error_kinds), ws_messages=st.ws_messages, ws_drops=st.ws_drops,
+                   codes=dict(st.codes), errors=st.errors, error_kinds=dict(st.error_kinds), ws_messages=st.ws_messages, account_events=st.account_events, ws_drops=st.ws_drops, ws_drop_kinds=dict(st.ws_drop_kinds),
                    refreshes_after_signal=st.refreshes, mode=a.mode,
                    market_freshness_ms=dict(p50=round(st.pct(st.freshness, 50), 1), p95=round(st.pct(st.freshness, 95), 1),
                                             n=len(st.freshness)),
@@ -293,8 +326,8 @@ def main() -> None:
     ap.add_argument("--duration", type=int, default=60)
     ap.add_argument("--symbol", default="AAPL")
     ap.add_argument("--json", default="")
-    ap.add_argument("--mode", choices=["legacy", "v2", "v3"], default="legacy",
-                    help="legacy = aplikacja do etapu 2, v2 = z planistą odświeżania (etap 3), v3 = v2 + przyrostowe świece (etap 5)")
+    ap.add_argument("--mode", choices=["legacy", "v2", "v3", "v4"], default="legacy",
+                    help="legacy = aplikacja do etapu 2, v2 = z planistą odświeżania (etap 3), v3 = v2 + przyrostowe świece (etap 5), v4 = v3 + gniazdo /ws/v2 ze zdarzeniami konta (etap 4)")
     a = ap.parse_args()
     s = asyncio.run(run(a))
     print(json.dumps(s, ensure_ascii=False, indent=2))

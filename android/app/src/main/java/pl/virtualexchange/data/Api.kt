@@ -208,10 +208,13 @@ object Api {
         var u = url.trim()
         if (!u.startsWith("http")) u = "http://$u"
         if (!u.endsWith("/")) u += "/"
+        val changed = baseUrl != u || apiKey != key.trim()
+        if (baseUrl != u) v2Unsupported = false
         baseUrl = u
         apiKey = key.trim()
         prefs?.edit()?.putString("baseUrl", baseUrl)?.apply()
         storeKey()
+        if (changed && socket != null) reconnectNow()
     }
 
     /** true, gdy klucza nie udało się bezpiecznie zapisać – działa tylko do zamknięcia aplikacji. */
@@ -345,12 +348,107 @@ object Api {
 
     private var socketSymbol: String = ""
     private var reconnectJob: Job? = null
+    private var helloJob: Job? = null
     @Volatile private var reconnectAttempt = 0
+    /** Gniazdo v2 przyjęło logowanie – zmiana instrumentu to tylko zmiana subskrypcji. */
+    @Volatile private var v2Active = false
+    /** Serwer nie zna /ws/v2 (starsza wersja) – do zmiany adresu serwera używamy /ws/market. */
+    @Volatile private var v2Unsupported = false
 
+    /**
+     * Gniazdo rynku dla oglądanego [symbol]. Nowy serwer: jedno gniazdo `/ws/v2` z logowaniem – zmiana instrumentu
+     * wysyła tylko subskrypcję, a konto odświeża się po zdarzeniach własnego konta. Stary serwer: `/ws/market`.
+     */
     fun connect(symbol: String) {
+        val current = socket
+        if (current != null && v2Active) {
+            val old = socketSymbol
+            socketSymbol = symbol
+            MarketSocket.resubscribe(old, symbol).forEach { current.send(it) }
+            return
+        }
         socketSymbol = symbol
         disconnect()
         if (offline) return
+        if (v2Unsupported || !loggedIn) connectLegacy() else connectV2()
+    }
+
+    /** Po zmianie serwera lub klucza: nowe gniazdo z nowym kluczem (stare zamknie i tak serwer). */
+    private fun reconnectNow() {
+        val s = socketSymbol
+        if (s.isEmpty()) return
+        disconnect()
+        connect(s)
+    }
+
+    private fun pushOff() {
+        if (v2Active) {
+            v2Active = false
+            ticks.tryEmit(Signals.PUSH_OFF)
+        }
+    }
+
+    private fun fallbackToLegacy(webSocket: WebSocket) {
+        if (webSocket !== socket) return
+        v2Unsupported = true
+        disconnect()
+        if (!offline) connectLegacy()
+    }
+
+    private fun connectV2() {
+        try {
+            val url = baseUrl.replaceFirst("http", "ws") + "ws/v2"
+            socket = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                    if (webSocket !== socket) return
+                    webSocket.send(MarketSocket.auth(apiKey))
+                    helloJob?.cancel()
+                    helloJob = botScope.launch {
+                        delay(6_000)
+                        // Brak odpowiedzi na logowanie – serwer (albo pośrednik) nie obsługuje v2.
+                        if (webSocket === socket && !v2Active) fallbackToLegacy(webSocket)
+                    }
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (webSocket !== socket) return
+                    when (val m = MarketSocket.parse(text)) {
+                        SocketMessage.Hello -> {
+                            helloJob?.cancel()
+                            v2Active = true
+                            reconnectAttempt = 0
+                            MarketSocket.resubscribe(null, socketSymbol).forEach { webSocket.send(it) }
+                            ticks.tryEmit(Signals.PUSH_ON)
+                            ticks.tryEmit("*")          // po (ponownym) połączeniu dociągnij to, co mogło umknąć
+                        }
+                        SocketMessage.Legacy -> fallbackToLegacy(webSocket)
+                        is SocketMessage.Emit -> m.signals.forEach { ticks.tryEmit(it) }
+                        SocketMessage.Ignore -> Unit
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                    if (webSocket !== socket) return
+                    pushOff()
+                    if (response?.code == 404) fallbackToLegacy(webSocket) else scheduleReconnect()
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    if (webSocket === socket) { pushOff(); scheduleReconnect() }
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (webSocket === socket) { pushOff(); scheduleReconnect() }
+                }
+            })
+        } catch (e: Exception) {
+            socket = null
+            scheduleReconnect()
+        }
+    }
+
+    private fun connectLegacy() {
         try {
             val url = baseUrl.replaceFirst("http", "ws") + "ws/market"
             socket = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
@@ -405,6 +503,9 @@ object Api {
     fun disconnect() {
         reconnectJob?.cancel()
         reconnectJob = null
+        helloJob?.cancel()
+        helloJob = null
+        pushOff()
         val old = socket
         socket = null
         old?.close(1000, null)
