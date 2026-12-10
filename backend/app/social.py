@@ -43,6 +43,7 @@ CHANGELOG = [
         "Kod resetu hasła ważny 24 h; stabilniejszy serwer po zamknięciu aplikacji",
         "Wprowadzenie z muzyką zgraną ze scenami, płynniejsze przejścia; lżejsza i szybsza wersja release",
         "Interfejs po polsku i po angielsku (Ustawienia → Język / Language)",
+        "Handel: ochrona ceny zleceń rynkowych, wartość w USD, szacowana średnia cena, średnia cena zakupu i wynik pozycji",
     ]},
 ]
 DEFAULT_SETTINGS = {

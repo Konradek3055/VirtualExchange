@@ -30,7 +30,7 @@ private fun friendly(raw: String): String = try {
     val d = JSONObject(raw).opt("detail")
     when (d) {
         is String -> d
-        is JSONArray -> (0 until d.length()).joinToString("; ") { d.getJSONObject(it).optString("msg") }
+        is JSONArray -> (0 until d.length()).joinToString("; ") { d.getJSONObject(it).optString("msg").removePrefix("Value error, ") }
         else -> raw
     }
 } catch (e: Exception) {

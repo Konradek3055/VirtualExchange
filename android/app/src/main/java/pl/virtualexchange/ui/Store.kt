@@ -21,6 +21,8 @@ class Store {
     var bids by mutableStateOf(listOf<Level>())
     var asks by mutableStateOf(listOf<Level>())
     var trades by mutableStateOf(listOf<JSONObject>())
+    /** Moje wykonane transakcje (najnowsze pierwsze) – do historii i średniej ceny zakupu. */
+    var myTrades by mutableStateOf(listOf<JSONObject>())
     var bots by mutableStateOf(listOf<JSONObject>())
     var sentiment by mutableStateOf<JSONObject?>(null)
     var leaderboard by mutableStateOf(listOf<JSONObject>())
@@ -136,6 +138,8 @@ class Store {
             if (!Api.offline) Api.rememberRole(role)
             portfolio = Api.getArray("portfolio", true).objects()
             orders = Api.getArray("orders", true).objects()
+            // Starszy serwer nie ma historii transakcji – wtedy po prostu bez średniej ceny zakupu.
+            myTrades = try { Api.getArray("me/trades?limit=500", true).objects() } catch (_: Exception) { myTrades }
             accountError = ""
         } catch (error: Exception) {
             accountError = error.message ?: "Błąd konta"

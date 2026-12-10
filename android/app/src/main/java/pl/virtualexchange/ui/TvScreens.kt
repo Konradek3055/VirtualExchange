@@ -296,22 +296,81 @@ private fun PercentTrack(selected: Int, color: Color, onPick: (Int) -> Unit) {
     }
 }
 
+/** Szacunek zlecenia rynkowego z księgi (z ochroną ceny ±10% jak w silniku): ilość, średnia, wartość. */
+data class MarketEstimate(val qty: Double, val avg: Double, val value: Double, val stoppedByBand: Boolean)
+
+fun estimateMarket(levels: List<Level>, side: String, qty: Double, cash: Double = Double.MAX_VALUE): MarketEstimate? {
+    if (qty <= 0 || levels.isEmpty()) return null
+    val first = levels.first().price.toDoubleOrNull() ?: return null
+    val band = if (side == "buy") first * 1.10 else first * 0.90
+    var left = qty; var value = 0.0; var got = 0.0; var stopped = false; var money = cash
+    for (l in levels) {
+        val p = l.price.toDoubleOrNull() ?: continue
+        if ((side == "buy" && p > band) || (side == "sell" && p < band)) { stopped = true; break }
+        var take = minOf(left, l.qty.toDoubleOrNull() ?: 0.0)
+        if (side == "buy") take = minOf(take, money / p)
+        if (take <= 0) break
+        got += take; value += take * p; left -= take
+        if (side == "buy") money -= take * p
+        if (left <= 1e-12) break
+    }
+    return if (got <= 0) null else MarketEstimate(got, value / got, value, stopped)
+}
+
+/** Czemu reszta zlecenia nie weszła – tekst dla gracza. */
+fun reasonText(reason: String): String = when (reason) {
+    "price_protection" -> "cena odeszła o ponad 10% od pierwszej transakcji (ochrona ceny)"
+    "no_liquidity" -> "brak ofert po drugiej stronie księgi"
+    "insufficient_usd" -> "zabrakło USD"
+    "self_trade" -> "po drugiej stronie stoi Twoje własne zlecenie"
+    else -> reason
+}
+
+/** Podsumowanie wykonanego zlecenia (jak potwierdzenie na giełdzie) i jego kolor. */
+fun orderResult(r: JSONObject, symbol: String): Pair<String, Color> {
+    val buy = r.optString("side", "buy") == "buy"
+    val filled = r.optString("filled").toDoubleOrNull() ?: 0.0
+    val remaining = r.optString("remaining").toDoubleOrNull() ?: 0.0
+    val avg = r.optString("avg_price").toDoubleOrNull()
+    val value = r.optString("value").toDoubleOrNull() ?: 0.0
+    val reason = r.optString("reason").takeUnless { it.isBlank() || it == "null" }
+    val done = if (avg != null) I18n.tr("po śr. {} USD").replace("{}", fmtPx(avg)) else ""
+    return when (r.optString("status")) {
+        "FILLED" -> I18n.tr(if (buy) "Kupiono {} {}" else "Sprzedano {} {}").replaceFirst("{}", fmtQty(filled.toString())).replaceFirst("{}", symbol) +
+            " " + done + " · " + I18n.tr("wartość {} USD").replace("{}", fmtUsd(value)) to Tv.Up
+        "PARTIAL" -> I18n.tr("Wykonano {} z {} {}").replaceFirst("{}", fmtQty(filled.toString())).replaceFirst("{}", fmtQty((filled + remaining).toString()))
+            .replaceFirst("{}", symbol) + " " + done + ". " + I18n.tr("Reszta czeka w księdze.") to Tv.Gold
+        "OPEN" -> I18n.tr("Zlecenie czeka w księdze") to Tv.Light
+        else -> if (filled > 0) {
+            I18n.tr("Wykonano {} z {} {}").replaceFirst("{}", fmtQty(filled.toString())).replaceFirst("{}", fmtQty((filled + remaining).toString()))
+                .replaceFirst("{}", symbol) + " " + done + ". " + I18n.tr("Reszta anulowana: {}").replace("{}", I18n.tr(reasonText(reason ?: ""))) to Tv.Gold
+        } else {
+            I18n.tr("Nie wykonano: {}").replace("{}", I18n.tr(reasonText(reason ?: "no_liquidity"))) to Tv.Down
+        }
+    }
+}
+
 @Composable
 fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
     var side by remember { mutableStateOf(store.tradeSide) }
     LaunchedEffect(store.tradeSide) { side = store.tradeSide }
     var kind by remember { mutableStateOf("limit") }
     var qty by remember { mutableStateOf("") }
+    var total by remember { mutableStateOf("") }
     var pctSel by remember { mutableIntStateOf(0) }
     var price by remember(store.selected) { mutableStateOf(if (store.lastPrice == "0") "" else plainNum(store.lastPrice)) }
     var bottom by remember { mutableIntStateOf(0) }
     var showPicker by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    // Wynik ostatniego zlecenia z kolorem (zielony – wykonane, złoty – częściowo, czerwony – odrzucone).
+    var result by remember(store.selected) { mutableStateOf<Pair<String, Color>?>(null) }
 
-    val pct = changePct(store, store.selected)
-    val symbolRow = store.portfolio.firstOrNull { it.optString("symbol") == store.selected }
+    val symbol = store.selected
+    val pct = changePct(store, symbol)
+    val symbolRow = store.portfolio.firstOrNull { it.optString("symbol") == symbol }
     val usdRow = store.portfolio.firstOrNull { it.optString("symbol") == "USD" }
-    val refPrice = (if (kind == "limit") price.replace(',', '.').toDoubleOrNull() else store.asks.firstOrNull()?.price?.toDoubleOrNull())
+    val book = if (side == "buy") store.asks else store.bids
+    val refPrice = (if (kind == "limit") price.replace(',', '.').toDoubleOrNull() else book.firstOrNull()?.price?.toDoubleOrNull())
         ?: store.lastPrice.toDoubleOrNull() ?: 0.0
     val priceDecimals = if (refPrice >= 1.0) 2 else 6
     val priceStep = when {
@@ -328,24 +387,50 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
     val qtyDecimals = if (qtyStep < 1.0) 4 else 0
     val usdAvail = usdRow?.dec("available") ?: 0.0
     val assetAvail = symbolRow?.dec("available") ?: 0.0
-    val estimate = (qty.replace(',', '.').toDoubleOrNull() ?: 0.0) * refPrice
+    val qtyNum = qty.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val est = if (kind == "market") estimateMarket(book, side, qtyNum, if (side == "buy") usdAvail else Double.MAX_VALUE) else null
+    val estimate = if (kind == "market") est?.value ?: 0.0 else qtyNum * refPrice
     val openOrders = store.orders.filter(::isOpen)
     val sideColor = if (side == "buy") Tv.Up else Tv.Down
+    val last = store.lastPrice.toDoubleOrNull() ?: 0.0
+
+    // Sprawdzenie przed wysłaniem: blokujące błędy wyłączają przycisk, ostrzeżenia tylko informują.
+    val blocking: String? = when {
+        qtyNum <= 0 -> null
+        kind == "limit" && refPrice <= 0 -> "Podaj cenę"
+        side == "buy" && kind == "limit" && qtyNum * refPrice > usdAvail + 1e-9 ->
+            I18n.tr("Za mało USD: potrzeba {}, dostępne {}").replaceFirst("{}", fmtUsd(qtyNum * refPrice)).replaceFirst("{}", fmtUsd(usdAvail))
+        side == "buy" && kind == "market" && usdAvail <= 0 -> "Brak dostępnych USD"
+        side == "sell" && qtyNum > assetAvail + 1e-12 ->
+            I18n.tr("Za mało {}: dostępne {}").replaceFirst("{}", symbol).replaceFirst("{}", fmtQty(assetAvail.toString()))
+        kind == "market" && book.isEmpty() -> if (side == "buy") "Nikt teraz nie sprzedaje – złóż zlecenie z limitem" else "Nikt teraz nie kupuje – złóż zlecenie z limitem"
+        else -> null
+    }
+    val warning: String? = when {
+        blocking != null || qtyNum <= 0 -> null
+        kind == "market" && est != null && est.qty + 1e-12 < qtyNum ->
+            I18n.tr("Wykona się ok. {} z {}").replaceFirst("{}", fmtQty(est.qty.toString())).replaceFirst("{}", fmtQty(qtyNum.toString())) +
+                " – " + I18n.tr(if (est.stoppedByBand) "dalej cena odchodzi o ponad 10% (ochrona ceny)" else if (side == "buy" && est.value >= usdAvail - 0.01) "zabraknie USD" else "za mało ofert w księdze")
+        kind == "limit" && last > 0 && kotlin.math.abs(refPrice / last - 1) > 0.10 ->
+            I18n.tr("Cena {} od ostatniej transakcji").replace("{}", fmtPct((refPrice / last - 1) * 100))
+        else -> null
+    }
 
     LazyColumn(Modifier.fillMaxSize().background(Tv.Bg), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.clickable { showPicker = true }, verticalAlignment = Alignment.CenterVertically) {
-                    Text("${store.selected}/USD", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text("$symbol/USD", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Icon(Icons.Outlined.KeyboardArrowDown, null, tint = Tv.Muted, modifier = Modifier.size(20.dp))
                 }
-                Text(
-                    pct?.let { fmtPct(it) } ?: "0,00%",
-                    color = when { pct == null -> Tv.Muted; pct >= 0 -> Tv.Up; else -> Tv.Down },
-                    fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(start = 6.dp).clip(RoundedCornerShape(4.dp))
-                        .background(Tv.Chip).padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+                Column(Modifier.padding(start = 8.dp)) {
+                    // Jak w TradingView: ostatnia cena, a pod nią zmiana 24h w USD i w procentach.
+                    Text(fmtPx(store.lastPrice), color = when { pct == null -> Color.White; pct >= 0 -> Tv.Up; else -> Tv.Down },
+                        fontSize = 14.sp, fontFamily = Mono, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    val abs24 = if (pct != null && last > 0) last - last / (1 + pct / 100) else 0.0
+                    Text(fmtSigned(abs24) + " (" + (pct?.let { fmtPct(it) } ?: fmtPct(0.0)) + ")",
+                        color = when { pct == null -> Tv.Muted; pct >= 0 -> Tv.Up; else -> Tv.Down }, fontSize = 11.sp, maxLines = 1)
+                }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onChart) { Icon(Icons.Outlined.ShowChart, "Wykres", tint = Tv.Light) }
             }
@@ -360,7 +445,7 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
                             Box(
                                 Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp))
                                     .background(if (sel) (if (key == "buy") Tv.Up else Tv.Down) else Color.Transparent)
-                                    .clickable { side = key; store.tradeSide = key; pctSel = 0 },
+                                    .clickable { side = key; store.tradeSide = key; pctSel = 0; qty = ""; total = "" },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(label, color = if (sel) Color.White else Tv.Muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -374,7 +459,8 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
                     Spacer(Modifier.height(8.dp))
                     if (kind == "limit") {
                         TvStepper(
-                            price, { price = it }, "Cena (USD)",
+                            price, { price = it; if (qtyNum > 0) total = plainNum(String.format(Locale.US, "%.2f", qtyNum * (it.replace(',', '.').toDoubleOrNull() ?: 0.0))) },
+                            "Cena (USD)",
                             onMinus = { price = bump(price, refPrice, -priceStep, priceDecimals) },
                             onPlus = { price = bump(price, refPrice, priceStep, priceDecimals) },
                         )
@@ -386,62 +472,77 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
                     }
                     Spacer(Modifier.height(8.dp))
                     TvStepper(
-                        qty, { qty = it; pctSel = 0 }, "Ilość",
-                        onMinus = { qty = bump(qty, 0.0, -qtyStep, qtyDecimals); pctSel = 0 },
-                        onPlus = { qty = bump(qty, 0.0, qtyStep, qtyDecimals); pctSel = 0 },
-                        suffix = store.selected,
+                        qty, { v ->
+                            qty = v; pctSel = 0
+                            val q = v.replace(',', '.').toDoubleOrNull() ?: 0.0
+                            total = if (q > 0 && refPrice > 0) plainNum(String.format(Locale.US, "%.2f", q * refPrice)) else ""
+                        }, "Ilość",
+                        onMinus = { qty = bump(qty, 0.0, -qtyStep, qtyDecimals); pctSel = 0; total = "" },
+                        onPlus = { qty = bump(qty, 0.0, qtyStep, qtyDecimals); pctSel = 0; total = "" },
+                        suffix = symbol,
                     )
-                    PercentTrack(pctSel, sideColor) { p -> pctSel = p; qty = if (p == 0) "" else pctQty(store, side, kind, price, p) }
+                    PercentTrack(pctSel, sideColor) { p -> pctSel = p; qty = if (p == 0) "" else pctQty(store, side, kind, price, p); total = "" }
+                    Spacer(Modifier.height(6.dp))
+                    // Wartość w USD: wpisz kwotę, a ilość policzy się sama (jak „Total” na giełdach).
+                    TvStepper(
+                        total, { v ->
+                            total = v; pctSel = 0
+                            val t = v.replace(',', '.').toDoubleOrNull() ?: 0.0
+                            qty = if (t > 0 && refPrice > 0) plainNum(BigDecimal(t).divide(BigDecimal(refPrice), 8, RoundingMode.DOWN).toPlainString()) else ""
+                        }, "Wartość (USD)",
+                        onMinus = {}, onPlus = {}, enabled = refPrice > 0, suffix = "USD",
+                    )
                     Spacer(Modifier.height(8.dp))
-                    TvKv("Dostępne", if (side == "buy") fmtUsd(usdAvail) + " USD" else fmtQty(assetAvail.toString()) + " " + store.selected)
+                    TvKv("Dostępne", if (side == "buy") fmtUsd(usdAvail) + " USD" else fmtQty(assetAvail.toString()) + " " + symbol)
                     TvKv(
                         if (side == "buy") "Maks. kupno" else "Maks. sprzedaż",
-                        if (side == "buy") (if (refPrice > 0) fmtQty((usdAvail / refPrice).toString()) else "—") + " " + store.selected
+                        if (side == "buy") (if (refPrice > 0) fmtQty((usdAvail / refPrice).toString()) else "—") + " " + symbol
                         else fmtUsd(assetAvail * refPrice) + " USD",
                     )
-                    TvKv("Wartość", if (estimate > 0) fmtUsd(estimate) + " USD" else "—")
+                    if (kind == "market" && est != null) TvKv("Szac. średnia cena", fmtPx(est.avg) + " USD")
+                    TvKv(if (kind == "market") "Szac. wartość" else "Wartość", if (estimate > 0) fmtUsd(estimate) + " USD" else "—")
+                    (blocking ?: warning)?.let {
+                        Text(it, color = if (blocking != null) Tv.Down else Tv.Gold, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                    }
                     Button(
                         onClick = {
                             if (busy) return@Button
                             busy = true
                             scope.launch {
                                 try {
-                                    val body = JSONObject().put("symbol", store.selected).put("side", side)
+                                    val body = JSONObject().put("symbol", symbol).put("side", side)
                                         .put("order_type", kind).put("quantity", qty.trim().replace(',', '.'))
                                     if (kind == "limit") body.put("price", price.trim().replace(',', '.'))
                                     val response = Api.post("orders", body)
-                                    store.message = when (response.optString("status")) {
-                                        "FILLED" -> "Zlecenie wykonane"
-                                        "PARTIAL" -> "Zlecenie wykonane częściowo"
-                                        "OPEN" -> "Zlecenie czeka w księdze"
-                                        else -> "Zlecenie: " + response.optString("status")
-                                    }
-                                    qty = ""; pctSel = 0
+                                    result = orderResult(response, symbol)
+                                    qty = ""; total = ""; pctSel = 0
                                     store.refreshAll()
                                 } catch (error: Exception) {
-                                    store.message = error.message ?: "Błąd zlecenia"
+                                    result = (error.message ?: "Błąd zlecenia") to Tv.Down
                                 } finally {
                                     busy = false
                                 }
                             }
                         },
+                        enabled = !busy && qtyNum > 0 && blocking == null,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(42.dp),
                         shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = sideColor),
+                        colors = ButtonDefaults.buttonColors(containerColor = sideColor, disabledContainerColor = sideColor.copy(alpha = 0.35f)),
                         contentPadding = PaddingValues(horizontal = 6.dp),
                     ) {
                         Text(
-                            (if (side == "buy") "Kup " else "Sprzedaj ") + store.selected,
+                            (if (side == "buy") "Kup " else "Sprzedaj ") + symbol,
                             color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                         )
                     }
-                    if (store.message.isNotBlank()) {
-                        Text(store.message, color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                    result?.let { (text, color) ->
+                        Text(text, color = color, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
                 // ----- księga
                 OrderBookColumn(store, 7, Modifier.weight(0.44f)) { picked ->
                     price = plainNum(picked); kind = "limit"
+                    if (qtyNum > 0) total = plainNum(String.format(Locale.US, "%.2f", qtyNum * (picked.toDoubleOrNull() ?: 0.0)))
                 }
             }
         }
@@ -449,8 +550,10 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
             Column {
                 Spacer(Modifier.height(6.dp))
                 HorizontalDivider(color = Tv.Line, thickness = 6.dp)
-                TvTabs(listOf("Otwarte zlecenia (${openOrders.size})", "Aktywa", "Transakcje rynku"), bottom, { bottom = it },
-                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                TvTabs(
+                    listOf(I18n.tr("Otwarte zlecenia ({})").replace("{}", openOrders.size.toString()), "Pozycja", "Historia zleceń", "Moje transakcje", "Transakcje rynku"),
+                    bottom, { bottom = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
                 HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
             }
         }
@@ -459,20 +562,16 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
                 if (openOrders.isEmpty()) item { EmptyState("Brak otwartych zleceń", "Zlecenia limit czekają tutaj, dopóki ktoś ich nie dopasuje.") }
                 items(openOrders, key = { it.optInt("id") }) { order -> OrderRow(order, store, scope) }
             }
-            1 -> items(listOf("USD", store.selected).distinct()) { symbol ->
-                val row = if (symbol == "USD") usdRow else symbolRow
-                val available = row?.dec("available") ?: 0.0
-                val locked = row?.dec("locked") ?: 0.0
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TvBadge(symbol, 30.dp)
-                    Text(symbol, color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp).weight(1f))
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(if (symbol == "USD") fmtUsd(available + locked) else fmtQty((available + locked).toString()),
-                            color = Color.White, fontSize = 14.sp, fontFamily = Mono)
-                        Text("w zleceniach " + if (symbol == "USD") fmtUsd(locked) else fmtQty(locked.toString()),
-                            color = Tv.Muted, fontSize = 11.sp)
-                    }
-                }
+            1 -> item { PositionPanel(store, symbol, usdRow, symbolRow) }
+            2 -> {
+                val history = store.orders.filterNot(::isOpen)
+                if (history.isEmpty()) item { EmptyState("Brak historii", "Tu pojawią się wykonane i anulowane zlecenia.") }
+                items(history.take(50), key = { "h" + it.optInt("id") }) { order -> OrderHistoryRow(order) }
+            }
+            3 -> {
+                if (store.myTrades.isEmpty()) item { EmptyState("Brak transakcji", "Tu pojawią się Twoje wykonane kupna i sprzedaże.") }
+                else item { MyTradesHeader() }
+                items(store.myTrades.take(60), key = { "t" + it.optInt("id") }) { t -> MyTradeRow(t) }
             }
             else -> {
                 item {
@@ -490,6 +589,100 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
 
     if (showPicker) {
         InstrumentPicker(store, onDismiss = { showPicker = false })
+    }
+}
+
+/** Pozycja w wybranym aktywie: ilość, średnia cena zakupu, wartość i wynik – jak panel pozycji u brokera. */
+@Composable
+private fun PositionPanel(store: Store, symbol: String, usdRow: JSONObject?, row: JSONObject?) {
+    val held = (row?.dec("available") ?: 0.0) + (row?.dec("locked") ?: 0.0)
+    val last = store.lastPrice.toDoubleOrNull() ?: 0.0
+    val pos = positionOf(store.myTrades, symbol)
+    val pnl = unrealized(pos, held, last)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TvBadge(symbol, 30.dp)
+            Column(Modifier.padding(start = 10.dp).weight(1f)) {
+                Text(symbol, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(fmtQty(held.toString()) + " " + symbol, color = Tv.Light, fontSize = 12.sp, fontFamily = Mono)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(fmtUsd(held * last) + " USD", color = Color.White, fontSize = 14.sp, fontFamily = Mono)
+                pnl?.let { (v, p) ->
+                    Text(fmtSigned(v).let { if (kotlin.math.abs(v) < 0.005) fmtNum(0.0, 2) else it } + " USD (" + fmtPct(p) + ")",
+                        color = if (v >= 0) Tv.Up else Tv.Down, fontSize = 12.sp, fontFamily = Mono)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        TvKv("Średnia cena zakupu", pos?.takeIf { it.avgCost > 0 }?.let { fmtPx(it.avgCost) + " USD" } ?: "—")
+        TvKv("Ostatnia cena", if (last > 0) fmtPx(last) + " USD" else "—")
+        TvKv("W zleceniach", fmtQty((row?.dec("locked") ?: 0.0).toString()) + " " + symbol)
+        if (pos != null && pos.realized != 0.0) {
+            TvKv("Zrealizowany wynik", fmtSigned(pos.realized) + " USD", if (pos.realized >= 0) Tv.Up else Tv.Down)
+        }
+        if (pos != null && held > pos.tradedQty + 1e-9) {
+            Text("Część pozycji nie pochodzi z zakupów (np. kopalnia, emisja) – wynik liczony tylko dla kupionej części.",
+                color = Tv.Muted, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp))
+        }
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Tv.Line, thickness = 0.5.dp)
+        val usdAvail = usdRow?.dec("available") ?: 0.0
+        val usdLocked = usdRow?.dec("locked") ?: 0.0
+        TvKv("USD dostępne", fmtUsd(usdAvail))
+        TvKv("USD w zleceniach", fmtUsd(usdLocked))
+    }
+}
+
+/** Zakończone zlecenie: para, strona, typ, cena, wykonana część i status. */
+@Composable
+private fun OrderHistoryRow(order: JSONObject) {
+    val buy = order.optString("side") == "buy"
+    val quantity = order.dec("quantity")
+    val filled = quantity - order.dec("remaining")
+    val status = order.optString("status")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(order.optString("symbol") + "/USD", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text((if (order.optString("order_type") == "market") "Rynkowe" else "Limit") + " / " + (if (buy) "Kup" else "Sprzedaj"),
+                color = if (buy) Tv.Up else Tv.Down, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
+            Spacer(Modifier.weight(1f))
+            Text(when (status) { "FILLED" -> "Wykonane"; "CANCELLED" -> if (filled > 0) "Częściowo, reszta anulowana" else "Anulowane"; else -> status },
+                color = if (status == "FILLED") Tv.Up else Tv.Muted, fontSize = 11.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            Text(order.optString("price").takeIf { it.isNotBlank() && it != "null" }?.let { fmtPx(it) } ?: I18n.tr("rynkowa"),
+                color = Tv.Light, fontSize = 12.sp, fontFamily = Mono, modifier = Modifier.weight(1f))
+            Text(fmtQty(filled.toString()) + " / " + fmtQty(quantity.toString()), color = Tv.Light, fontSize = 12.sp, fontFamily = Mono,
+                modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+            Text(order.optString("created_at").replace('T', ' ').take(16), color = Tv.Muted, fontSize = 11.sp, fontFamily = Mono,
+                modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+        }
+    }
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Tv.Line, thickness = 0.5.dp)
+}
+
+@Composable
+private fun MyTradesHeader() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Para / strona", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.weight(1.1f))
+        Text("Cena", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+        Text("Ilość", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.weight(0.9f), textAlign = TextAlign.End)
+        Text("Wartość", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+    }
+}
+
+@Composable
+private fun MyTradeRow(t: JSONObject) {
+    val buy = t.optString("side") == "buy"
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1.1f)) {
+            Text(t.optString("symbol"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (buy) "Kupno" else "Sprzedaż", color = if (buy) Tv.Up else Tv.Down, fontSize = 11.sp)
+        }
+        Text(fmtPx(t.optString("price")), color = Tv.Light, fontSize = 12.sp, fontFamily = Mono, modifier = Modifier.weight(1f), textAlign = TextAlign.End)
+        Text(fmtQty(t.optString("quantity")), color = Tv.Light, fontSize = 12.sp, fontFamily = Mono, modifier = Modifier.weight(0.9f), textAlign = TextAlign.End)
+        Text(fmtUsd(t.optString("value").toDoubleOrNull() ?: 0.0), color = Tv.Light, fontSize = 12.sp, fontFamily = Mono,
+            modifier = Modifier.weight(1f), textAlign = TextAlign.End)
     }
 }
 
@@ -620,6 +813,13 @@ fun TvPortfolioTab(
     val open = store.orders.filter(::isOpen)
     val history = store.orders.filterNot(::isOpen)
     fun money(v: Double) = if (showValues) fmtUsd(v) else "••••"
+    // Wynik niezrealizowany każdej pozycji (z historii transakcji) i suma dla portfela.
+    val pnls = holdings.associate { (row, _) ->
+        val sym = row.optString("symbol")
+        sym to unrealized(positionOf(store.myTrades, sym), row.dec("available") + row.dec("locked"), row.optDouble("last_price", 0.0))
+    }
+    val pnlTotal = pnls.values.filterNotNull().sumOf { it.first }
+    val pnlBase = pnls.values.filterNotNull().sumOf { (v, p) -> if (p != 0.0) v / (p / 100) else 0.0 }
 
     LazyColumn(Modifier.fillMaxSize().background(Tv.Bg), contentPadding = PaddingValues(bottom = 20.dp)) {
         item {
@@ -637,6 +837,13 @@ fun TvPortfolioTab(
                 }
                 Text("Gotówka ${money(cash + lockedCash)} · Aktywa ${money(assetsValue)}", color = Tv.Muted, fontSize = 12.sp,
                     modifier = Modifier.padding(top = 2.dp))
+                if (pnls.values.any { it != null }) {
+                    Row(Modifier.padding(top = 2.dp)) {
+                        Text("Wynik niezrealizowany ", color = Tv.Muted, fontSize = 12.sp)
+                        Text(if (showValues) fmtSigned(pnlTotal) + " USD" + (if (pnlBase > 0) " (" + fmtPct(pnlTotal / pnlBase * 100) + ")" else "") else "••••",
+                            color = if (pnlTotal >= 0) Tv.Up else Tv.Down, fontSize = 12.sp, fontFamily = Mono)
+                    }
+                }
                 if (total > 0) {
                     val parts = (listOf("USD" to cash + lockedCash) + holdings.map { it.first.optString("symbol") to it.second })
                         .filter { it.second / total > 0.005 }
@@ -649,7 +856,7 @@ fun TvPortfolioTab(
                         parts.take(4).forEachIndexed { i, (sym, v) ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(7.dp).clip(CircleShape).background(allocationColor(sym, i)))
-                                Text(" $sym ${String.format(Locale.US, "%.0f", v / total * 100)}%", color = Tv.Muted, fontSize = 11.sp)
+                                Text(" $sym ${fmtNum(v / total * 100, 0, false)}%", color = Tv.Muted, fontSize = 11.sp)
                             }
                         }
                     }
@@ -693,7 +900,8 @@ fun TvPortfolioTab(
                     val symbol = row.optString("symbol")
                     val name = displayName(store.assets.firstOrNull { it.optString("symbol") == symbol }?.optString("name", symbol) ?: symbol)
                     HoldingRow(symbol, name, row.dec("available") + row.dec("locked"), value, row.dec("locked"),
-                        changePct(store, symbol), showValues) { store.selected = symbol; onOpen() }
+                        changePct(store, symbol), showValues, pnls[symbol],
+                        positionOf(store.myTrades, symbol)?.avgCost?.takeIf { it > 0 }) { store.selected = symbol; onOpen() }
                 }
             }
             1 -> {
@@ -734,12 +942,14 @@ private val Allocation = listOf(Tv.Gold, Color(0xFF2962FF), Color(0xFF0ECB81), C
 private fun allocationColor(symbol: String, i: Int) = if (symbol == "USD") Color(0xFF5E6673) else Allocation[i % Allocation.size]
 
 @Composable
-private fun HoldingRow(symbol: String, name: String, qty: Double, value: Double, locked: Double, pct: Double?, visible: Boolean, onClick: () -> Unit) {
+private fun HoldingRow(symbol: String, name: String, qty: Double, value: Double, locked: Double, pct: Double?, visible: Boolean,
+                       pnl: Pair<Double, Double>? = null, avgCost: Double? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         TvBadge(symbol, 32.dp)
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
             Text(symbol, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(name, color = Tv.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (avgCost != null && visible) Text(I18n.tr("śr. cena {}").replace("{}", fmtPx(avgCost)), color = Tv.Muted, fontSize = 11.sp, fontFamily = Mono)
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(if (!visible) "••••" else if (symbol == "USD") fmtUsd(qty) else fmtQty(qty.toString()),
@@ -747,6 +957,10 @@ private fun HoldingRow(symbol: String, name: String, qty: Double, value: Double,
             Row {
                 if (pct != null) Text(fmtPct(pct) + "  ", color = if (pct >= 0) Tv.Up else Tv.Down, fontSize = 11.sp)
                 Text(if (visible) "≈ ${fmtUsd(value)} USD" else "≈ ••••", color = Tv.Muted, fontSize = 11.sp)
+            }
+            if (pnl != null && visible) {
+                Text(fmtSigned(pnl.first) + " (" + fmtPct(pnl.second) + ")", color = if (pnl.first >= 0) Tv.Up else Tv.Down,
+                    fontSize = 11.sp, fontFamily = Mono)
             }
             if (locked > 0 && visible) Text("w zleceniach ${if (symbol == "USD") fmtUsd(locked) else fmtQty(locked.toString())}", color = Tv.Muted, fontSize = 10.sp)
         }

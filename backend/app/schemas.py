@@ -19,21 +19,21 @@ class OrderIn(BaseModel):
     def valid_symbol(cls, value):
         value = value.strip().upper()
         if not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", value):
-            raise ValueError("Invalid ticker")
+            raise ValueError("Nieprawidłowy symbol")
         return value
 
     @field_validator("quantity")
     @classmethod
     def valid_quantity(cls, value):
         if not value.is_finite() or value <= 0 or value > Decimal("1e24"):
-            raise ValueError("Invalid quantity")
+            raise ValueError("Nieprawidłowa ilość")
         return value
 
     @field_validator("price")
     @classmethod
     def valid_price(cls, value):
         if value is not None and (not value.is_finite() or value <= 0):
-            raise ValueError("Invalid price")
+            raise ValueError("Nieprawidłowa cena")
         return value
 
 class AssetCreate(BaseModel):
@@ -47,7 +47,7 @@ class AssetCreate(BaseModel):
     def valid_symbol(cls, value):
         value = value.strip().upper()
         if value == "USD" or not re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", value):
-            raise ValueError("Invalid ticker")
+            raise ValueError("Nieprawidłowy symbol")
         return value
 
     @field_validator("total_supply")

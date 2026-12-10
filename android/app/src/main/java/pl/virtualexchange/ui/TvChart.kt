@@ -56,7 +56,6 @@ private val UP = Color(0xFF089981)
 private val DOWN = Color(0xFFF23645)
 private val GRID = Color(0xFF1E222D)
 private val AXIS_TXT = Color(0xFFB2B5BE)
-private val PL = Locale.forLanguageTag("pl-PL")
 private val UTC_IN = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
 private val LOCAL_HHMM = java.time.format.DateTimeFormatter.ofPattern("HH:mm", Locale.US)
 private val LOCAL_DD = java.time.format.DateTimeFormatter.ofPattern("dd", Locale.US)
@@ -102,16 +101,16 @@ fun fmtPx(v: Double): String {
         abs(v) >= 0.01 -> 4
         else -> 8
     }
-    return String.format(Locale.US, "%,.${dec}f", v).replace(',', '\u00A0').replace('.', ',')
+    return fmtNum(v, dec)
 }
 
 fun fmtPx(s: String): String = s.toDoubleOrNull()?.let { fmtPx(it) } ?: s
 
 private fun compact(v: Double): String = when {
-    v >= 1e9 -> String.format(PL, "%.2f B", v / 1e9)
-    v >= 1e6 -> String.format(PL, "%.2f M", v / 1e6)
-    v >= 1e3 -> String.format(PL, "%.2f K", v / 1e3)
-    else -> String.format(PL, "%.4f", v)
+    v >= 1e9 -> fmtNum(v / 1e9, 2, false) + " B"
+    v >= 1e6 -> fmtNum(v / 1e6, 2, false) + " M"
+    v >= 1e3 -> fmtNum(v / 1e3, 2, false) + " K"
+    else -> fmtNum(v, 4, false)
 }
 
 private fun niceStep(range: Double, target: Int): Double {
@@ -130,7 +129,7 @@ private fun niceStep(range: Double, target: Int): Double {
 
 private fun axisText(v: Double, step: Double): String {
     val dec = (-floor(log10(step))).toInt().coerceIn(0, 8)
-    return String.format(PL, "%.${dec}f", v)
+    return fmtNum(v, dec, grouping = false)
 }
 
 @OptIn(ExperimentalTextApi::class)
@@ -380,7 +379,7 @@ fun TvChart(
         headerColor = if (chg == null || chg >= 0) UP else DOWN
         headerText = if (chg != null && prev != null && prev.close != 0.0) {
             val sign = if (chg >= 0) "+" else "−"
-            "${fmtPx(last.close)}  $sign${fmtDelta(chg)} ($sign${String.format(PL, "%.2f", abs(chg / prev.close * 100))}%)"
+            "${fmtPx(last.close)}  $sign${fmtDelta(chg)} ($sign${fmtNum(abs(chg / prev.close * 100), 2, false)}%)"
         } else fmtPx(last.close)
     } else {
         headerColor = AXIS_TXT
@@ -613,7 +612,7 @@ fun TvChart(
                     clipRect(0f, y0, plotW, y0 + paneH) {
                         seriesLine(series.rsi, g.i0, g.i1, RSI_C, 2f, ::cx, ::ry)
                     }
-                    txt(measurer, "RSI 14  " + (series.rsi.getOrNull(li)?.let { String.format(PL, "%.2f", it) } ?: "—"), 8.dp.toPx(), y0 + 3.dp.toPx(), RSI_C)
+                    txt(measurer, "RSI 14  " + (series.rsi.getOrNull(li)?.let { fmtNum(it, 2, false) } ?: "—"), 8.dp.toPx(), y0 + 3.dp.toPx(), RSI_C)
                     slot++
                 }
                 if (indicators.macd && paneH > 0f) {
@@ -637,7 +636,7 @@ fun TvChart(
                         seriesLine(series.macd.first, g.i0, g.i1, MACD_C, 2f, ::cx, ::my)
                         seriesLine(series.macd.second, g.i0, g.i1, SIG_C, 2f, ::cx, ::my)
                     }
-                    txt(measurer, "MACD 12,26,9  " + (series.macd.first.getOrNull(li)?.let { String.format(PL, "%.4f", it) } ?: "—"), 8.dp.toPx(), y0 + 3.dp.toPx(), MACD_C)
+                    txt(measurer, "MACD 12,26,9  " + (series.macd.first.getOrNull(li)?.let { fmtNum(it, 4, false) } ?: "—"), 8.dp.toPx(), y0 + 3.dp.toPx(), MACD_C)
                 }
 
                 // ostatnia cena: linia + tag z odliczaniem do zamknięcia świecy

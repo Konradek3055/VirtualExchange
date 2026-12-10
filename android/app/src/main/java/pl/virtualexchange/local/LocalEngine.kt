@@ -59,7 +59,12 @@ class Trade(
 )
 
 class Fill(val price: BigDecimal, val quantity: BigDecimal)
-class PlaceResult(val order: Order, val fills: List<Fill>)
+/** Wynik zlecenia; [reason] mówi, czemu reszta zlecenia rynkowego nie weszła (jak na serwerze). */
+class PlaceResult(val order: Order, val fills: List<Fill>, val reason: String? = null) {
+    val filled: BigDecimal get() = fills.fold(BigDecimal.ZERO) { a, f -> a + f.quantity }
+    val value: BigDecimal get() = fills.fold(BigDecimal.ZERO) { a, f -> a + f.price * f.quantity }
+    val avgPrice: BigDecimal? get() = filled.takeIf { it.signum() > 0 }?.let { value.divide(it, 8, RoundingMode.HALF_UP) }
+}
 class BookLevel(val price: BigDecimal, val quantity: BigDecimal)
 class Ohlc(val bucketMs: Long, val open: BigDecimal, val high: BigDecimal, val low: BigDecimal,
            val close: BigDecimal, val volume: BigDecimal)
@@ -84,6 +89,8 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         const val DP = 8
         val MAX_PRICE = BigDecimal("1e10")
         val MAX_QTY = BigDecimal("1e24")
+        /** Ochrona ceny zleceń rynkowych: najwyżej 10% od pierwszej ceny wykonania (jak domyślnie na serwerze). */
+        val MARKET_PROTECTION = BigDecimal("0.10")
         private const val MAX_TRADES = 20000
         /** Do pliku trafia tylko końcówka transakcji; pełna historia cen jest w świecach. */
         private const val SAVED_TRADES = 3000
@@ -225,30 +232,41 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         } else if (type == "limit") {
             val need = price!! * quantity
             val b = acct.bal(USD)
-            if (b.available < need) throw EngineError("Za mało USD")
+            if (b.available < need) throw EngineError("Za mało USD: potrzeba ${need.setScale(2, RoundingMode.UP).toPlainString()}, dostępne ${b.available.setScale(2, RoundingMode.DOWN).toPlainString()}")
             b.available -= need
             b.locked += need
-        } else if (acct.bal(USD).available.signum() <= 0) throw EngineError("Brak USD")
+        } else if (acct.bal(USD).available.signum() <= 0) throw EngineError("Brak dostępnych USD")
 
         val order = Order(++orderSeq, accountId, symbol, side, type, quantity, quantity, price, "OPEN", clock())
         orders[order.id] = order
         val fills = ArrayList<Fill>()
         var selfTrade = false
+        var reason: String? = null
+        var band: BigDecimal? = null   // ochrona ceny zlecenia rynkowego (±10% od pierwszego wykonania, jak na serwerze)
 
         while (order.remaining.signum() > 0) {
             val maker = bestOpposite(symbol, side, price) ?: break
-            if (maker.accountId == accountId) { selfTrade = true; break }   // anuluj resztę nowego zlecenia
+            if (maker.accountId == accountId) { selfTrade = true; reason = "self_trade"; break }   // anuluj resztę nowego zlecenia
             val tradePrice = maker.price!!
             var fill = order.remaining.min(maker.remaining)
+            if (type == "market") {
+                val b = band
+                if (b == null) {
+                    band = if (side == "buy") tradePrice * (BigDecimal.ONE + MARKET_PROTECTION) else tradePrice * (BigDecimal.ONE - MARKET_PROTECTION)
+                } else if ((side == "buy" && tradePrice > b) || (side == "sell" && tradePrice < b)) {
+                    reason = "price_protection"; break
+                }
+            }
             if (side == "buy" && type == "market") {
                 val affordable = acct.bal(USD).available.divide(tradePrice, DP, RoundingMode.DOWN)
                 fill = fill.min(affordable)
-                if (fill.signum() <= 0) break
+                if (fill.signum() <= 0) { reason = "insufficient_usd"; break }
             }
             settle(order, maker, fill, tradePrice, asset)
             fills.add(Fill(tradePrice, fill))
         }
 
+        if (order.remaining.signum() > 0 && type == "market" && reason == null) reason = "no_liquidity"
         if (order.remaining.signum() == 0) {
             order.status = "FILLED"
         } else if (type == "market" || selfTrade) {
@@ -258,7 +276,7 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             order.status = if (order.remaining < order.quantity) "PARTIAL" else "OPEN"
             open[order.id] = order
         }
-        PlaceResult(order, fills)
+        PlaceResult(order, fills, if (order.status == "FILLED") null else reason)
     }
 
     fun cancelOrder(accountId: Int, orderId: Int): Order = synchronized(lock) {
@@ -399,6 +417,13 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
 
     fun ordersOf(accountId: Int, limit: Int = 100): List<Order> = synchronized(lock) {
         orders.values.filter { it.accountId == accountId }.sortedByDescending { it.id }.take(limit)
+    }
+
+    /** Transakcje konta (najnowsze pierwsze); opcjonalnie jednego aktywa. */
+    fun tradesOf(accountId: Int, symbol: String? = null, limit: Int = 200): List<Trade> = synchronized(lock) {
+        trades.asReversed().asSequence()
+            .filter { (it.buyerId == accountId || it.sellerId == accountId) && (symbol == null || it.symbol == symbol) }
+            .take(limit).toList()
     }
 
     fun recentTrades(symbol: String, limit: Int = 100): List<Trade> = synchronized(lock) {

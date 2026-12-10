@@ -523,6 +523,27 @@ def my_orders(x_api_key:str|None=Header(default=None)):
         ).fetchall()
     return [dict(row) for row in rows]
 
+@app.get("/me/trades")
+def my_trades(symbol:str|None=None,limit:int=200,x_api_key:str|None=Header(default=None)):
+    """Moje wykonane transakcje (najnowsze pierwsze): strona, cena, ilość, wartość, numer zlecenia."""
+    account = account_from_key(x_api_key)
+    limit = max(1,min(limit,1000))
+    sql = """SELECT id,symbol,price,quantity,buy_order_id,sell_order_id,buyer_id,seller_id,created_at
+             FROM trades WHERE (buyer_id=? OR seller_id=?)"""
+    args = [account["id"],account["id"]]
+    if symbol:
+        sql += " AND symbol=?"; args.append(symbol.strip().upper())
+    sql += " ORDER BY id DESC LIMIT ?"; args.append(limit)
+    with connect() as db:
+        rows = db.execute(sql,args).fetchall()
+    out = []
+    for r in rows:
+        buy = r["buyer_id"] == account["id"]
+        out.append({"id":r["id"],"symbol":r["symbol"],"side":"buy" if buy else "sell","price":r["price"],
+                    "quantity":r["quantity"],"value":str((Decimal(r["price"])*Decimal(r["quantity"])).quantize(Decimal("0.00000001"))),
+                    "order_id":r["buy_order_id"] if buy else r["sell_order_id"],"created_at":r["created_at"]})
+    return out
+
 @app.get("/orderbook/{symbol}")
 def orderbook(symbol:str):
     with connect() as db:

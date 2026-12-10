@@ -208,6 +208,18 @@ object LocalApi {
                     JSONObject().put("symbol", sym).put("bids", lv(bids)).put("asks", lv(asks)).toString()
                 }
 
+                method == "GET" && route == "me/trades" -> {
+                    val sym = query.split("&").firstOrNull { it.startsWith("symbol=") }?.removePrefix("symbol=")?.uppercase()
+                    JSONArray().also { arr ->
+                        e.tradesOf(m.playerId, sym).forEach {
+                            val buy = it.buyerId == m.playerId
+                            arr.put(JSONObject().put("id", it.id).put("symbol", it.symbol).put("side", if (buy) "buy" else "sell")
+                                .put("price", d(it.price)).put("quantity", d(it.quantity)).put("value", d(it.price * it.quantity))
+                                .put("order_id", if (buy) it.buyOrderId else it.sellOrderId).put("created_at", time(it.ts)))
+                        }
+                    }.toString()
+                }
+
                 method == "GET" && parts[0] == "trades" && parts.size == 2 ->
                     JSONArray().also { arr ->
                         e.recentTrades(parts[1].uppercase()).forEach {
@@ -246,6 +258,9 @@ object LocalApi {
                         b.optString("order_type"), dec(b.optString("quantity"), "Ilość"), price)
                     JSONObject().put("order_id", r.order.id).put("status", r.order.status)
                         .put("remaining", d(r.order.remaining)).put("symbol", r.order.symbol)
+                        .put("side", r.order.side).put("filled", d(r.filled)).put("value", d(r.value))
+                        .put("avg_price", r.avgPrice?.let { d(it) } ?: JSONObject.NULL)
+                        .put("reason", r.reason ?: JSONObject.NULL)
                         .put("trades", JSONArray().also { a ->
                             r.fills.forEach { a.put(JSONObject().put("price", d(it.price)).put("quantity", d(it.quantity))) }
                         }).toString()

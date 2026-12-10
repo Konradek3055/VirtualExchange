@@ -303,3 +303,48 @@ def test_stats_24h(client):
     assert abs(btc["change_pct"] - 10.0) < 1e-6
 
     assert stats["ETH"]["trades"] == 0
+
+
+def test_market_order_reports_average_and_stops_at_price_protection(client):
+    owner, buyer = world(client)
+    for price in ("10", "10.5", "12"):                 # 12 jest ponad 10% od pierwszej ceny 10
+        assert order(client, owner, "BTCX", "sell", "limit", 2, price).status_code == 200
+    r = order(client, buyer, "BTCX", "buy", "market", 6)
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["status"] == "CANCELLED" and j["reason"] == "price_protection"
+    assert D(j["filled"]) == 4 and D(j["value"]) == 41 and D(j["avg_price"]) == D("10.25")
+    # reszta po 12 zostaje w księdze
+    book = client.get("/orderbook/BTCX").json()
+    assert [l["price"] for l in book["asks"]] == ["12"]
+    check_invariants(client)
+
+
+def test_market_order_reason_without_liquidity_and_full_fill_has_no_reason(client):
+    owner, buyer = world(client)
+    r = order(client, buyer, "BTCX", "buy", "market", 1).json()
+    assert r["status"] == "CANCELLED" and r["reason"] == "no_liquidity" and r["avg_price"] is None
+    order(client, owner, "BTCX", "sell", "limit", 1, "10")
+    r = order(client, buyer, "BTCX", "buy", "market", 1).json()
+    assert r["status"] == "FILLED" and r["reason"] is None and D(r["avg_price"]) == 10
+
+
+def test_errors_are_in_polish(client):
+    _, buyer = world(client)
+    r = order(client, buyer, "BTCX", "sell", "limit", 1, "10")
+    assert r.status_code == 400 and "Za mało BTCX" in r.json()["detail"]
+    r = order(client, buyer, "BTCX", "buy", "limit", 10**6, "10")
+    assert r.status_code == 400 and r.json()["detail"].startswith("Za mało USD")
+
+
+def test_my_trades_lists_only_own_fills_with_side(client):
+    owner, buyer = world(client)
+    other = signup(client, "obcy")
+    order(client, owner, "BTCX", "sell", "limit", 3, "10")
+    order(client, buyer, "BTCX", "buy", "limit", 2, "10")
+    mine = client.get("/me/trades", headers=buyer).json()
+    assert len(mine) == 1 and mine[0]["side"] == "buy" and D(mine[0]["quantity"]) == 2 and D(mine[0]["value"]) == 20
+    sold = client.get("/me/trades?symbol=btcx", headers=owner).json()
+    assert sold[0]["side"] == "sell"
+    assert client.get("/me/trades", headers=other).json() == []
+    assert client.get("/me/trades").status_code == 401

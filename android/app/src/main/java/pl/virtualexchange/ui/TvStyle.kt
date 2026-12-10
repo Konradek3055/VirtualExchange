@@ -63,34 +63,49 @@ object Tv {
     val Light = Color(0xFFEAECEF)
 }
 
-private val PL = Locale.forLanguageTag("pl-PL")
 
-/** 10 000,00 */
-fun fmtUsd(v: Double): String = String.format(Locale.US, "%,.2f", v).replace(',', '\u00A0').replace('.', ',')
+/**
+ * Zapis liczby w języku interfejsu. Wejście w formacie US („1,234.5”): po polsku separator tysięcy to
+ * twarda spacja, a przecinek dziesiętny („1 234,5”); po angielsku zostaje jak jest.
+ */
+fun localNum(us: String): String =
+    if (I18n.english) us else us.replace(',', '\u00A0').replace('.', ',')
 
-/** Ilość bez zbędnych zer: 4 / 3,9848 */
+/** Liczba z [dec] miejscami i separatorem tysięcy w języku interfejsu. */
+fun fmtNum(v: Double, dec: Int, grouping: Boolean = true): String =
+    localNum(String.format(Locale.US, if (grouping) "%,.${dec}f" else "%.${dec}f", v))
+
+/** 10 000,00 / 10,000.00 */
+fun fmtUsd(v: Double): String = fmtNum(v, 2)
+
+/** Ilość bez zbędnych zer: 4 / 3,9848 / 1 250,5 */
 fun fmtQty(s: String): String {
     val v = s.toDoubleOrNull() ?: return s
-    return String.format(Locale.US, "%.4f", v).trimEnd('0').trimEnd('.').replace('.', ',')
+    val dec = if (abs(v) >= 1) 4 else 8
+    return localNum(String.format(Locale.US, "%,.${dec}f", v).trimEnd('0').trimEnd('.'))
 }
 
 /** +0,35% / −0,35% (prawdziwy minus jak w TradingView). */
 fun fmtPct(v: Double): String =
-    (if (v > 0) "+" else if (v < 0) "−" else "") + String.format(PL, "%.2f", abs(v)) + "%"
+    (if (v > 0) "+" else if (v < 0) "−" else "") + fmtNum(abs(v), 2, grouping = false) + "%"
+
+/** Zmiana ceny ze znakiem, jak w nagłówku TradingView: +1 234,56 / −0,0012. */
+fun fmtSigned(v: Double): String = (if (v > 0) "+" else if (v < 0) "−" else "") + (if (v == 0.0) fmtNum(0.0, 2) else fmtPx(abs(v)))
 
 /** Zmiana ceny bez znaku; zero to "0,00" (a nie kreska). */
-fun fmtDelta(v: Double): String = if (v == 0.0) "0,00" else fmtPx(abs(v))
+fun fmtDelta(v: Double): String = if (v == 0.0) fmtNum(0.0, 2) else fmtPx(abs(v))
 
-/** 1,2 tys. / 3,4 mln / 5,6 mld */
+/** 1,2 tys. / 3,4 mln / 5,6 mld (po angielsku 1.2K / 3.4M / 5.6B) */
 fun fmtCompact(v: Double): String {
     val a = abs(v)
+    val en = I18n.english
     val (n, suffix) = when {
-        a >= 1e9 -> v / 1e9 to " mld"
-        a >= 1e6 -> v / 1e6 to " mln"
-        a >= 1e3 -> v / 1e3 to " tys."
+        a >= 1e9 -> v / 1e9 to (if (en) "B" else " mld")
+        a >= 1e6 -> v / 1e6 to (if (en) "M" else " mln")
+        a >= 1e3 -> v / 1e3 to (if (en) "K" else " tys.")
         else -> v to ""
     }
-    return String.format(PL, if (suffix.isEmpty()) "%.2f" else "%.1f", n) + suffix
+    return fmtNum(n, if (suffix.isEmpty()) 2 else 1, grouping = false) + suffix
 }
 
 /** Polskie nazwy towarów z gospodarki (dane rynku towarowego zawierają tylko identyfikatory). */
@@ -166,8 +181,10 @@ fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
 /** Zakładki tekstowe z krótkim podkreśleniem, jak na giełdach (Binance/OKX). */
 /** Kropka dziesiętna pokazywana jako przecinek (zamiana 1:1, kursor bez przesunięć). */
 object DecimalCommaTransformation : androidx.compose.ui.text.input.VisualTransformation {
+    // Po angielsku kropka zostaje; po polsku widać przecinek (wartość w pamięci zawsze z kropką).
     override fun filter(text: androidx.compose.ui.text.AnnotatedString) = androidx.compose.ui.text.input.TransformedText(
-        androidx.compose.ui.text.AnnotatedString(text.text.replace('.', ',')), androidx.compose.ui.text.input.OffsetMapping.Identity)
+        androidx.compose.ui.text.AnnotatedString(if (I18n.english) text.text else text.text.replace('.', ',')),
+        androidx.compose.ui.text.input.OffsetMapping.Identity)
 }
 
 /** Nazwa do list: bez dopisku „(symulacja)” – w aplikacji wszystko jest symulacją, dopisek tylko zaśmieca wiersze. */
@@ -225,7 +242,7 @@ fun ChangeChip(pct: Double?, modifier: Modifier = Modifier) {
         modifier.widthIn(min = 76.dp).clip(RoundedCornerShape(4.dp)).background(bg).padding(horizontal = 8.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(if (pct == null) "0,00%" else fmtPct(pct), color = if (pct == null) Tv.Muted else Color.White,
+        Text(if (pct == null) fmtPct(0.0) else fmtPct(pct), color = if (pct == null) Tv.Muted else Color.White,
             fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

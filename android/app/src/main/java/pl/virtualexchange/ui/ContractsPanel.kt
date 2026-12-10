@@ -36,7 +36,7 @@ import java.util.Locale
 private fun JSONArray?.objs(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
-private fun qtyText(v: Double) = String.format(Locale.US, if (v >= 10) "%.1f" else "%.3f", v).trimEnd('0').trimEnd('.').replace('.', ',')
+private fun qtyText(v: Double) = localNum(String.format(Locale.US, if (v >= 10) "%.1f" else "%.3f", v).trimEnd('0').trimEnd('.'))
 
 /**
  * Umowy dostaw: stała ilość towaru na godzinę po ustalonej cenie. Partner (bot lub gigant) przyjmuje

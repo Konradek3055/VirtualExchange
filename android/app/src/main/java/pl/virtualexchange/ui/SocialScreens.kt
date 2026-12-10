@@ -73,6 +73,7 @@ private val LOCAL_CHANGELOG = listOf(
         "Wprowadzenie z muzyką zgraną ze scenami (powtórzysz je w Ustawieniach), płynniejsze przejścia",
         "Lżejsza i szybsza aplikacja: wydanie zoptymalizowane zamiast wersji debug",
         "Interfejs po polsku i po angielsku (Ustawienia → Język / Language)",
+        "Handel: ochrona ceny zleceń rynkowych, wartość w USD, szacowana średnia cena, średnia cena zakupu i wynik pozycji",
         "Kopalnia online pokazuje tylko dane z serwera – bez szacunków telefonu",
     ),
     "0.8" to listOf(

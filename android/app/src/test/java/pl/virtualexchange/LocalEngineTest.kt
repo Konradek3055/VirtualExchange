@@ -30,6 +30,19 @@ class LocalEngineTest {
         e.checkInvariants()
     }
 
+    @Test fun marketOrderStopsAtPriceProtectionAndReportsAverage() {
+        val (e, s, b) = engine()
+        for (p in listOf("10", "10.5", "12")) e.placeOrder(s, "BTCX", "sell", "limit", bd("2"), bd(p))
+        val r = e.placeOrder(b, "BTCX", "buy", "market", bd("6"), null)
+        assertEquals("CANCELLED", r.order.status)
+        assertEquals("price_protection", r.reason)
+        assertEquals(0, r.filled.compareTo(bd("4")))
+        assertEquals(0, r.avgPrice!!.compareTo(bd("10.25")))
+        assertEquals(2, e.tradesOf(b).size)                       // dwie transakcje: po 10 i po 10,5
+        assertTrue(e.tradesOf(b).all { it.buyerId == b })
+        e.checkInvariants()
+    }
+
     @Test fun timePriorityAtSamePrice() {
         val (e, s, b) = engine()
         val first = e.placeOrder(s, "BTCX", "sell", "limit", bd("1"), bd("100")).order.id

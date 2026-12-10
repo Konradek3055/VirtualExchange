@@ -399,7 +399,7 @@ private fun BotsScene(t: Float) {
                     modifier = Modifier.padding(end = 12.dp))
                 Text(names[i], color = Color.White, fontSize = 15.sp, fontWeight = if (me) FontWeight.Bold else FontWeight.Medium,
                     modifier = Modifier.weight(1f))
-                Text(String.format(java.util.Locale.US, "%,.0f USD", values[i]).replace(',', ' '), color = if (me) Tv.Gold else Tv.Light,
+                Text(fmtNum(values[i].toDouble(), 0) + " USD", color = if (me) Tv.Gold else Tv.Light,
                     fontSize = 14.sp)
             }
         }
@@ -507,7 +507,7 @@ private fun MiningSceneIntro(t: Float) {
             Column(Modifier.align(Alignment.Center).clip(RoundedCornerShape(12.dp)).background(Tv.Bg.copy(alpha = 0.85f)).padding(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Wydobyto", color = Tv.Muted, fontSize = 12.sp)
-                Text(String.format(java.util.Locale.US, "%.2f VXC", mined), color = Tv.Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text(fmtNum(mined.toDouble(), 2, false) + " VXC", color = Tv.Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 Text("295 MH/s · 690 W · 71°C", color = Tv.Light, fontSize = 12.sp)
             }
         }
@@ -523,7 +523,7 @@ private fun StartScene(t: Float, onDone: () -> Unit) {
             VeLogoMark(84.dp, 1f, Modifier.scale(backOut(phase(t, 0f, 0.6f)).coerceAtLeast(0f)))
             Text("Na start dostajesz", color = Tv.Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 24.dp).alpha(phase(t, 0.3f, 0.8f)))
             val cash = (easeOut(phase(t, 0.5f, 2.0f)) * 10_000).toInt()
-            Text(String.format(java.util.Locale.US, "%,d USD", cash).replace(',', ' '), color = Color.White, fontSize = 40.sp,
+            Text(fmtNum(cash.toDouble(), 0) + " USD", color = Color.White, fontSize = 40.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(24.dp))
             Pillar(Icons.AutoMirrored.Outlined.ShowChart, "Kup pierwsze akcje", "Zakładka Handel – zlecenie rynkowe albo z limitem", phase(t, 1.6f, 2.1f))

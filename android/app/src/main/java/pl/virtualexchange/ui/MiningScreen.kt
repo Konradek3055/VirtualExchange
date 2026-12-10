@@ -54,8 +54,8 @@ private val Mono = FontFamily.Monospace
 private fun JSONArray?.objs(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
-private fun n1(v: Double) = String.format(Locale.US, "%.1f", v).replace('.', ',')
-private fun n0(v: Double) = String.format(Locale.US, "%,.0f", v).replace(',', ' ')
+private fun n1(v: Double) = fmtNum(v, 1, grouping = false)
+private fun n0(v: Double) = fmtNum(v, 0)
 
 /** Kolor według temperatury: chłodno → zielony, ciepło → złoty, gorąco → czerwony. */
 private fun tempColor(t: Double): Color = when {
@@ -225,7 +225,7 @@ private fun MiningHeader(v: JSONObject, loc: JSONObject, busy: Boolean, onResetB
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Kopalnia", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                Text(loc.optString("name") + " · prąd ${String.format(Locale.US, "%.2f", loc.optDouble("power_price")).replace('.', ',')} USD/kWh",
+                Text(loc.optString("name") + " · prąd ${fmtNum(loc.optDouble("power_price"), 2)} USD/kWh",
                     color = Tv.Muted, fontSize = 12.sp)
             }
             Text(v.optString("game_time"), color = Tv.Light, fontSize = 12.sp,
@@ -661,16 +661,16 @@ private fun networkItems(
                 Box(Modifier.fillMaxHeight().weight((1f - fm - fo - fc).coerceAtLeast(0.001f)).background(Color(0xFF3A4049)))
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Ty ${String.format(Locale.US, "%.2f", mine / total * 100)}%", color = Tv.Gold, fontSize = 11.sp)
-                if (others > 0) Text("Gracze ${String.format(Locale.US, "%.1f", others / total * 100)}%", color = Tv.Up, fontSize = 11.sp)
-                if (companies > 0) Text("Firmy ${String.format(Locale.US, "%.1f", companies / total * 100)}%", color = Tv.Blue, fontSize = 11.sp)
+                Text("Ty ${fmtNum(mine / total * 100, 2, false)}%", color = Tv.Gold, fontSize = 11.sp)
+                if (others > 0) Text("Gracze ${fmtNum(others / total * 100, 1, false)}%", color = Tv.Up, fontSize = 11.sp)
+                if (companies > 0) Text("Firmy ${fmtNum(companies / total * 100, 1, false)}%", color = Tv.Blue, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
                 Text("Sieć ${hashText(total, unit)}", color = Tv.Muted, fontSize = 11.sp)
             }
-            TvKv("Nagroda za blok", String.format(Locale.US, "%.6f", c.optDouble("reward")) + " " + c.optString("symbol"), modifier = Modifier.padding(top = 6.dp))
+            TvKv("Nagroda za blok", fmtNum(c.optDouble("reward"), 6, false) + " " + c.optString("symbol"), modifier = Modifier.padding(top = 6.dp))
             TvKv("Wysokość / do halvingu", "${n0(c.optDouble("height"))} / ${n0(c.optDouble("next_halving"))} bloków")
             TvKv("Przychód na 1 $unit / dobę", fmtUsd(c.optDouble("usd_per_unit_day")).let { "$it USD" })
-            TvKv("Wydobyte przez Ciebie", String.format(Locale.US, "%.6f", c.optDouble("mined_total")) + " " + c.optString("symbol"))
+            TvKv("Wydobyte przez Ciebie", fmtNum(c.optDouble("mined_total"), 6, false) + " " + c.optString("symbol"))
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.clip(RoundedCornerShape(6.dp)).background(Tv.Chip).padding(2.dp)) {
                     Pill("Pula (−2%)", c.optString("mode") == "pool") { if (!busy) onMode(c.optString("symbol"), "pool") }
@@ -723,7 +723,7 @@ private fun locationItems(
                     "Miejsca" to l.optInt("slots").toString(),
                     "Przyłącze" to "${n1(l.optDouble("max_kw"))} kW",
                     "Chłodzenie" to "${n1(l.optDouble("cooling_kw"))} kW",
-                    "Prąd" to String.format(Locale.US, "%.2f", l.optDouble("power_price")) + " USD",
+                    "Prąd" to fmtNum(l.optDouble("power_price"), 2, false) + " USD",
                 ).forEach { (k, value) ->
                     Column(Modifier.weight(1f)) {
                         Text(k, color = Tv.Muted, fontSize = 10.sp)

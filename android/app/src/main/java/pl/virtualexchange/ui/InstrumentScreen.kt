@@ -102,9 +102,17 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text(fmtPx(lastPx), color = color, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, fontFamily = Mono, maxLines = 1)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("≈ ${fmtUsd(last)} USD", color = Tv.Light, fontSize = 12.sp)
-                        Text("  " + (pct?.let { fmtPct(it) } ?: "0,00%"), color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    // Jak w TradingView: zmiana 24h w USD i w procentach pod ceną.
+                    val abs24 = if (pct != null && last > 0) last - last / (1 + pct / 100) else 0.0
+                    Text(fmtSigned(abs24) + " (" + (pct?.let { fmtPct(it) } ?: fmtPct(0.0)) + ")  24h",
+                        color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = Mono)
+                    positionOf(store.myTrades, symbol)?.takeIf { it.avgCost > 0 }?.let { pos ->
+                        val held = store.portfolio.firstOrNull { it.optString("symbol") == symbol }
+                            ?.let { (it.optString("available").toDoubleOrNull() ?: 0.0) + (it.optString("locked").toDoubleOrNull() ?: 0.0) } ?: 0.0
+                        unrealized(pos, held, last)?.let { (v, p) ->
+                            Text(I18n.tr("Twoja pozycja: {} USD").replace("{}", fmtSigned(v)) + " (" + fmtPct(p) + ")",
+                                color = if (v >= 0) Tv.Up else Tv.Down, fontSize = 11.sp, modifier = Modifier.padding(top = 1.dp))
+                        }
                     }
                     Text(displayName(asset?.optString("name").orEmpty()), color = Tv.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 2.dp))
