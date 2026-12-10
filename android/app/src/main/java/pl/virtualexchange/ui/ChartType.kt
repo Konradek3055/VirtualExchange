@@ -75,6 +75,15 @@ private fun candleEpochMillis(label: String): Long? {
 
 private const val MAX_FILLED_GAP = 30L
 
+/** Miniwykres listy: zamknięcia ostatnich 48 świec 5 min po uzupełnieniu krótkich przerw (pusty, gdy < 2 świece). */
+fun sparkCloses(candles: List<Candle>): List<Double> {
+    val list = fillCandles(candles, 300)
+    return if (list.size >= 2) list.takeLast(48).map { it.close } else emptyList()
+}
+
+/** Wiersz `[czas, zamknięcie]` z `/sparks` jako świeca – miniwykres korzysta tylko z zamknięć. */
+fun sparkCandle(time: String, close: Double) = Candle(time, close, close, close, close, 0.0)
+
 fun fillCandles(candles: List<Candle>, intervalSeconds: Int, continuous: Boolean = true): List<Candle> {
     if (candles.isEmpty() || intervalSeconds <= 0) return emptyList()
     val stepMs = intervalSeconds.toLong() * 1000L

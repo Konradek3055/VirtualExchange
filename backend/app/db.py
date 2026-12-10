@@ -142,7 +142,18 @@ def init_db():
 
 # Pomiar czekania na blokadę zapisu (VE_PROFILE_DB=1): ile transakcji, łączny i najdłuższy czas czekania na
 # BEGIN IMMEDIATE oraz najdłuższe trzymanie blokady. Bez zmiennej – brak jakiegokolwiek narzutu.
-LOCK_STATS = {"count": 0, "wait_total_ms": 0.0, "wait_max_ms": 0.0, "slow_waits": 0, "hold_max_ms": 0.0}
+LOCK_STATS = {"count": 0, "wait_total_ms": 0.0, "wait_max_ms": 0.0, "slow_waits": 0, "hold_max_ms": 0.0, "hold_where": ""}
+
+
+def _caller() -> str:
+    """Miejsce w kodzie, które otworzyło transakcję (pierwsza ramka spoza db.py i contextlib) – tylko przy profilowaniu."""
+    import sys
+    f = sys._getframe(2)
+    while f is not None and f.f_code.co_filename.endswith(("db.py", "contextlib.py")):
+        f = f.f_back
+    if f is None:
+        return "?"
+    return f"{Path(f.f_code.co_filename).name}:{f.f_lineno} {f.f_code.co_name}"
 
 
 def _profiling() -> bool:
@@ -152,7 +163,7 @@ def _profiling() -> bool:
 def lock_stats_reset() -> dict:
     """Zwraca zebrane liczniki i zeruje je (do okresowego logu)."""
     out = dict(LOCK_STATS)
-    LOCK_STATS.update(count=0, wait_total_ms=0.0, wait_max_ms=0.0, slow_waits=0, hold_max_ms=0.0)
+    LOCK_STATS.update(count=0, wait_total_ms=0.0, wait_max_ms=0.0, slow_waits=0, hold_max_ms=0.0, hold_where="")
     return out
 
 
@@ -161,6 +172,7 @@ def transaction():
     db = connect()
     try:
         if _profiling():
+            where = _caller()
             t0 = time.perf_counter()
             db.execute("BEGIN IMMEDIATE")
             waited = (time.perf_counter() - t0) * 1000
@@ -173,7 +185,9 @@ def transaction():
                 yield db
                 db.commit()
             finally:
-                LOCK_STATS["hold_max_ms"] = max(LOCK_STATS["hold_max_ms"], (time.perf_counter() - t1) * 1000)
+                held = (time.perf_counter() - t1) * 1000
+                if held > LOCK_STATS["hold_max_ms"]:
+                    LOCK_STATS["hold_max_ms"], LOCK_STATS["hold_where"] = held, where
             return
         db.execute("BEGIN IMMEDIATE")
         yield db

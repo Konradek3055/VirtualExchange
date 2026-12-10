@@ -384,3 +384,56 @@ działającym serwerze zawiedzie także wtedy, gdyby sprawdzenie `/health` coś 
 
 Przy okazji znaleziony błąd w samym narzędziu: sprawdzanie kopii zostawiało obok niej pliki `-shm`/`-wal`
 (kopia była w trybie WAL) – poprawione (kopie w trybie DELETE, sprawdzanie z `immutable=1`).
+
+## Pomiar na komputerze właściciela (Windows 11, i7-13700F 16 rdzeni / 24 wątki, 64 GB, Python 3.14)
+
+`pomiar_wydajnosci.bat`, tryb v4 (stan po etapie 8), 40 s na rundę, limity zapytań na konto włączone:
+
+| graczy | zapytań/s | na gracza | p50 / p95 / p99 ms | świeżość rynku p50 / p95 ms | CPU śr / maks | RAM MB | 5xx / 429 / błędy / zerwania WS |
+|---|---|---|---|---|---|---|---|
+| 10 | 26.0 | 2.6 | 12 / 37 / 63 | 151 / 241 | 25% / 214% | 75 | 0 / 0 / 0 / 0 |
+| 25 | 61.0 | 2.4 | 27 / 127 / 206 | 168 / 1030 | 74% / 750% | 89 | 0 / 0 / 0 / 0 |
+| 50 | 123.8 | 2.5 | 79 / 279 / 703 | 384 / 728 | 318% / 1827% | 128 | 0 / 0 / 0 / 0 |
+| 100 | 159.8 | 1.6 | 233 / 609 / 1026 | 7850 / 8181 | 378% / 1721% | 157 | 0 / 0 / 0 / 0 |
+| 200 | 211.4 | 1.1 | 729 / 1540 / 2276 | – | 706% / 2250% | 211 | 0 / 0 / 0 / 0 |
+
+- Bez błędów w żadnej rundzie; uchwyty bazy wracają do 0.
+- Powyżej ok. 50–80 graczy serwer przestaje nadążać (zapytań na gracza 2,5 → 1,6 → 1,1/s), choć procesor jest
+  zajęty średnio w ~30% (706% z 2400%). Ograniczeniem jest jeden proces Pythona (GIL): kod Pythona wykonuje się
+  naraz na jednym rdzeniu, na kolejnych liczą tylko zapytania SQLite w wątkach. Limit to ok. 210 zapytań/s.
+- Świeżość 7,8 s przy 100 graczach: odświeżenie rynku czekało w kolejce za 32 kolejnymi zapytaniami o miniwykresy
+  (patrz etap 6).
+- Najdłuższe trzymanie blokady zapisu 4,1 s w pierwszej minucie – przeliczanie świec całej bazy testowej (patrz
+  etap 6, „przy okazji”).
+
+## Etap 6 – miniwykresy jednym zapytaniem (`/sparks`)
+
+Pomiar wyżej pokazał potrzebę: aplikacja co 30 s pobierała miniwykresy 32 aktywów osobnymi zapytaniami
+`/candles`, jedno po drugim – ok. 1,1 z 2,5 zapytania na gracza na sekundę, a odświeżenie rynku czekało za nimi.
+
+- `GET /sparks?symbols=A,B,…` (najwyżej 64): `{symbol: [[czas, zamknięcie], …]}` – ostatnie 60 świec 5 min,
+  liczone raz na 10 s dla wszystkich graczy (wspólna pamięć). Tylko czas i zamknięcie – miniwykres rysuje same
+  zamknięcia; aplikacja buduje z nich świece i uzupełnia luki tym samym kodem, więc miniwykres jest identyczny
+  (`SparkTest`: 200 losowych serii z przerwami, pełne świece = same zamknięcia).
+- Aplikacja na starym serwerze i w trybie offline (brak `/sparks`) pobiera jak dotąd, po jednym.
+- Testy serwera (`tests/test_sparks.py`): te same zamknięcia co `/candles`, wspólna pamięć (5 zapytań = jedno
+  liczenie), limity, tryb zapasowy podczas uzupełniania historii świec.
+
+Przy okazji (z logu pomiaru): blokada zapisu 4–7 s w pierwszej minucie to `candles.rebuild_dirty` – przeliczenie
+od nowa wszystkich instrumentów, w których przygotowanie botów przestawiło daty transakcji, w JEDNEJ transakcji.
+Na prawdziwym serwerze zdarza się to raz (pierwszy start na pustej bazie) i dotyczy instrumentów z kilkoma
+transakcjami, ale w bazie testowej obejmowało AAPL z 210 tys. transakcji. Poprawki: przeliczanie każdego
+instrumentu we własnej transakcji; narzędzie tworzące bazę testową kończy przeliczaniem (baza jak na działającym
+serwerze); profilowanie blokad zapisuje, który kod trzymał blokadę najdłużej (w logu i w tabeli pomiaru).
+
+### Pomiar w piaskownicy (2 rdzenie, ta sama baza, 40 s)
+
+| | 25 graczy v4 → v5 | 50 graczy v4 → v5 |
+|---|---|---|
+| zapytań na gracza | 2,6 → 1,8 /s | 2,3 → 1,6 /s |
+| CPU średnio | 35% → 26% | 58% → 45% |
+| dane na gracza | 2,3 → 1,5 KB/s | 2,3 → 1,4 KB/s |
+| świeżość rynku p95 | 655 → 507 ms | 6700 → 551 ms |
+
+Po nowej bazie testowej (bez przeliczania przy starcie): najdłuższe czekanie na zapis 23 ms (wcześniej 4,6–5,4 s),
+najdłuższe trzymanie blokady 197 ms (krok gospodarki).

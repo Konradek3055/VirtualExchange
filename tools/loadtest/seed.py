@@ -92,8 +92,14 @@ def main() -> None:
     if a.keys:
         Path(a.keys).parent.mkdir(parents=True, exist_ok=True)
         Path(a.keys).write_text("\n".join(keys) + "\n", encoding="utf-8")
+    # Jak na działającym serwerze: historia świec uzupełniona, a instrumenty z przestawionymi datami (przygotowanie
+    # botów przy pierwszym starcie) przeliczone – inaczej każdy pomiar zaczynałby się od przeliczania całej bazy.
+    from app import candles
+    import threading
+    candles.backfill_all(0.0, threading.Event())
     with connect() as db:
         n = db.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
+        assert db.execute("SELECT COUNT(*) FROM candle_dirty").fetchone()[0] == 0
     print(f"Baza {db_path}: {n} transakcji ({main_symbol} główny), {len(keys)} graczy, {time.time() - t0:.1f} s")
 
 

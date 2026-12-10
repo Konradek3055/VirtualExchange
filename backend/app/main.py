@@ -1,7 +1,7 @@
 
 from fastapi import FastAPI,Header,HTTPException,WebSocket,WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from .db import init_db,connect
+from .db import init_db,connect,db_path
 from .schemas import CreateAccount,OrderIn,AssetCreate
 from .engine import place_order,cancel_order,seed
 from .assets import asset_info, create_user_asset, report_asset
@@ -15,7 +15,7 @@ from . import mining
 from . import social
 from . import ws_hub
 from . import backup
-from fastapi import Request, Path
+from fastapi import Request, Path, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -75,8 +75,8 @@ async def _log_lock_stats(every: float = 60.0) -> None:
         await asyncio.sleep(every)
         s = lock_stats_reset()
         if s["count"]:
-            log.warning("SQLite: %d transakcji zapisu, czekanie śr. %.1f ms, maks. %.1f ms, >100 ms: %d, najdłuższe trzymanie %.1f ms",
-                        s["count"], s["wait_total_ms"] / s["count"], s["wait_max_ms"], s["slow_waits"], s["hold_max_ms"])
+            log.warning("SQLite: %d transakcji zapisu, czekanie śr. %.1f ms, maks. %.1f ms, >100 ms: %d, najdłuższe trzymanie %.1f ms (%s)",
+                        s["count"], s["wait_total_ms"] / s["count"], s["wait_max_ms"], s["slow_waits"], s["hold_max_ms"], s["hold_where"])
 
 def is_production() -> bool:
     """Serwer publiczny (np. Oracle Cloud za Caddy z HTTPS): VE_ENV=production."""
@@ -742,6 +742,41 @@ def trades(symbol:str):
     return [dict(r) for r in rows]
 
 INTERVALS={"1m":60,"3m":180,"5m":300,"15m":900,"30m":1800,"1h":3600,"4h":14400,"1d":86400}
+
+# Miniwykresy list (ostatnie 60 świec 5 min): jedno zapytanie zamiast 32 osobnych /candles na gracza co 30 s,
+# liczone raz na SPARK_TTL s dla wszystkich graczy. Tylko czas i zamknięcie – miniwykres rysuje same zamknięcia.
+SPARK_TTL = 10.0
+SPARK_MAX = 64
+_spark_cache: dict[tuple[str, str], tuple[float, list]] = {}
+
+@app.get("/sparks")
+def sparks(symbols: str = Query(default="", max_length=4000)):
+    """{symbol: [[czas, zamknięcie], ...]} dla instrumentów z listy (po przecinku, najwyżej 64)."""
+    wanted: list[str] = []
+    for part in symbols.split(","):
+        sym = part.strip().upper()
+        if sym and len(sym) <= 24 and sym not in wanted:
+            wanted.append(sym)
+    if len(wanted) > SPARK_MAX:
+        raise HTTPException(400, f"Najwyżej {SPARK_MAX} instrumentów")
+    now, path = time.monotonic(), str(db_path())
+    out = {}
+    for sym in wanted:
+        hit = _spark_cache.get((path, sym))
+        if hit is not None and now - hit[0] < SPARK_TTL:
+            out[sym] = hit[1]
+            continue
+        rows = candles_store.get(sym, 300, 60)
+        if rows is None:                                   # historia świec jeszcze się uzupełnia
+            rows = candles(sym, limit=60, interval="5m")
+            if isinstance(rows, JSONResponse):
+                rows = json.loads(rows.body)
+        value = [[c["time"], c["close"]] for c in rows]
+        if len(_spark_cache) > 5000:
+            _spark_cache.clear()
+        _spark_cache[(path, sym)] = (now, value)
+        out[sym] = value
+    return JSONResponse(out)
 
 @app.get("/candles/{symbol}")
 def candles(symbol:str,limit:int=100,interval:str="1m",since:int|None=None):

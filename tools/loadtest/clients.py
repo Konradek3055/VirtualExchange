@@ -151,7 +151,7 @@ def label_epoch(label: str) -> int:
 
 
 async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str, stop: float, st: Stats,
-                    incremental: bool = False, push: bool = False) -> None:
+                    incremental: bool = False, push: bool = False, batch_sparks: bool = False) -> None:
     ws_url = url.replace("https://", "wss://").replace("http://", "ws://").rstrip("/") + ("/ws/v2" if push else "/ws/market")
     limits = httpx.Limits(max_connections=4, max_keepalive_connections=4)
     sig = {"market": 0, "any": 0, "since": None, "acct": 0, "notif": 0}
@@ -264,8 +264,11 @@ async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str,
                     if "notifications" in due:
                         await get(http, st, "konto", "/notifications", key)
                     if "sparks" in due:
-                        for s in symbols[:32]:
-                            await get(http, st, "miniwykresy", f"/candles/{s}?limit=60&interval=5m", key)
+                        if batch_sparks:               # v5: wszystkie miniwykresy jednym zapytaniem
+                            await get(http, st, "miniwykresy", "/sparks?symbols=" + ",".join(symbols[:32]), key)
+                        else:
+                            for s in symbols[:32]:
+                                await get(http, st, "miniwykresy", f"/candles/{s}?limit=60&interval=5m", key)
                     if "account" in due:
                         for p in ["/me", "/portfolio", "/orders"]:
                             await get(http, st, "konto", p, key)
@@ -302,8 +305,8 @@ async def run(a) -> dict:
     if a.mode == "legacy":
         jobs = [client(i, a.url, keys[i], symbols, a.symbol, stop, st) for i in range(a.clients)]
     else:
-        jobs = [client_v2(i, a.url, keys[i], symbols, a.symbol, stop, st, incremental=a.mode in ("v3", "v4"),
-                          push=a.mode == "v4") for i in range(a.clients)]
+        jobs = [client_v2(i, a.url, keys[i], symbols, a.symbol, stop, st, incremental=a.mode in ("v3", "v4", "v5"),
+                          push=a.mode in ("v4", "v5"), batch_sparks=a.mode == "v5") for i in range(a.clients)]
     await asyncio.gather(*jobs)
     took = time.time() - t0
     summary = dict(clients=a.clients, duration_s=round(took, 1), requests=st.requests, rps=round(st.requests / took, 1),
@@ -330,8 +333,8 @@ def main() -> None:
     ap.add_argument("--json", default="")
     ap.add_argument("--key-offset", type=int, default=0, help="pomiń tyle pierwszych kluczy (kilka procesów klientów)")
     ap.add_argument("--raw", action="store_true", help="dołącz surowe pomiary do --json")
-    ap.add_argument("--mode", choices=["legacy", "v2", "v3", "v4"], default="legacy",
-                    help="legacy = aplikacja do etapu 2, v2 = z planistą odświeżania (etap 3), v3 = v2 + przyrostowe świece (etap 5), v4 = v3 + gniazdo /ws/v2 ze zdarzeniami konta (etap 4)")
+    ap.add_argument("--mode", choices=["legacy", "v2", "v3", "v4", "v5"], default="legacy",
+                    help="legacy = aplikacja do etapu 2, v2 = z planistą odświeżania (etap 3), v3 = v2 + przyrostowe świece (etap 5), v4 = v3 + gniazdo /ws/v2 ze zdarzeniami konta (etap 4), v5 = v4 + miniwykresy jednym zapytaniem (etap 6)")
     a = ap.parse_args()
     s = asyncio.run(run(a))
     print(json.dumps({k: v for k, v in s.items() if k != "raw"}, ensure_ascii=False, indent=2))

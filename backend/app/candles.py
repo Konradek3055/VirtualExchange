@@ -146,13 +146,17 @@ def backfill_all(pause: float = 0.02, stop: threading.Event | None = None) -> bo
 
 
 def rebuild_dirty(symbol: str | None = None) -> None:
-    """Przelicza od nowa instrumenty oznaczone po zmianie/usunięciu transakcji (tylko po uzupełnieniu historii)."""
-    with transaction() as db:
+    """Przelicza od nowa instrumenty oznaczone po zmianie/usunięciu transakcji (tylko po uzupełnieniu historii).
+    Każdy instrument we własnej transakcji – blokada zapisu trwa tyle, ile przeliczenie jednego, nie wszystkich."""
+    with connect() as db:
         if not ready(db):
             return
-        rows = db.execute("SELECT symbol FROM candle_dirty" + (" WHERE symbol=?" if symbol else ""),
-                          (symbol,) if symbol else ()).fetchall()
-        for (sym,) in rows:
+        pending = [r[0] for r in db.execute("SELECT symbol FROM candle_dirty" + (" WHERE symbol=?" if symbol else ""),
+                                            (symbol,) if symbol else ()).fetchall()]
+    for sym in pending:
+        with transaction() as db:
+            if db.execute("SELECT 1 FROM candle_dirty WHERE symbol=?", (sym,)).fetchone() is None:
+                continue                                  # przeliczony w międzyczasie (np. przez zapytanie o świece)
             db.execute("DELETE FROM candles WHERE symbol=?", (sym,))
             db.execute(f"INSERT INTO candles({_COLUMNS}) {_source('t')} JOIN trades t ON t.symbol = ? "
                        f"ORDER BY t.id {_MERGE}", (sym,))

@@ -9,7 +9,7 @@ Kroki:
   2. kopia bazy i OSOBNY serwer testowy na porcie 8765 (gra na 8000 może działać dalej – nic nie jest dzielone)
      z tymi samymi ustawieniami botów i gospodarki co start_server; bez kopii zapasowych (VE_BACKUP_DIR jest
      usuwany, żeby kopie testowej bazy nie wypchnęły prawdziwych), bez trybu publicznego,
-  3. dla każdej liczby graczy: symulowani gracze zachowujący się jak obecna aplikacja (--mode v4) w kilku
+  3. dla każdej liczby graczy: symulowani gracze zachowujący się jak obecna aplikacja (--mode v5) w kilku
      procesach (po 50 graczy), równolegle próbkowanie procesu serwera (CPU, pamięć, uchwyty bazy),
   4. tabela wyników w tools/loadtest/wyniki/<data>.md – do wklejenia w rozmowie.
 
@@ -113,6 +113,19 @@ def seed(a, keys_file: Path, base: Path) -> None:
         sys.exit("Nie udało się utworzyć bazy testowej")
 
 
+def base_clean(base: Path) -> bool:
+    """Baza jak na działającym serwerze: bez instrumentów czekających na przeliczenie świec."""
+    import sqlite3
+    try:
+        con = sqlite3.connect(f"{base.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            return con.execute("SELECT COUNT(*) FROM candle_dirty").fetchone()[0] == 0
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False
+
+
 def clean_env(db: Path) -> dict:
     env = dict(os.environ)
     for k in ("VE_BACKUP_DIR", "VE_ENV", "VE_PROXY", "VE_DEMO_ACCOUNT"):
@@ -202,17 +215,22 @@ def merge(n: int, parts: list[dict], sample: dict, duration: int) -> dict:
 
 def lock_stats(log: Path) -> str:
     waits, holds, slow = [], [], 0
-    pat = re.compile(r"maks\. ([\d.]+) ms, >100 ms: (\d+), najdłuższe trzymanie ([\d.]+) ms")
+    pat = re.compile(r"maks\. ([\d.]+) ms, >100 ms: (\d+), najdłuższe trzymanie ([\d.]+) ms(?: \((.*)\))?")
+    where = ""
     try:
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
             m = pat.search(line)
             if m:
-                waits.append(float(m.group(1))); slow += int(m.group(2)); holds.append(float(m.group(3)))
+                waits.append(float(m.group(1))); slow += int(m.group(2))
+                if not holds or float(m.group(3)) > max(holds):
+                    where = m.group(4) or ""
+                holds.append(float(m.group(3)))
     except OSError:
         return "brak logu"
     if not waits:
         return "brak danych (pomiar krótszy niż minuta)"
-    return f"najdłuższe czekanie na zapis {max(waits):.0f} ms, czekań >100 ms: {slow}, najdłuższe trzymanie blokady {max(holds):.0f} ms"
+    return (f"najdłuższe czekanie na zapis {max(waits):.0f} ms, czekań >100 ms: {slow}, najdłuższe trzymanie blokady "
+            f"{max(holds):.0f} ms" + (f" ({where})" if where else ""))
 
 
 def machine() -> str:
@@ -236,7 +254,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--players", default="10,25,50,100,200", help="liczby graczy po przecinku")
     ap.add_argument("--duration", type=int, default=40, help="sekundy na każdą liczbę graczy")
-    ap.add_argument("--mode", default="v4", choices=["legacy", "v2", "v3", "v4"], help="zachowanie aplikacji (v4 = obecna)")
+    ap.add_argument("--mode", default="v5", choices=["legacy", "v2", "v3", "v4", "v5"],
+                    help="zachowanie aplikacji (v5 = obecna; v4 = przed etapem 6, do porównania)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--trades", type=int, default=300_000)
     ap.add_argument("--reseed", action="store_true", help="utwórz bazę testową od nowa")
@@ -250,6 +269,9 @@ def main() -> int:
         sys.exit(f"Port {a.port} jest zajęty – zamknij poprzedni pomiar albo użyj --port")
     base, keys_file = DATA / "loadtest_base.sqlite3", DATA / "loadtest_keys.txt"
     have = len(keys_file.read_text(encoding="utf-8").split()) if keys_file.exists() else 0
+    if base.exists() and not a.reseed and not base_clean(base):
+        say("[1/3] Baza testowa z poprzedniej wersji narzędzia (świece do przeliczenia przy starcie) – tworzę ją od nowa.")
+        a.reseed = True
     if a.reseed or not base.exists() or have < a.accounts:
         seed(a, keys_file, base)
     else:

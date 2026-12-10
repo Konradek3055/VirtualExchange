@@ -235,13 +235,27 @@ class Store {
 
     /** Mini-wykresy na liście rynku. */
     private suspend fun fetchSparks() {
-        for (a in assets.take(32)) {
-            val symbol = a.optString("symbol")
+        val symbols = assets.take(32).map { it.optString("symbol") }.filter { it.isNotBlank() }
+        if (symbols.isEmpty()) return
+        // Nowy serwer: wszystkie miniwykresy jednym zapytaniem (liczone raz dla wszystkich graczy).
+        // Stary serwer albo tryb offline nie znają /sparks – wtedy po jednym, jak dotąd.
+        val batch = try {
+            Api.getObject("sparks?symbols=" + symbols.joinToString(",") { java.net.URLEncoder.encode(it, "UTF-8") })
+        } catch (_: Exception) {
+            null
+        }
+        for (symbol in symbols) {
             try {
-                val list = fillCandles(
-                    parseCandles(Api.getArray("candles/$symbol?limit=60&interval=5m")), 300
-                )
-                if (list.size >= 2) spark[symbol] = list.takeLast(48).map { it.close }
+                val candles = if (batch != null) {
+                    val rows = batch.optJSONArray(symbol) ?: continue
+                    (0 until rows.length()).mapNotNull { i ->
+                        rows.optJSONArray(i)?.let { sparkCandle(it.optString(0), it.optDouble(1)) }
+                    }
+                } else {
+                    parseCandles(Api.getArray("candles/$symbol?limit=60&interval=5m"))
+                }
+                val closes = sparkCloses(candles)
+                if (closes.isNotEmpty()) spark[symbol] = closes
             } catch (_: Exception) {
                 // Miniwykres jest opcjonalny.
             }
