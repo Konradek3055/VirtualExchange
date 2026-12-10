@@ -203,12 +203,33 @@ def _utility(q: float, price: float) -> float:
     return QUALITY_WEIGHT * q - PRICE_WEIGHT * math.log(max(0.01, price))
 
 
-def _shares(qualities: list[float], prices: list[float]) -> list[float]:
+NEST_MU = 0.15      # podobieństwo modeli jednego dostawcy (0 = klient widzi tylko najlepszy, 1 = zwykły logit)
+
+
+def _shares(qualities: list[float], prices: list[float], groups: list | None = None) -> list[float]:
+    """Udziały w rynku z zagnieżdżonego logitu: klient wybiera dostawcę, potem jego model. Kilka kopii tego samego
+    modelu u jednego gracza prawie nie zwiększa jego udziału (bez tego „czerwony i niebieski autobus” mnożyłby popyt)."""
     us = [_utility(q, p) for q, p in zip(qualities, prices)]
-    top = max(us + [OUTSIDE_UTILITY])
-    ex = [math.exp(u - top) for u in us]
-    denom = sum(ex) + math.exp(OUTSIDE_UTILITY - top)
-    return [x / denom for x in ex]
+    if not us:
+        return []
+    groups = groups if groups is not None else list(range(len(us)))
+    members: dict = {}
+    for i, g in enumerate(groups):
+        members.setdefault(g, []).append(i)
+    nest_v = {}
+    for g, idx in members.items():
+        m = max(us[i] for i in idx)
+        nest_v[g] = m + NEST_MU * math.log(sum(math.exp((us[i] - m) / NEST_MU) for i in idx))
+    top = max(list(nest_v.values()) + [OUTSIDE_UTILITY])
+    denom = sum(math.exp(v - top) for v in nest_v.values()) + math.exp(OUTSIDE_UTILITY - top)
+    out = [0.0] * len(us)
+    for g, idx in members.items():
+        p_nest = math.exp(nest_v[g] - top) / denom
+        m = max(us[i] for i in idx)
+        w = [math.exp((us[i] - m) / NEST_MU) for i in idx]
+        for i, wi in zip(idx, w):
+            out[i] = p_nest * wi / sum(w)
+    return out
 
 
 # ------------------------------------------------------------------ sprzęt
@@ -242,8 +263,12 @@ def _nameplate_w(farm: dict, d: dict) -> float:
     return _server_power(farm, d, 1.0)
 
 
-def pool(farm: dict, servers: list[dict], fp8: bool) -> dict:
-    """Moc, pamięć i dyski grupy serwerów pracujących razem (trening albo serwowanie)."""
+def pool(farm: dict, servers: list[dict], fp8: bool, serving: bool = False) -> dict:
+    """Moc, pamięć i dyski grupy serwerów pracujących razem (trening albo serwowanie).
+
+    Przy treningu największy serwer liczy pełną mocą, a każdy kolejny dokłada tyle, na ile pozwala wolniejsza z dwóch
+    sieci (jego i największego) – dołożenie słabego serwera nigdy nie zmniejsza mocy. Serwowanie to niezależne kopie
+    modelu, więc sieć między serwerami go nie spowalnia."""
     from . import mining
     nodes = []
     for d in servers:
@@ -267,12 +292,19 @@ def pool(farm: dict, servers: list[dict], fp8: bool) -> dict:
                           fabric=hw["fabric"], cpu_limited=n > feed))
     if not nodes:
         return {}
-    multi = min(n["net"]["scale"] for n in nodes) if len(nodes) > 1 else 1.0
+    nodes.sort(key=lambda n: -n["flops"])
+    raw = sum(n["flops"] for n in nodes)
+    if serving or len(nodes) == 1:
+        eff = raw
+    else:
+        top = nodes[0]
+        eff = top["flops"] + sum(n["flops"] * min(n["net"]["scale"], top["net"]["scale"]) for n in nodes[1:])
+    multi = eff / raw if raw > 0 else 1.0
     vram = sum(n["vram"] for n in nodes)
     ram = sum(n["ram"] for n in nodes)
     return dict(servers=len(nodes), cards=sum(n["cards"] for n in nodes), tflops_peak=round(sum(n["peak"] for n in nodes), 1),
-                tflops_eff=round(sum(n["flops"] for n in nodes) * multi, 2), vram_gb=vram, ram_gb=ram,
-                disk_tb=sum(n["disk"] for n in nodes), bw_tbs=round(sum(n["bw"] for n in nodes), 2), net_scale=multi,
+                tflops_eff=round(eff, 2), vram_gb=vram, ram_gb=ram,
+                disk_tb=sum(n["disk"] for n in nodes), bw_tbs=round(sum(n["bw"] for n in nodes), 2), net_scale=round(multi, 3),
                 cpu_limited=any(n["cpu_limited"] for n in nodes),
                 fabric="nvlink" if all(n["fabric"] == "nvlink" for n in nodes) else "pcie",
                 max_params=vram * 1e9 * VRAM_USABLE / TRAIN_BPP,
@@ -311,6 +343,24 @@ def serve_capacity(cl: dict, params: float, research: list) -> tuple[float, str]
     memory = cl["bw_tbs"] * 1e12 * SERVE_BATCH / (bpp * params)
     spec = 1.7 if "spec" in research else 1.0
     return min(compute, memory) * spec * 3600.0, ""
+
+
+def servable(lab: dict, cl: dict) -> dict[int, tuple[float, str]]:
+    """Modele, które serwery do serwowania mają naraz w pamięci: najpierw asystent, potem udostępnione (od najstarszego).
+    Zwraca {id modelu: (tokeny na godzinę, powód gdy 0)}."""
+    order = [m for m in lab["models"] if m["id"] == lab["assist"].get("model")]
+    order += sorted((m for m in lab["models"] if m.get("deployed") and m not in order), key=lambda m: m["id"])
+    bpp = QUANT_BPP if "quant" in lab["research"] else SERVE_BPP
+    free = (cl or {}).get("vram_gb", 0) * 1e9 * VRAM_USABLE
+    out = {}
+    for m in order:
+        cap, why = serve_capacity(cl, m["params"], lab["research"])
+        if cap > 0 and m["params"] * bpp > free:
+            cap, why = 0.0, "Za mało pamięci kart na wszystkie serwowane modele naraz – wycofaj któryś albo dołóż karty"
+        if cap > 0:
+            free -= m["params"] * bpp
+        out[m["id"]] = (cap, why)
+    return out
 
 
 # ------------------------------------------------------------------ krok symulacji
@@ -373,7 +423,7 @@ def step(db, farms: dict, hours: float, now_min: float, time_label: str) -> dict
         train = [d for d in powered if d.get("role", "train") == "train"]
         serve = [d for d in powered if d.get("role") == "serve"]
         state[acc] = dict(farm=farm, loc=loc, statuses=statuses, train=train, serve=serve,
-                          train_pool=pool(farm, train, "fp8" in research), serve_pool=pool(farm, serve, False),
+                          train_pool=pool(farm, train, "fp8" in research), serve_pool=pool(farm, serve, False, serving=True),
                           train_load=IDLE_LOAD, serve_load=IDLE_LOAD)
     # 2) Zadania na serwerach treningowych.
     for acc, lab in labs.items():
@@ -386,6 +436,9 @@ def step(db, farms: dict, hours: float, now_min: float, time_label: str) -> dict
             continue
         ok, why = (True, "") if job["kind"] == "research" else train_memory_ok(cl, job["params"], job.get("method", "full"),
                                                                               job.get("offload", False))
+        if ok and job["kind"] == "pretrain" and job["tokens"] * DISK_BYTES_PER_TOKEN / 1e12 > cl["disk_tb"]:
+            ok, why = False, (f"Dane zajmą ok. {job['tokens'] * DISK_BYTES_PER_TOKEN / 1e12:.1f} TB, "
+                              f"a dyski serwerów treningowych mają {cl['disk_tb']} TB")
         if not ok:
             job["stalled"] = why
             continue
@@ -403,23 +456,24 @@ def step(db, farms: dict, hours: float, now_min: float, time_label: str) -> dict
     npc_n = len(offers)
     mine: list[tuple[int, dict, float]] = []
     for acc, lab in labs.items():
-        cl = state[acc]["serve_pool"]
+        fit = servable(lab, state[acc]["serve_pool"])
+        state[acc]["fit"] = fit
         for m in lab["models"]:
             if not m.get("deployed"):
                 m.pop("serving_note", None)
                 continue
-            cap, why = serve_capacity(cl, m["params"], lab["research"])
+            cap, why = fit[m["id"]]
             m["serving_note"] = why
             if cap <= 0:
                 continue
-            offers.append(dict(name=m["name"], owner_id=acc, npc=False, price=m["price"],
+            offers.append(dict(name=m["name"], owner_id=acc, npc=False, price=m["price"], group=f"p{acc}",
                                score=m["score"] - (0.5 if "quant" in lab["research"] else 0.0), skills=m["skills"]))
             mine.append((acc, m, cap))
     demand: dict[tuple[int, int], float] = {}
     shares_by_model: dict[tuple[int, int], dict] = {}
     for seg in SEGMENTS:
         q = [o["score"] + o["skills"].get(seg["id"], 0.0) for o in offers]
-        sh = _shares(q, [o["price"] for o in offers])
+        sh = _shares(q, [o["price"] for o in offers], [o.get("group", f"n{i}") for i, o in enumerate(offers)])
         for (acc, m, cap), share in zip(mine, sh[npc_n:]):
             key = (acc, m["id"])
             demand[key] = demand.get(key, 0.0) + MARKET_TOKENS_PER_HOUR * seg["demand"] * share * hours
@@ -432,12 +486,14 @@ def step(db, farms: dict, hours: float, now_min: float, time_label: str) -> dict
         a = lab["assist"]
         am = next((m for m in lab["models"] if m["id"] == a.get("model")), None)
         need = employees.get(acc, 0) * ASSIST_TOKENS_PER_EMPLOYEE * hours
-        a_cap = serve_capacity(cl, am["params"], lab["research"])[0] if am else 0.0
-        frac = (need / (a_cap * hours) if a_cap > 0 and need > 0 else 0.0) + \
-            sum(demand.get((acc, m["id"]), 0.0) / (cap * hours) for m, cap in lab_items)
-        scale = 1.0 / frac if frac > 1.0 else 1.0
+        a_cap = state[acc]["fit"].get(am["id"], (0.0, ""))[0] if am else 0.0
+        a_frac = need / (a_cap * hours) if a_cap > 0 and need > 0 else 0.0
+        coverage = min(1.0, 1.0 / a_frac) if a_frac > 0 else 0.0
+        api_frac = sum(demand.get((acc, m["id"]), 0.0) / (cap * hours) for m, cap in lab_items)
+        left = max(0.0, 1.0 - min(1.0, a_frac))
+        scale = min(1.0, left / api_frac) if api_frac > 0 else 1.0
+        frac = min(1.0, a_frac) + api_frac * scale
         if am and need > 0 and a_cap > 0:
-            coverage = min(1.0, scale)
             qbiz = quality(am, "business", "quant" in lab["research"])
             a.update(discount=round(ASSIST_MAX_DISCOUNT * coverage * max(0.0, min(1.0, (qbiz - 70.0) / 25.0)), 4),
                      coverage=round(coverage, 3), employees=employees.get(acc, 0))
@@ -605,7 +661,7 @@ def _view(db, account_id: int, now_min: float) -> dict:
                     default_cfg=mining.DEFAULT_CFG.get(h["id"], {}))
     job = lab.get("job")
     tp = pool(farm, train, "fp8" in research)
-    sp = pool(farm, serve, False)
+    sp = pool(farm, serve, False, serving=True)
     if job:
         left = job["flops"] - job["flops_done"]
         eff = tp.get("tflops_eff", 0.0) * (OFFLOAD_SPEED if job.get("offload") else 1.0)
@@ -613,8 +669,9 @@ def _view(db, account_id: int, now_min: float) -> dict:
         job.update(progress=round(job["flops_done"] / job["flops"], 4),
                    hours_left=round(left / (eff * 1e12 * 3600.0), 1) if eff > 0 else None)
     models = []
+    fit = servable(lab, sp)
     for m in lab["models"]:
-        cap, why = serve_capacity(sp, m["params"], research)
+        cap, why = fit.get(m["id"]) or serve_capacity(sp, m["params"], research)
         models.append(dict(m, capacity_tokens_hour=cap, serve_note=why, assist=lab["assist"].get("model") == m["id"],
                            quality={s: round(quality(m, s, "quant" in research), 1) for s in SEG_IDS}))
     # Rynek: te same warunki co przy rozliczeniu (konto aktywne, model udostępniony i obsługiwany).
@@ -624,11 +681,12 @@ def _view(db, account_id: int, now_min: float) -> dict:
         for m in other["models"]:
             if m.get("deployed") and not m.get("serving_note"):
                 offers.append(dict(name=m["name"], owner=names.get(acc, "?"), npc=False, price=m["price"], mine=acc == account_id,
-                                   score=m["score"] - (0.5 if "quant" in other["research"] else 0.0), skills=m["skills"]))
+                                   group=f"p{acc}", score=m["score"] - (0.5 if "quant" in other["research"] else 0.0),
+                                   skills=m["skills"]))
     market = []
     for seg in SEGMENTS:
         q = [o["score"] + o["skills"].get(seg["id"], 0.0) for o in offers]
-        sh = _shares(q, [o["price"] for o in offers])
+        sh = _shares(q, [o["price"] for o in offers], [o.get("group", f"n{i}") for i, o in enumerate(offers)])
         rows = sorted((dict(name=o["name"], owner=o["owner"], npc=o["npc"], mine=o.get("mine", False), price=o["price"],
                             quality=round(qq, 1), share=round(s, 4)) for o, qq, s in zip(offers, q, sh)),
                       key=lambda r: -r["share"])
@@ -767,7 +825,7 @@ def action(account_id: int, op: str, body: dict) -> dict:
             st = lab["dc"].get("statuses", {})
             srv = [d for d in _servers(farm) if not st.get(str(d["id"]))]
             return (pool(farm, [d for d in srv if d.get("role", "train") == "train"], "fp8" in lab["research"]),
-                    pool(farm, [d for d in srv if d.get("role") == "serve"], False))
+                    pool(farm, [d for d in srv if d.get("role") == "serve"], False, serving=True))
 
         def pay(dst: int, amount: float, what: str) -> None:
             amt = Decimal(str(round(amount, 2)))
@@ -823,11 +881,16 @@ def action(account_id: int, op: str, body: dict) -> dict:
             old = _part(d, slot)
             if old["id"] == p["id"]:
                 raise AiError("Ta część już jest w serwerze")
+            unpaid = d.get("unpaid_parts") or []
+            refund = Decimal("0") if slot in unpaid else Decimal(str(round(old["price"] * 0.4, 2)))
+            if refund > 0 and mining._usd(db, shop) < refund:
+                raise AiError("Hurtownia nie ma teraz pieniędzy na odkup starej części – spróbuj później")
             pay(shop, p["price"], p["name"])
-            refund = Decimal(str(round(old["price"] * 0.4, 2)))
-            if refund > 0 and mining._usd(db, shop) >= refund:
+            if refund > 0:
                 mining._transfer_usd(db, shop, account_id, refund)
             d["cfg"] = dict(d.get("cfg") or mining.DEFAULT_CFG[d["model"]], **{slot: p["id"]})
+            if slot in unpaid:
+                d["unpaid_parts"] = [x for x in unpaid if x != slot]
             _event(lab, label, f"Serwer #{d['id']}: {old['name']} → {p['name']}.")
         elif op == "role":
             d = server()
@@ -852,7 +915,7 @@ def action(account_id: int, op: str, body: dict) -> dict:
             if hw is None or hw["kind"] != "gpu":
                 raise AiError("Nieznana karta")
             qty = int(_num(body, "qty", 1, 20))
-            target = int(body.get("server", 0) or 0)
+            target = _int(body, "server") if body.get("server") else 0
             if target:
                 d = server()
                 waiting = sum(1 for x in farm["devices"] if x.get("target") == d["id"])
@@ -874,8 +937,9 @@ def action(account_id: int, op: str, body: dict) -> dict:
                 raise AiError("Karta już jest w tym serwerze")
             if not mining.fits(hw, sh):
                 raise AiError(mining.fit_error(hw, sh))
-            if len(mining._gpus_on(farm, d["id"])) >= sh["slots"]:
-                raise AiError("Serwer jest pełny")
+            waiting = sum(1 for x in farm["devices"] if x.get("target") == d["id"])
+            if len(mining._gpus_on(farm, d["id"])) + waiting >= sh["slots"]:
+                raise AiError("Serwer jest pełny (wliczając karty w drodze)")
             c["rig"] = d["id"]
         elif op == "uninstall":
             c = card()

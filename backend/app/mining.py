@@ -119,8 +119,9 @@ DEFAULT_CFG = {"ws4": dict(cpu="c16", ram="r128", net="e25", disk="d4"),
                "hgx8": dict(cpu="c2x96", ram="r2t", net="ib400", disk="d30")}
 
 
-def cfg_value(cfg: dict) -> float:
-    return sum(PART[pid]["price"] for pid in (cfg or {}).values() if pid in PART)
+def cfg_value(cfg: dict, unpaid: list | None = None) -> float:
+    """Wartość części serwera; części, za które gracz nie zapłacił (migracja starych zapisów), się nie liczą."""
+    return sum(PART[pid]["price"] for slot, pid in (cfg or {}).items() if pid in PART and slot not in (unpaid or []))
 
 LOCATIONS = [
     dict(id="room", name="Pokój", slots=2, max_kw=1.8, cooling_kw=1.4, power=0.24, rent_day=0.0, price=0.0, ambient=23.0,
@@ -297,7 +298,9 @@ def _migrate(farm: dict) -> dict:
     """Zapisy sprzed serwerowni: rama w trybie „AI” wraca do kopania, dawny serwer srv8 staje się serwerem HGX."""
     for d in farm.get("devices", []):
         if d.get("model") == "srv8":
-            d.update(model="hgx8", dc=True, installed=False, coin="", cfg=dict(DEFAULT_CFG["hgx8"]), role="train")
+            # Dawny srv8 kosztował 9000 USD z częściami – odsprzedaż i odkup części nie mogą dać więcej, niż zapłacono.
+            d.update(model="hgx8", dc=True, installed=False, coin="", cfg=dict(DEFAULT_CFG["hgx8"]), role="train",
+                     chassis_value=9000.0, unpaid_parts=["cpu", "ram", "net", "disk"])
             for c in farm["devices"]:
                 if c.get("rig") == d["id"] and c["model"] in HW and not HW[c["model"]].get("sxm"):
                     c["rig"] = 0
@@ -481,6 +484,8 @@ def _place(farm: dict, d: dict, loc: dict) -> int:
     if target is not None and len(_gpus_on(farm, target["id"])) < HW[target["model"]]["slots"] and fits(hw, HW[target["model"]]):
         d["rig"] = target["id"]
         return 0
+    if target_id and hw["kind"] == "gpu":
+        return 0        # karta zamówiona do serwera, którego już nie ma albo jest pełny – zostaje w magazynie
     if d.pop("storage", False):
         return 0
     if hw["kind"] in ("rig", "asic"):
@@ -710,10 +715,7 @@ def step(game_minutes: float) -> None:
                 net["minted"] += _mint(db, tacc, sym, amt)
         # Laboratoria AI: postęp treningów na klastrach z tej godziny i sprzedaż dostępu do modeli.
         from . import ai_lab
-        ai_revenue = ai_lab.step(db, farms, hours, now_min, _time_label(now_min))
-        for acc, usd in ai_revenue.items():
-            if acc in farms:
-                farms[acc]["hour_acc"]["revenue"] = farms[acc]["hour_acc"].get("revenue", 0.0) + usd
+        ai_lab.step(db, farms, hours, now_min, _time_label(now_min))     # ma własne rozliczenie (przychód, prąd, czynsz)
         # Godzinowe podsumowania farm
         for acc, farm in farms.items():
             if acc not in player_hash and not farm["devices"]:
@@ -813,7 +815,7 @@ def buy_units(db, account_id: int, farm: dict, hw: dict, qty: int, imported: boo
 
 
 def _resale(d: dict) -> float:
-    value = HW[d["model"]]["price"] + cfg_value(d.get("cfg"))
+    value = float(d.get("chassis_value", HW[d["model"]]["price"])) + cfg_value(d.get("cfg"), d.get("unpaid_parts"))
     return round(value * 0.5 * (0.2 if d.get("broken") else d["condition"] / 100.0), 2)
 
 

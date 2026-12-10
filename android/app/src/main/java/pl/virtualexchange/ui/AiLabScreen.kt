@@ -344,12 +344,13 @@ private fun CardShop(cards: List<JSONObject>, servers: List<JSONObject>, a: AiAc
                 Pill(label, segment == id) { segment = id }
             }
         }
+        val dest = servers.firstOrNull { it.optInt("id") == target }
+        val tgt = dest?.optInt("id") ?: 0      // wybrany serwer mógł zostać sprzedany – wtedy do magazynu
         Text("Kup do serwera", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Pill("Do magazynu", target == 0) { target = 0 }
+            Pill("Do magazynu", tgt == 0) { target = 0 }
             servers.forEach { s -> Pill("#${s.optInt("id")} ${s.optString("name")}", target == s.optInt("id")) { target = s.optInt("id") } }
         }
-        val dest = servers.firstOrNull { it.optInt("id") == target }
         cards.filter { segment == "all" || it.optString("segment") == segment }.forEach { c ->
             HorizontalDivider(color = Tv.Line, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -368,10 +369,10 @@ private fun CardShop(cards: List<JSONObject>, servers: List<JSONObject>, a: AiAc
             val fits = dest == null || fitsServer(c, dest)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextButton(onClick = {
-                    a.act("buy_cards", JSONObject().put("model", c.optString("id")).put("qty", 1).put("server", target), "Karta kupiona.")
+                    a.act("buy_cards", JSONObject().put("model", c.optString("id")).put("qty", 1).put("server", tgt), "Karta kupiona.")
                 }, enabled = !a.busy && fits && c.optInt("stock") > 0) { Text("Kup", fontSize = 12.sp) }
                 TextButton(onClick = {
-                    a.act("buy_cards", JSONObject().put("model", c.optString("id")).put("qty", 1).put("server", target).put("import", true), "Zamówiono import karty.")
+                    a.act("buy_cards", JSONObject().put("model", c.optString("id")).put("qty", 1).put("server", tgt).put("import", true), "Zamówiono import karty.")
                 }, enabled = !a.busy && fits) { Text("Import ${fmtUsd(c.optDouble("import_price"))} USD", fontSize = 12.sp) }
             }
             if (!fits) Text(if (c.optBoolean("sxm")) "Moduł SXM – tylko do serwera HGX." else "Ten serwer przyjmuje tylko moduły SXM albo jest pełny.",

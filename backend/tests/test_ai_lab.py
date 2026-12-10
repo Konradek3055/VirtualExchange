@@ -130,8 +130,15 @@ def test_pools_scale_by_interconnect_cpu_and_network(client):
     slow = client.get("/ai", headers=h).json()["train_pool"]
     _ai(client, h, "configure", server=pcie, slot="net", part="ib400")
     fast = client.get("/ai", headers=h).json()["train_pool"]
-    assert slow["servers"] == 2 and slow["net_scale"] == 0.8 and fast["net_scale"] == 0.95
+    assert slow["servers"] == 2 and slow["net_scale"] < fast["net_scale"] < 1.0
     assert fast["tflops_eff"] > slow["tflops_eff"]
+    # Dołożenie słabego serwera nigdy nie zmniejsza mocy grupy.
+    hgx_alone = 0.0
+    _ai(client, h, "role", server=pcie, role="off")
+    hgx_alone = client.get("/ai", headers=h).json()["train_pool"]["tflops_eff"]
+    weak, _ = _server(client, h, model="ws4", card="nx2060", n=1)
+    both = client.get("/ai", headers=h).json()["train_pool"]
+    assert both["servers"] == 2 and both["tflops_eff"] >= hgx_alone
 
 
 def test_pretrain_respects_memory_offload_disk_and_finishes(client):
@@ -383,3 +390,71 @@ def test_cloudflare_ip_is_trusted_only_in_tunnel_mode(monkeypatch):
     assert client_ip(conn("127.0.0.1", "203.0.113.7")) == "203.0.113.7"
     assert client_ip(conn("198.51.100.1", "203.0.113.7")) == "198.51.100.1"     # nie od lokalnego cloudflared
     assert client_ip(conn("127.0.0.1", "nie-adres")) == "127.0.0.1"
+
+
+def test_review_regressions(client):
+    """Błędy z przeglądu: migracja nie daje darmowych pieniędzy, asystent ma pierwszeństwo, łączna pamięć modeli,
+    kopie modelu nie mnożą udziału, karta do sprzedanego serwera trafia do magazynu, złe dane = 400."""
+    acc, h = _player(client, "regresja", usd="3000000")
+    # Migracja srv8: odkup części 0, odsprzedaż w granicach dawnej wartości.
+    with transaction() as db:
+        mining.init_tables(db)
+        farm = mining._farm(db, acc["id"])
+        farm["seq"] = 1
+        farm["devices"] = [dict(id=1, model="srv8", rig=0, installed=True, condition=100.0, mode="std", coin="AI",
+                                broken=False, hours=0.0)]
+        mining._save_farm(db, acc["id"], farm)
+    cash = _usd(acc["id"])
+    for slot, part in [("cpu", "c16"), ("ram", "r128"), ("net", "e25"), ("disk", "d4")]:
+        _ai(client, h, "configure", server=1, slot=slot, part=part)
+    spent = cash - _usd(acc["id"])
+    assert spent == D(str(600 + 450 + 300 + 350))                     # bez odkupu nieopłaconych części
+    srv = client.get("/ai", headers=h).json()["servers"][0]
+    assert srv["resale"] <= (9000 + 600 + 450 + 300 + 350) * 0.5
+    # Zły numer serwera: 400, nie 500.
+    for bad in ["abc", 1e300, -1]:
+        assert client.post("/ai/buy_cards", json={"model": "nx2060", "qty": 1, "server": bad}, headers=h).status_code in (400, 404)
+    # Karta zamówiona do serwera, który sprzedano przed dostawą, zostaje w magazynie (nie trafia do ramy górniczej).
+    client.post("/mining/buy", json={"model": "rig6"}, headers=h)
+    ws, _ = _server(client, h, n=0)
+    _ai(client, h, "buy_cards", model="nx4090", qty=2, server=ws, **{"import": True})
+    _ai(client, h, "sell_server", server=ws)
+    mining.step(mining.IMPORT_ETA_MINUTES + 5)
+    v = client.get("/ai", headers=h).json()
+    assert sum(1 for c in v["storage_cards"] if c["model"] == "nx4090") == 2
+
+
+def test_market_and_serving_regressions(client):
+    acc, h = _player(client, "rynek2", usd="3000000")
+    _server(client, h, n=4, role="serve")                               # 96 GB do serwowania
+    with transaction() as db:
+        set_balance(db, production.households(db), "USD", D("10000000"), D("0"))
+    # Trzy modele po 35 mld parametrów (ok. 70 GB każdy) nie zmieszczą się naraz w 96 GB.
+    ids = [_deployed(acc["id"], score=85.0, params=3.5e10) for _ in range(3)]
+    mining.step(60.0)
+    models = {m["id"]: m for m in client.get("/ai", headers=h).json()["models"]}
+    served = [i for i in ids if models[i]["capacity_tokens_hour"] > 0]
+    assert len(served) == 1 and "naraz" in models[ids[2]]["serve_note"]
+    for i in ids:
+        _ai(client, h, "delete", model=i)
+    # Kopie: trzy identyczne modele prawie nie zwiększają udziału gracza.
+    one = _deployed(acc["id"], score=85.0)
+    mining.step(60.0)
+    single = sum(client.get("/ai", headers=h).json()["models"][0]["last_share"].values())
+    _deployed(acc["id"], score=85.0)
+    _deployed(acc["id"], score=85.0)
+    mining.step(60.0)
+    total = sum(sum(m.get("last_share", {}).values()) for m in client.get("/ai", headers=h).json()["models"] if m.get("deployed"))
+    assert total < single * 1.15
+    # Asystent ma pierwszeństwo przed tanim API, które zapycha serwery.
+    for m in client.get("/ai", headers=h).json()["models"]:
+        _ai(client, h, "delete", model=m["id"])
+    mid = _deployed(acc["id"], score=88.0, skills=dict(chat=0.0, code=0.0, business=8.0))
+    _ai(client, h, "deploy", model=mid, price=0.05)
+    _ai(client, h, "assist", model=mid)
+    with transaction() as db:
+        production.init_tables(db)
+        db.execute("INSERT INTO player_companies(owner_id, name, state, created_at) VALUES(?,?,?,?)",
+                   (acc["id"], "Firma", json.dumps({"network": {"nodes": [{"id": 1}]}, "employees": 5}), 0))
+    mining.step(60.0)
+    assert client.get("/ai", headers=h).json()["assist"]["coverage"] == 1.0
