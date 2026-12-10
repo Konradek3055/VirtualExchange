@@ -179,3 +179,57 @@ Wybór poziomu (świece 1000×1m, 101 KB): poziom 1 – 22,4 KB / 0,5 ms, 4 – 
 Porównanie z etapem 1: dane na gracza 119 → 23 KB/s (10 graczy), 87 → 16 KB/s (25), 41 → 7 KB/s (50), czyli
 ok. −81%. Czasy i CPU bez istotnej zmiany – kompresja kosztuje ok. 1,4 ms na dużą odpowiedź, a procesor zajmuje
 liczba zapytań (8 po każdym sygnale), czyli etap 3.
+
+## Etap 3 – planista odświeżania w aplikacji
+
+Serwer bez zmian (stary APK działa jak dotąd). Zmiany tylko w aplikacji: `data/RefreshPlanner.kt` (czysta logika,
+testy `RefreshPlannerTest`), `ui/Store.kt` (jedna pętla i blokada), `MainActivity.kt`, `data/Api.kt`.
+
+### Co pobierał każdy mechanizm
+
+| mechanizm | przed | po |
+|---|---|---|
+| sygnał z `/ws/market` | **każdy** (transakcja na dowolnym instrumencie, też czat): assets, orderbook, trades, candles 1000, stats, me, portfolio, orders | tylko zapamiętanie sygnału; czat ignorowany |
+| pętla co 5 s | **równolegle** z powyższym: to samo + leaderboard, sentiment, notifications, miniwykresy (co 30 s), moje transakcje | – (zastąpiona planistą) |
+| rynek oglądanego instrumentu | po każdym sygnale i co 5 s | po sygnale **dla tego instrumentu**, najwyżej raz na 1 s; bez sygnałów co 5 s |
+| lista aktywów, konto | po każdym sygnale i co 5 s | po dowolnym sygnale najwyżej co 3 s, inaczej co 5 s |
+| statystyki 24 h | po każdym sygnale | co 15 s |
+| ranking, nastroje | co 5 s | co 15 s |
+| powiadomienia | co 5 s | co 5 s |
+| miniwykresy | co 30 s | co 30 s |
+| ekrany po akcji gracza (`refreshAll`, `refreshAccount`, zmiana instrumentu) | równolegle z pętlami | pod tą samą blokadą – bez nakładania; pobrane części liczą się jako świeże |
+
+Nakładanie: jedna pętla + `Mutex` – dwa pobrania nigdy nie idą naraz. Sygnał, który przyjdzie w trakcie
+pobierania, nie ginie (planista liczy sygnały numerami i odhacza tylko te znane w chwili planowania – test
+`signalDuringFetchIsNotLost`). Zrealizowane zlecenie na innym instrumencie widać w koncie najpóźniej po ok. 3 s
+(dokładnie – kanał konta, etap 4). Tryb offline: lokalne boty wysyłają sygnał „*”, czyli odświeżenie oglądanego
+instrumentu najwyżej raz na 1 s.
+
+### Pomiar: ten sam serwer, dwa zachowania klienta (`clients.py --mode legacy` / `--mode v2`)
+
+„Świeżość rynku” – czas od sygnału transakcji na oglądanym instrumencie (AAPL, 70% wszystkich transakcji)
+do końca pobrania danych, które ją uwzględniają.
+
+Stara aplikacja (legacy):
+
+| graczy | zapytań/s | zapytań/s na gracza | świeżość rynku p50 / p95 ms | najwolniejsza grupa p95 ms | CPU śr / maks | RAM maks MB | uchwyty bazy maks / po | 5xx | błędy | zerwania WS | KB/s na gracza |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 94.7 | 9.5 | 439 / 620 | po sygnale: 122 | 61% / 118% | 100 | 35 / 0 | 0 | 0 | 0 | 23.6 |
+| 25 | 159.5 | 6.4 | 2290 / 3847 | po sygnale: 404 | 122% / 133% | 151 | 77 / 0 | 0 | 1 | 0 | 16.1 |
+| 50 | 145.1 | 2.9 | 3012 / 3491 | co 5 s: 929 | 122% / 139% | 176 | 92 / 0 | 0 | 0 | 0 | 6.9 |
+
+Nowa aplikacja (v2):
+
+| graczy | zapytań/s | zapytań/s na gracza | świeżość rynku p50 / p95 ms | najwolniejsza grupa p95 ms | CPU śr / maks | RAM maks MB | uchwyty bazy maks / po | 5xx | błędy | zerwania WS | KB/s na gracza |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 33.3 | 3.3 | 224 / 438 | co 15 s: 122 | 20% / 106% | 90 | 15 / 0 | 0 | 0 | 0 | 5.7 |
+| 25 | 85.4 | 3.4 | 478 / 828 | co 15 s: 372 | 49% / 131% | 119 | 35 / 0 | 0 | 0 | 0 | 7.1 |
+| 50 | 132.3 | 2.6 | 998 / 1776 | co 15 s: 830 | 82% / 138% | 146 | 98 / 1 | 0 | 0 | 0 | 5.0 |
+
+- Przy 10 graczach: zapytania na gracza 9,5 → 3,3/s, CPU 61% → 20%, dane 24 → 6 KB/s, świeżość p50 439 → 224 ms.
+- Przy 25 graczach serwer przestaje być nasycony (CPU 122% → 49%), świeżość p50 2,3 s → 0,48 s.
+- Przy 50 graczach (na 2 rdzeniach dzielonych z klientami) CPU 82% średnio, świeżość p50 1,0 s.
+- Ograniczenie zapytań nie pogorszyło aktualności wykresu – poprawiło ją, bo serwer nie jest zapchany.
+- Jeden „błąd sieci” w trybie legacy (25 graczy): `RemoteProtocolError` na `/assets` – serwer zamknął bezczynne
+  połączenie keep-alive w chwili jego ponownego użycia (serwer testowy miał domyślne 5 s; `start_server.ps1`
+  używa 30 s, a OkHttp w aplikacji takie zapytanie ponawia sam).

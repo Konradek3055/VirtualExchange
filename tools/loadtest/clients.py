@@ -9,7 +9,12 @@ Każdy klient zachowuje się jak dzisiejsza aplikacja (stan z commitu, na który
   - odświeżenie po sygnale: assets, orderbook, trades, candles 2000×1m, stats, me, portfolio, orders,
   - co 5 s pełne odświeżenie (rynek + konto + powiadomienia, me/trades i pozycje co 30 s),
   - co 30 s miniwykresy: candles 60×5m dla 32 instrumentów.
-Flaga --mode=v2 będzie później mierzyć nowe zachowanie aplikacji (po etapach 3–5).
+--mode v2 – zachowanie aplikacji od etapu 3 (planista odświeżania, te same progi co RefreshPlanner.kt):
+  rynek oglądanego instrumentu po sygnale dla niego najwyżej raz na 1 s (bez sygnałów co 5 s), lista aktywów
+  i konto po dowolnym sygnale najwyżej co 3 s (inaczej co 5 s), statystyki/ranking/nastroje co 15 s,
+  powiadomienia co 5 s, miniwykresy co 30 s; czat nie wywołuje odświeżania; jedno pobieranie naraz.
+W obu trybach mierzona jest „świeżość rynku”: czas od sygnału transakcji na oglądanym instrumencie do końca
+pobrania danych, które ją uwzględniają.
 
 Wynik: zapytania na sekundę, opóźnienia p50/p95/p99 na grupę, bajty przesłane siecią (po kompresji),
 kody 429/5xx, rozłączenia gniazd. --json zapisuje surowe podsumowanie.
@@ -40,6 +45,7 @@ class Stats:
         self.ws_messages = 0
         self.ws_drops = 0
         self.refreshes = 0
+        self.freshness: list[float] = []
 
     def pct(self, xs: list[float], p: float) -> float:
         if not xs:
@@ -67,13 +73,17 @@ async def client(i: int, url: str, key: str, symbols: list[str], symbol: str, st
     limits = httpx.Limits(max_connections=4, max_keepalive_connections=4)
     async with httpx.AsyncClient(base_url=url, timeout=30, limits=limits, headers={"Accept-Encoding": "gzip"}) as http:
 
+        pending = {"since": None}
+
         async def socket() -> None:
             while time.time() < stop:
                 try:
                     async with websockets.connect(ws_url, ping_interval=20, open_timeout=15) as ws:
                         while time.time() < stop:
-                            await asyncio.wait_for(ws.recv(), timeout=max(0.1, stop - time.time()))
+                            msg = await asyncio.wait_for(ws.recv(), timeout=max(0.1, stop - time.time()))
                             st.ws_messages += 1
+                            if signal_symbol(msg) in ("*", symbol) and pending["since"] is None:
+                                pending["since"] = time.perf_counter()
                             tick.set()
                 except asyncio.TimeoutError:
                     return
@@ -90,9 +100,12 @@ async def client(i: int, url: str, key: str, symbols: list[str], symbol: str, st
                     return
                 tick.clear()
                 st.refreshes += 1
+                covered, pending["since"] = pending["since"], None
                 for p in ["/assets", f"/orderbook/{symbol}", f"/trades/{symbol}", f"/candles/{symbol}?limit=2000&interval=1m",
                           "/stats", "/me", "/portfolio", "/orders"]:
                     await get(http, st, "po sygnale", p, key)
+                if covered is not None:
+                    st.freshness.append((time.perf_counter() - covered) * 1000)
 
         async def periodic() -> None:
             n = 0
@@ -112,6 +125,114 @@ async def client(i: int, url: str, key: str, symbols: list[str], symbol: str, st
         await asyncio.gather(socket(), live(), periodic())
 
 
+def signal_symbol(text) -> str | None:
+    """Jak signalSymbol() w aplikacji: update → instrument, czat → None, inne → "*"."""
+    try:
+        o = json.loads(text)
+    except Exception:
+        return "*"
+    if o.get("type") == "update":
+        return o.get("symbol") or "*"
+    return None if o.get("type") == "chat" else "*"
+
+
+# Progi jak w RefreshPlanner.kt (ms).
+MARKET_MIN, MARKET_MAX, SIGNAL_MIN, PERIOD, SLOW, SPARKS = 1000, 5000, 3000, 5000, 15000, 30000
+
+
+async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str, stop: float, st: Stats) -> None:
+    ws_url = url.replace("https://", "wss://").replace("http://", "ws://").rstrip("/") + "/ws/market"
+    limits = httpx.Limits(max_connections=4, max_keepalive_connections=4)
+    sig = {"market": 0, "any": 0, "since": None}
+    last = {}
+    handled = {"market": 0, "assets": 0, "account": 0}
+    trades_at = [0.0]
+
+    def since(part: str, now: float) -> float:
+        return (now - last[part]) * 1000 if part in last else 1e18
+
+    async with httpx.AsyncClient(base_url=url, timeout=30, limits=limits, headers={"Accept-Encoding": "gzip"}) as http:
+
+        async def socket() -> None:
+            while time.time() < stop:
+                try:
+                    async with websockets.connect(ws_url, ping_interval=20, open_timeout=15) as ws:
+                        while time.time() < stop:
+                            msg = await asyncio.wait_for(ws.recv(), timeout=max(0.1, stop - time.time()))
+                            st.ws_messages += 1
+                            target = signal_symbol(msg)
+                            if target is None:
+                                continue
+                            sig["any"] += 1
+                            if target in ("*", symbol):
+                                sig["market"] += 1
+                                if sig["since"] is None:
+                                    sig["since"] = time.perf_counter()
+                except asyncio.TimeoutError:
+                    return
+                except Exception:
+                    if time.time() < stop:
+                        st.ws_drops += 1
+                        await asyncio.sleep(2)
+
+        async def loop() -> None:
+            await asyncio.sleep(random.uniform(0, 0.25))
+            while time.time() < stop:
+                now = time.monotonic()
+                m_seq, a_seq = sig["market"], sig["any"]
+                due = set()
+                if since("market", now) >= MARKET_MAX or (m_seq > handled["market"] and since("market", now) >= MARKET_MIN):
+                    due.add("market")
+                if since("assets", now) >= PERIOD or (a_seq > handled["assets"] and since("assets", now) >= SIGNAL_MIN):
+                    due.add("assets")
+                if since("account", now) >= PERIOD or (a_seq > handled["account"] and since("account", now) >= SIGNAL_MIN):
+                    due.add("account")
+                for part, every in (("stats", SLOW), ("lists", SLOW), ("notifications", PERIOD), ("sparks", SPARKS)):
+                    if since(part, now) >= every:
+                        due.add(part)
+                if due:
+                    st.refreshes += 1
+                    covered = None
+                    if "market" in due:
+                        covered, sig["since"] = sig["since"], None
+                    if "assets" in due:
+                        await get(http, st, "lista aktywów", "/assets", key)
+                    if "market" in due:
+                        for p in [f"/orderbook/{symbol}", f"/trades/{symbol}", f"/candles/{symbol}?limit=2000&interval=1m"]:
+                            await get(http, st, "rynek", p, key)
+                        if covered is not None:
+                            st.freshness.append((time.perf_counter() - covered) * 1000)
+                    if "stats" in due:
+                        await get(http, st, "co 15 s", "/stats", key)
+                    if "lists" in due:
+                        for p in ["/leaderboard", "/market/sentiment"]:
+                            await get(http, st, "co 15 s", p, key)
+                    if "notifications" in due:
+                        await get(http, st, "konto", "/notifications", key)
+                    if "sparks" in due:
+                        for s in symbols[:32]:
+                            await get(http, st, "miniwykresy", f"/candles/{s}?limit=60&interval=5m", key)
+                    if "account" in due:
+                        for p in ["/me", "/portfolio", "/orders"]:
+                            await get(http, st, "konto", p, key)
+                        if time.monotonic() - trades_at[0] >= 30:
+                            trades_at[0] = time.monotonic()
+                            for p in ["/me/trades?limit=200", "/me/positions"]:
+                                await get(http, st, "konto", p, key)
+                    done_at = time.monotonic()
+                    for part in due:
+                        last[part] = done_at
+                    if "market" in due:
+                        handled["market"] = max(handled["market"], m_seq)
+                    if "assets" in due:
+                        handled["assets"] = max(handled["assets"], a_seq)
+                    if "account" in due:
+                        handled["account"] = max(handled["account"], a_seq)
+                await asyncio.sleep(0.25)
+
+        await asyncio.gather(socket(), loop())
+
+
 async def run(a) -> dict:
     keys = Path(a.keys).read_text(encoding="utf-8").split()
     if len(keys) < a.clients:
@@ -121,12 +242,15 @@ async def run(a) -> dict:
     st = Stats()
     t0 = time.time()
     stop = t0 + a.duration
-    await asyncio.gather(*(client(i, a.url, keys[i], symbols, a.symbol, stop, st) for i in range(a.clients)))
+    runner = client_v2 if a.mode == "v2" else client
+    await asyncio.gather(*(runner(i, a.url, keys[i], symbols, a.symbol, stop, st) for i in range(a.clients)))
     took = time.time() - t0
     summary = dict(clients=a.clients, duration_s=round(took, 1), requests=st.requests, rps=round(st.requests / took, 1),
                    wire_mb=round(st.bytes / 1e6, 2), wire_kbps_per_client=round(st.bytes / took / 1024 / a.clients, 1),
                    codes=dict(st.codes), errors=st.errors, error_kinds=dict(st.error_kinds), ws_messages=st.ws_messages, ws_drops=st.ws_drops,
-                   refreshes_after_signal=st.refreshes,
+                   refreshes_after_signal=st.refreshes, mode=a.mode,
+                   market_freshness_ms=dict(p50=round(st.pct(st.freshness, 50), 1), p95=round(st.pct(st.freshness, 95), 1),
+                                            n=len(st.freshness)),
                    latency_ms={g: dict(p50=round(st.pct(v, 50), 1), p95=round(st.pct(v, 95), 1), p99=round(st.pct(v, 99), 1),
                                        n=len(v)) for g, v in st.lat.items()})
     return summary
@@ -140,6 +264,8 @@ def main() -> None:
     ap.add_argument("--duration", type=int, default=60)
     ap.add_argument("--symbol", default="AAPL")
     ap.add_argument("--json", default="")
+    ap.add_argument("--mode", choices=["legacy", "v2"], default="legacy",
+                    help="legacy = aplikacja do etapu 2, v2 = aplikacja z planistą odświeżania (etap 3)")
     a = ap.parse_args()
     s = asyncio.run(run(a))
     print(json.dumps(s, ensure_ascii=False, indent=2))

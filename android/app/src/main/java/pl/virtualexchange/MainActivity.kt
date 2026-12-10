@@ -111,15 +111,11 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            store.refreshAll()
-            delay(5000)
-        }
-    }
+    // Jedna pętla odświeżania (planista decyduje co i kiedy), sygnały rynku tylko ją informują.
+    LaunchedEffect(Unit) { store.runRefreshLoop() }
     LaunchedEffect(store.selected) { Api.connect(store.selected) }
     LaunchedEffect(Unit) {
-        Api.ticks.collect { store.refreshLive() }
+        Api.ticks.collect { store.onSignal(it) }
     }
     DisposableEffect(Unit) { onDispose { Api.disconnect(); Api.pauseBots() } }
 

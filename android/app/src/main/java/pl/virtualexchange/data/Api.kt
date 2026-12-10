@@ -359,7 +359,11 @@ object Api {
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    if (webSocket === socket) ticks.tryEmit(symbol)
+                    if (webSocket !== socket) return
+                    // Instrument z komunikatu – aplikacja odświeża rynek tylko, gdy dotyczy oglądanego.
+                    // Czat nie zmienia rynku; nieznany komunikat (albo „connected” po ponownym połączeniu) = „*”.
+                    val target = signalSymbol(text) ?: return
+                    ticks.tryEmit(target)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {

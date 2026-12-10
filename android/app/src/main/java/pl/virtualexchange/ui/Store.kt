@@ -5,7 +5,11 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONObject
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import pl.virtualexchange.data.Api
+import pl.virtualexchange.data.RefreshPlanner
 import pl.virtualexchange.data.Candle
 import pl.virtualexchange.data.Level
 import pl.virtualexchange.data.objects
@@ -50,6 +54,7 @@ class Store {
             if (value == selectedState) return
             selectedState = value
             bids = emptyList(); asks = emptyList(); trades = emptyList(); candles = emptyList()
+            planner.force(RefreshPlanner.Part.MARKET)
         }
     /** Strona formularza ustawiana z ekranu instrumentu (Kup / Sprzedaj). */
     var tradeSide by mutableStateOf("buy")
@@ -58,7 +63,6 @@ class Store {
     var tool by mutableStateOf(DrawTool.NONE)
     var chartType by mutableStateOf(ChartType.CANDLES)
     val spark = mutableStateMapOf<String, List<Double>>()
-    private var sparkAt = 0L
     val drawings = mutableStateMapOf<String, List<Drawing>>()
     var status by mutableStateOf("Łączenie…")
     var userId by mutableStateOf(-1)
@@ -74,21 +78,43 @@ class Store {
     private var liveFailures = 0
     private val OFFLINE_MSG = "Brak połączenia z serwerem – dane mogą być nieaktualne, ponawiam w tle."
 
-    suspend fun refreshLive() {
-        // Rynek i konto odświeżane niezależnie: awaria arkusza zleceń nie może zamrozić salda.
-        val marketOk = try {
-            assets = Api.getArray("assets").objects()
-            refreshMarket()
-            if (Api.offline) {
-                bots = try { Api.getArray("bots").objects() } catch (_: Exception) { bots }
-            }
-            true
-        } catch (error: Exception) {
-            android.util.Log.w("VirtualExchange", "Odświeżanie rynku nie powiodło się", error)
-            false
+    /** Decyduje, co pobrać (zamiast osobnych pętli „po sygnale” i „co 5 s”, które dublowały zapytania). */
+    private val planner = RefreshPlanner()
+
+    /** Jedno pobieranie naraz: pętla, ekrany po akcji gracza i zmiana instrumentu nie nakładają się. */
+    private val refreshLock = Mutex()
+
+    /** Sygnał z gniazda rynku – tylko zapamiętanie (bez sieci); pobiera pętla [runRefreshLoop]. */
+    fun onSignal(symbol: String) = planner.onSignal(symbol, selected)
+
+    /** Jedyna pętla odświeżania w tle (uruchamiana raz w MainActivity). */
+    suspend fun runRefreshLoop() {
+        while (true) {
+            val plan = planner.plan()
+            if (plan.parts.isNotEmpty()) execute(plan)
+            delay(250)
         }
-        refreshAccount()
-        if (marketOk) {
+    }
+
+    private suspend fun execute(plan: RefreshPlanner.Plan) = refreshLock.withLock {
+        val p = plan.parts
+        var marketOk: Boolean? = null
+        if (RefreshPlanner.Part.ASSETS in p) marketOk = fetchAssets()
+        if (RefreshPlanner.Part.MARKET in p) marketOk = fetchMarket() && (marketOk ?: true)
+        if (RefreshPlanner.Part.STATS in p) fetchStats()
+        if (RefreshPlanner.Part.LISTS in p) fetchLists()
+        if (RefreshPlanner.Part.NOTIFICATIONS in p && !Api.offline && Api.loggedIn) fetchNotifications()
+        if (RefreshPlanner.Part.SPARKS in p) fetchSparks()
+        if (RefreshPlanner.Part.ACCOUNT in p) {
+            fetchAccount()
+            fetchTrades(force = false)
+        }
+        marketOk?.let(::connectionResult)
+        planner.done(plan)
+    }
+
+    private fun connectionResult(ok: Boolean) {
+        if (ok) {
             if (liveFailures >= 3 && message == OFFLINE_MSG) message = "Połączenie z serwerem wróciło."
             liveFailures = 0
         } else if (++liveFailures >= 3 && message != OFFLINE_MSG) {
@@ -96,7 +122,50 @@ class Store {
         }
     }
 
+    /** Wszystko teraz (po akcji gracza, zmianie serwera, „odśwież”). */
+    suspend fun refreshAll() = execute(planner.planAll())
+
+    /** Rynek wybranego instrumentu teraz (np. po zmianie instrumentu albo interwału). */
     suspend fun refreshMarket() {
+        execute(planner.planOnly(RefreshPlanner.Part.MARKET))
+    }
+
+    /** Konto teraz (np. po złożeniu zlecenia, zakupie w kopalni). */
+    suspend fun refreshAccount() {
+        execute(planner.planOnly(RefreshPlanner.Part.ACCOUNT))
+    }
+
+    suspend fun refreshNotifications() {
+        refreshLock.withLock { fetchNotifications() }
+    }
+
+    /**
+     * Historia moich transakcji i koszt pozycji. Nie przy każdym ticku rynku: po zmianie moich zleceń
+     * (nowe, wykonane, anulowane), na żądanie albo najwyżej co 30 s.
+     */
+    suspend fun refreshTrades(force: Boolean = false) {
+        refreshLock.withLock { fetchTrades(force) }
+    }
+
+    // ---- pobieranie (wołane tylko pod refreshLock) ----
+
+    private suspend fun fetchAssets(): Boolean = try {
+        assets = Api.getArray("assets").objects()
+        if (assets.none { it.optString("symbol") == selected } && assets.isNotEmpty()) {
+            selected = assets.first().optString("symbol")
+        }
+        if (Api.offline) {
+            bots = try { Api.getArray("bots").objects() } catch (_: Exception) { bots }
+        }
+        status = if (Api.offline) "OFFLINE · symulacja z botami" else "ONLINE · wspólny rynek"
+        true
+    } catch (error: Exception) {
+        status = "BŁĄD RYNKU: ${error.message}"
+        android.util.Log.w("VirtualExchange", "Odświeżanie listy aktywów nie powiodło się", error)
+        false
+    }
+
+    private suspend fun fetchMarket(): Boolean = try {
         val symbol = selected
         val iv = interval
         val book = Api.getObject("orderbook/$symbol")
@@ -107,23 +176,32 @@ class Store {
             continuous = true,
         )
         // Gracz zdążył przełączyć instrument lub interwał – nie pokazuj starych danych pod nową nazwą.
-        if (symbol != selected || iv != interval) return
-        bids = parseLevels(book.optJSONArray("bids"))
-        asks = parseLevels(book.optJSONArray("asks"))
-        trades = newTrades
-        candles = newCandles
-        stats = try {
-            Api.getObject("stats")
-        } catch (_: Exception) {
-            JSONObject()
+        if (symbol == selected && iv == interval) {
+            bids = parseLevels(book.optJSONArray("bids"))
+            asks = parseLevels(book.optJSONArray("asks"))
+            trades = newTrades
+            candles = newCandles
+        } else {
+            planner.force(RefreshPlanner.Part.MARKET)
         }
+        true
+    } catch (error: Exception) {
+        android.util.Log.w("VirtualExchange", "Odświeżanie rynku nie powiodło się", error)
+        false
+    }
+
+    private suspend fun fetchStats() {
+        stats = try { Api.getObject("stats") } catch (_: Exception) { stats }
+    }
+
+    private suspend fun fetchLists() {
+        // Online liczą się gracze (ranking); boty pokazujemy tylko w trybie offline.
+        leaderboard = if (Api.offline) emptyList() else try { Api.getArray("leaderboard").objects() } catch (_: Exception) { leaderboard }
+        sentiment = try { Api.getObject("market/sentiment") } catch (_: Exception) { sentiment }
     }
 
     /** Mini-wykresy na liście rynku. */
-    private suspend fun refreshSparks() {
-        val now = System.currentTimeMillis()
-        if (now - sparkAt < 30_000L) return
-        sparkAt = now
+    private suspend fun fetchSparks() {
         for (a in assets.take(32)) {
             val symbol = a.optString("symbol")
             try {
@@ -137,11 +215,7 @@ class Store {
         }
     }
 
-    /**
-     * Historia moich transakcji i koszt pozycji. Nie przy każdym ticku rynku: po zmianie moich zleceń
-     * (nowe, wykonane, anulowane), na żądanie albo najwyżej co 30 s.
-     */
-    suspend fun refreshTrades(force: Boolean = false) {
+    private suspend fun fetchTrades(force: Boolean) {
         val seen = orders.joinToString(",") { it.optString("id") + it.optString("status") + it.optString("remaining") }
         if (!force && seen == ordersSeen && System.currentTimeMillis() - tradesAt < 30_000) return
         ordersSeen = seen
@@ -151,7 +225,7 @@ class Store {
         positions = try { Api.getObject("me/positions", auth = true) } catch (_: Exception) { positions }
     }
 
-    suspend fun refreshAccount() {
+    private suspend fun fetchAccount() {
         try {
             val identity = Api.getObject("me", auth = true)
             userId = identity.optInt("id", -1)
@@ -166,28 +240,7 @@ class Store {
         }
     }
 
-    suspend fun refreshAll() {
-        try {
-            assets = Api.getArray("assets").objects()
-            if (assets.none { it.optString("symbol") == selected } && assets.isNotEmpty()) {
-                selected = assets.first().optString("symbol")
-            }
-            refreshMarket()
-            // Online liczą się gracze (ranking); boty pokazujemy tylko w trybie offline.
-            bots = if (Api.offline) try { Api.getArray("bots").objects() } catch (_: Exception) { emptyList() } else emptyList()
-            leaderboard = if (Api.offline) emptyList() else try { Api.getArray("leaderboard").objects() } catch (_: Exception) { emptyList() }
-            sentiment = try { Api.getObject("market/sentiment") } catch (_: Exception) { null }
-            if (!Api.offline && Api.loggedIn) refreshNotifications()
-            try { refreshSparks() } catch (_: Exception) {}
-            status = if (Api.offline) "OFFLINE · symulacja z botami" else "ONLINE · wspólny rynek"
-        } catch (error: Exception) {
-            status = "BŁĄD RYNKU: ${error.message}"
-        }
-        refreshAccount()
-        refreshTrades()
-    }
-
-    suspend fun refreshNotifications() {
+    private suspend fun fetchNotifications() {
         try {
             val n = Api.getObject("notifications", auth = true)
             notifications = n.optJSONArray("items").objects()
