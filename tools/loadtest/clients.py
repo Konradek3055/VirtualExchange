@@ -36,6 +36,7 @@ class Stats:
         self.bytes = 0
         self.requests = 0
         self.errors = 0
+        self.error_kinds: dict[str, int] = defaultdict(int)
         self.ws_messages = 0
         self.ws_drops = 0
         self.refreshes = 0
@@ -53,8 +54,9 @@ async def get(http: httpx.AsyncClient, st: Stats, group: str, path: str, key: st
         r = await http.get(path, headers={"X-API-Key": key})
         st.codes[r.status_code] += 1
         st.bytes += r.num_bytes_downloaded
-    except Exception:
+    except Exception as e:
         st.errors += 1
+        st.error_kinds[f"{type(e).__name__} {path.split('?')[0]}"] += 1
     st.requests += 1
     st.lat[group].append((time.perf_counter() - t) * 1000)
 
@@ -123,7 +125,7 @@ async def run(a) -> dict:
     took = time.time() - t0
     summary = dict(clients=a.clients, duration_s=round(took, 1), requests=st.requests, rps=round(st.requests / took, 1),
                    wire_mb=round(st.bytes / 1e6, 2), wire_kbps_per_client=round(st.bytes / took / 1024 / a.clients, 1),
-                   codes=dict(st.codes), errors=st.errors, ws_messages=st.ws_messages, ws_drops=st.ws_drops,
+                   codes=dict(st.codes), errors=st.errors, error_kinds=dict(st.error_kinds), ws_messages=st.ws_messages, ws_drops=st.ws_drops,
                    refreshes_after_signal=st.refreshes,
                    latency_ms={g: dict(p50=round(st.pct(v, 50), 1), p95=round(st.pct(v, 95), 1), p99=round(st.pct(v, 99), 1),
                                        n=len(v)) for g, v in st.lat.items()})

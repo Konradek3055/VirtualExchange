@@ -120,3 +120,62 @@ Po poprawce: 0–3 uchwyty, 110–179 MB pamięci, zero błędów 500. Test regr
   zatrzymanie i wznowienie uzupełniania.
 - Poprawiony błąd: `candles` zwracało mniej świec niż żądano (np. 861 zamiast 1000), bo zakładało ≤ 60 transakcji
   na minutę.
+
+### Pełny pomiar po naprawie wycieku (powtórzony, `sample.py --db` liczy uchwyty co sekundę)
+
+Wszystkie wartości z jednego przebiegu skryptu (10, 25, 50 graczy po 40 s, `VE_WS_PER_IP=1000`, limity zapytań wyłączone).
+„Uchwyty bazy maks / po” – najwięcej otwartych uchwytów do pliku bazy w trakcie i 2 s po teście (połączenia w użyciu,
+każde to plik bazy + plik WAL; liczba jest ograniczona pulą wątków, a po teście wraca do zera).
+
+| graczy | zapytań/s | po sygnale p50/p95/p99 ms | co 5 s p50/p95/p99 ms | miniwykresy p50/p95/p99 ms | CPU śr / maks | RAM maks MB | uchwyty bazy maks / po | HTTP 5xx | błędy sieci | zerwania WS | KB/s na gracza |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 86.0 | 33/130/171 | 8/65/113 | 6/23/58 | 55% / 108% | 99 | 32 / 0 | 0 | 0 | 0 | 118.7 |
+| 25 | 154.2 | 113/431/641 | 132/435/718 | 87/237/297 | 116% / 133% | 152 | 92 / 0 | 0 | 2 | 0 | 87.2 |
+| 50 | 153.2 | 378/906/1173 | 461/964/1335 | 409/637/765 | 114% / 133% | 173 | 106 / 0 | 0 | 1 | 0 | 40.8 |
+
+W logu serwera: 0 wyjątków. Błędy sieci (1–2) to wyjątki klienta testowego bez zapisanego typu – od etapu 2
+`clients.py` zapisuje typ każdego błędu (`error_kinds`); w etapie 2 nie wystąpiły.
+
+Uwaga do wycieku na komputerze gracza: przyczyna jest w kodzie (`with sqlite3.connect()` w Pythonie nie zamyka
+połączenia na żadnym systemie), ale jego skala na Windows i i7-13700F nie była mierzona – tylko tutaj.
+
+## Etap 2 – kompresja odpowiedzi (GZip)
+
+`GZipMiddleware`, poziom 5, od 1 KB, jako warstwa najbliższa aplikacji (pod limiterem i nagłówkami – inaczej
+kompresowałby też kilkubajtowe odpowiedzi, bo tamte warstwy przekazują odpowiedź strumieniowo). Działa tylko,
+gdy klient wysyła `Accept-Encoding: gzip` (OkHttp w aplikacji i Cloudflare robią to same) – stary APK dostaje
+skompresowane odpowiedzi bez zmian w kodzie aplikacji.
+
+Wybór poziomu (świece 1000×1m, 101 KB): poziom 1 – 22,4 KB / 0,5 ms, 4 – 19,7 KB / 0,8 ms, **5 – 18,4 KB / 1,4 ms**,
+6 – 18,1 KB / 1,7 ms, 9 (domyślny) – 17,6 KB / 5,1 ms.
+
+### Pojedyncze zapytania
+
+| grupa | zapytanie | status | mediana ms | p95 ms | KB | KB w sieci |
+|---|---|---|---|---|---|---|
+| po sygnale | `assets` | 200 | 5.0 | 5.4 | 2.6 | 0.5 |
+| po sygnale | `orderbook/AAPL` | 200 | 4.3 | 4.9 | 0.7 | 0.7 |
+| po sygnale | `trades/AAPL` | 200 | 5.8 | 6.7 | 16.3 | 1.4 |
+| po sygnale | `candles/AAPL?limit=2000&interval=1m` | 200 | 14.1 | 15.4 | 101.9 | 18.5 |
+| po sygnale | `stats` | 200 | 12.5 | 14.8 | 2.0 | 0.6 |
+| po sygnale | `me` | 200 | 5.2 | 5.6 | 0.1 | 0.1 |
+| po sygnale | `portfolio` | 200 | 5.9 | 6.5 | 0.1 | 0.1 |
+| po sygnale | `orders` | 200 | 6.1 | 6.6 | 0.0 | 0.0 |
+| co 5 s | `market/sentiment` | 200 | 9.1 | 9.9 | 0.2 | 0.2 |
+| co 5 s | `notifications` | 200 | 6.8 | 8.0 | 0.2 | 0.2 |
+| co 5 s | `me/trades?limit=200` | 200 | 6.4 | 7.7 | 0.0 | 0.0 |
+| co 5 s | `me/positions` | 200 | 6.4 | 7.9 | 0.0 | 0.0 |
+| miniwykresy | 18 × `candles/*?limit=60&interval=5m` | – | 105.7 (suma) | – | – | 21.8 |
+| **razem po sygnale** | 8 zapytań | – | **58.9** | – | **123.7** | **21.8** |
+
+### Symulowani gracze (ten sam skrypt co pomiar po etapie 1)
+
+| graczy | zapytań/s | po sygnale p50/p95/p99 ms | co 5 s p50/p95/p99 ms | miniwykresy p50/p95/p99 ms | CPU śr / maks | RAM maks MB | uchwyty bazy maks / po | HTTP 5xx | błędy sieci | zerwania WS | KB/s na gracza |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 92.6 | 35/122/158 | 9/65/113 | 6/16/59 | 62% / 109% | 101 | 32 / 0 | 0 | 0 | 0 | 22.9 |
+| 25 | 156.6 | 133/408/566 | 131/356/518 | 183/365/427 | 121% / 133% | 151 | 71 / 0 | 0 | 0 | 0 | 15.7 |
+| 50 | 146.7 | 432/882/1230 | 536/986/1327 | 483/671/716 | 118% / 136% | 177 | 95 / 0 | 0 | 0 | 0 | 7.0 |
+
+Porównanie z etapem 1: dane na gracza 119 → 23 KB/s (10 graczy), 87 → 16 KB/s (25), 41 → 7 KB/s (50), czyli
+ok. −81%. Czasy i CPU bez istotnej zmiany – kompresja kosztuje ok. 1,4 ms na dużą odpowiedź, a procesor zajmuje
+liczba zapytań (8 po każdym sygnale), czyli etap 3.

@@ -61,14 +61,14 @@ def main() -> None:
     rows = []
 
     def measure(path: str, group: str) -> tuple[float, float, int]:
-        times, size, status = [], 0, 0
+        times, size, wire, status = [], 0, 0, 0
         for _ in range(a.repeat):
             t = time.perf_counter()
-            r = c.get("/" + path, headers=h)
+            r = c.get("/" + path, headers={**h, "Accept-Encoding": "gzip"})     # jak aplikacja (OkHttp)
             times.append((time.perf_counter() - t) * 1000)
-            size, status = len(r.content), r.status_code
-        rows.append((group, path, status, statistics.median(times), pct(times, 95), size))
-        return statistics.median(times), pct(times, 95), size
+            size, wire, status = len(r.content), r.num_bytes_downloaded, r.status_code
+        rows.append((group, path, status, statistics.median(times), pct(times, 95), size, wire))
+        return statistics.median(times), pct(times, 95), wire
 
     for p in live:
         measure(p, "po sygnale")
@@ -81,13 +81,14 @@ def main() -> None:
         spark_b += b
     live_ms = sum(r[3] for r in rows if r[0] == "po sygnale")
     live_kb = sum(r[5] for r in rows if r[0] == "po sygnale") / 1024
-    out = ["| grupa | zapytanie | status | mediana ms | p95 ms | KB |", "|---|---|---|---|---|---|"]
-    for g, p, st, med, p95, size in rows:
+    live_wire = sum(r[6] for r in rows if r[0] == "po sygnale") / 1024
+    out = ["| grupa | zapytanie | status | mediana ms | p95 ms | KB | KB w sieci |", "|---|---|---|---|---|---|---|"]
+    for g, p, st, med, p95, size, wire in rows:
         if g == "miniwykresy":
             continue
-        out.append(f"| {g} | `{p}` | {st} | {med:.1f} | {p95:.1f} | {size / 1024:.1f} |")
-    out.append(f"| miniwykresy | {len(syms)} × `candles/*?limit=60&interval=5m` | – | {spark_t:.1f} (suma) | – | {spark_b / 1024:.1f} |")
-    out.append(f"| **razem po sygnale** | 8 zapytań | – | **{live_ms:.1f}** | – | **{live_kb:.1f}** |")
+        out.append(f"| {g} | `{p}` | {st} | {med:.1f} | {p95:.1f} | {size / 1024:.1f} | {wire / 1024:.1f} |")
+    out.append(f"| miniwykresy | {len(syms)} × `candles/*?limit=60&interval=5m` | – | {spark_t:.1f} (suma) | – | – | {spark_b / 1024:.1f} |")
+    out.append(f"| **razem po sygnale** | 8 zapytań | – | **{live_ms:.1f}** | – | **{live_kb:.1f}** | **{live_wire:.1f}** |")
     text = "\n".join(out)
     print(text)
     if a.out:

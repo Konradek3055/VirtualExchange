@@ -15,6 +15,7 @@ from . import mining
 from . import social
 from fastapi import Request, Path
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
 import threading
@@ -82,6 +83,13 @@ app = FastAPI(title="VirtualExchange API",version="1.1",lifespan=lifespan,
               docs_url=None if _PROD else "/docs", redoc_url=None if _PROD else "/redoc",
               openapi_url=None if _PROD else "/openapi.json")
 app.include_router(economy_router)
+# Kompresja odpowiedzi – dodana PIERWSZA, więc jest warstwą najbliższą aplikacji. Musi być pod warstwami
+# @app.middleware (limiter, nagłówki): one przekazują odpowiedź strumieniowo i GZip nad nimi nie znałby rozmiaru,
+# kompresując nawet kilkubajtowe odpowiedzi. Klient wysyła Accept-Encoding: gzip (OkHttp w aplikacji i Cloudflare
+# robią to same) – bez tego nagłówka odpowiedź idzie bez zmian. Poziom 5: świece 1000×1m 101 KB → 18 KB w ok.
+# 1,4 ms (domyślny poziom 9: 17,6 KB w 5 ms). Odpowiedzi < 1 KB (m.in. logowanie z kluczem API) bez kompresji.
+# WebSockety nie przechodzą przez tę warstwę.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 if not _PROD:
     app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["*"],allow_headers=["*"])
 sockets = {}
@@ -114,6 +122,7 @@ async def security_headers(request: Request, call_next):
     for k, v in _SECURITY_HEADERS.items():
         response.headers.setdefault(k, v)
     return response
+
 
 _seen: dict[int, float] = {}
 

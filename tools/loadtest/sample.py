@@ -33,20 +33,34 @@ def main() -> None:
     ap.add_argument("--duration", type=int, default=60)
     ap.add_argument("--interval", type=float, default=1.0)
     ap.add_argument("--out", default="")
+    ap.add_argument("--db", default="", help="plik bazy serwera – liczy otwarte uchwyty do niego (wyciek połączeń)")
     a = ap.parse_args()
     proc = psutil.Process(a.pid or find_pid(a.port))
     proc.cpu_percent(None)
     net0 = psutil.net_io_counters()
-    cpu, rss, t0 = [], [], time.time()
+    cpu, rss, handles, t0 = [], [], [], time.time()
+    db = str(Path(a.db).resolve()) if a.db else ""
+
+    def db_handles() -> int:
+        try:
+            return sum(1 for f in proc.open_files() if f.path.startswith(db))
+        except psutil.Error:
+            return -1
+
     while time.time() - t0 < a.duration:
         time.sleep(a.interval)
         cpu.append(proc.cpu_percent(None))          # 100% = jeden rdzeń w pełni zajęty
         rss.append(proc.memory_info().rss / 1e6)
+        if db:
+            handles.append(db_handles())
     net1 = psutil.net_io_counters()
     took = time.time() - t0
     s = dict(pid=proc.pid, seconds=round(took, 1), cpu_pct_mean=round(statistics.mean(cpu), 1), cpu_pct_max=round(max(cpu), 1),
              rss_mb_max=round(max(rss), 1), net_sent_mbit_s=round((net1.bytes_sent - net0.bytes_sent) * 8 / took / 1e6, 2),
              cores=psutil.cpu_count())
+    if db:
+        time.sleep(2)
+        s.update(db_handles_max=max(handles) if handles else None, db_handles_after=db_handles())
     print(json.dumps(s, ensure_ascii=False, indent=2))
     if a.out:
         Path(a.out).write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
