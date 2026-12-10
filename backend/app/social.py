@@ -45,6 +45,7 @@ CHANGELOG = [
         "Interfejs po polsku i po angielsku (Ustawienia → Język / Language)",
         "Handel: ochrona ceny zleceń rynkowych, wartość w USD, szacowana średnia cena, średnia cena zakupu i wynik pozycji",
         "Handel z wykresu: przyciski z cenami kupna i sprzedaży, panel zlecenia pod wykresem, linie zleceń i pozycji na wykresie",
+        "Wersja serwera na Oracle Cloud: HTTPS, usługa systemowa, tryb produkcyjny, kopie zapasowe; ostrzeżenie przed http:// do internetu",
     ]},
 ]
 DEFAULT_SETTINGS = {
@@ -339,6 +340,9 @@ class RateLimiter:
 
 
 def rate_limit_enabled() -> bool:
+    # Serwer publiczny zawsze ma limity (ochrona przed zgadywaniem haseł i zalewaniem zapytaniami).
+    if os.environ.get("VE_ENV", "").strip().lower() == "production":
+        return True
     explicit = os.environ.get("VE_RATE_LIMIT_ENABLED")
     if explicit is not None:
         return explicit == "1"

@@ -1084,7 +1084,11 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
             }, shape = RoundedCornerShape(6.dp)) { Text("Zacznij symulację od nowa") }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvInput("Adres serwera", url, { url = it }, placeholder = "np. 192.168.1.20:8000")
+                TvInput("Adres serwera", url, { url = it }, placeholder = "np. 192.168.1.20:8000 albo https://gra.domena.pl")
+                if (pl.virtualexchange.data.insecureRemote(url)) {
+                    Text("Połączenie bez szyfrowania: hasło i klucz idą jawnym tekstem. Do serwera w internecie użyj adresu https://.",
+                        color = Tv.Down, fontSize = 12.sp, lineHeight = 15.sp)
+                }
                 if (Api.loggedIn) {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Tv.Card).padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically) {

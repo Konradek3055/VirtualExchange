@@ -222,8 +222,11 @@ def cancel_order(account_id, order_id):
         return {"ok":True,"symbol":order["symbol"]}
 
 def demo_enabled():
-    """Konto demo ze znanym kluczem tylko na żądanie (VE_DEMO_ACCOUNT=1) – na publicznym serwerze to dziura."""
+    """Konto demo ze znanym kluczem tylko na żądanie (VE_DEMO_ACCOUNT=1) – na publicznym serwerze to dziura,
+    więc w trybie produkcyjnym (VE_ENV=production) jest zawsze wyłączone."""
     import os
+    if os.environ.get("VE_ENV", "").strip().lower() == "production":
+        return False
     return os.environ.get("VE_DEMO_ACCOUNT") == "1"
 
 def seed():

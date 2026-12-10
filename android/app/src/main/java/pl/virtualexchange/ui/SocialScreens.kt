@@ -75,6 +75,7 @@ private val LOCAL_CHANGELOG = listOf(
         "Interfejs po polsku i po angielsku (Ustawienia → Język / Language)",
         "Handel: ochrona ceny zleceń rynkowych, wartość w USD, szacowana średnia cena, średnia cena zakupu i wynik pozycji",
         "Handel z wykresu: przyciski z cenami kupna i sprzedaży, panel zlecenia pod wykresem, linie zleceń i pozycji na wykresie",
+        "Wersja serwera na Oracle Cloud: HTTPS, usługa systemowa, tryb produkcyjny, kopie zapasowe; ostrzeżenie przed http:// do internetu",
         "Kopalnia online pokazuje tylko dane z serwera – bez szacunków telefonu",
     ),
     "0.8" to listOf(

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Polecenia administracyjne serwera VirtualExchange (jako użytkownik usługi, z jej ustawieniami):
+#   sudo ve-manage role <nazwa> owner|admin|developer|player
+#   sudo ve-manage password <nazwa>
+#   sudo ve-manage list
+set -euo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "Uruchom przez sudo: sudo ve-manage $*" >&2; exit 1; }
+exec runuser -u virtualexchange -- bash -c \
+    'set -a; . /etc/virtualexchange.env; set +a; cd /opt/virtualexchange/backend && exec /opt/virtualexchange/venv/bin/python -m app.manage "$@"' \
+    ve-manage "$@"

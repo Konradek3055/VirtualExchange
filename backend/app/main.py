@@ -15,6 +15,7 @@ from fastapi import Request, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
+import os
 import logging
 import json
 from contextlib import asynccontextmanager
@@ -45,11 +46,38 @@ async def lifespan(app: FastAPI):
         for task in tasks:
             task.cancel()
 
-app = FastAPI(title="VirtualExchange API",version="1.1",lifespan=lifespan)
+def is_production() -> bool:
+    """Serwer publiczny (np. Oracle Cloud za Caddy z HTTPS): VE_ENV=production."""
+    return os.environ.get("VE_ENV", "").strip().lower() == "production"
+
+# W produkcji bez publicznej dokumentacji API (mapa wszystkich tras) i bez CORS: aplikacja na Androida
+# i panel administratora (ta sama domena) go nie potrzebują, a obce strony nie powinny wołać API.
+_PROD = is_production()
+app = FastAPI(title="VirtualExchange API",version="1.1",lifespan=lifespan,
+              docs_url=None if _PROD else "/docs", redoc_url=None if _PROD else "/redoc",
+              openapi_url=None if _PROD else "/openapi.json")
 app.include_router(economy_router)
-app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["*"],allow_headers=["*"])
+if not _PROD:
+    app.add_middleware(CORSMiddleware,allow_origins=["*"],allow_methods=["*"],allow_headers=["*"])
 sockets = {}
 log = logging.getLogger("virtualexchange.api")
+
+_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cache-Control": "no-store",
+}
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Nagłówki bezpieczeństwa dla każdej odpowiedzi (panel administratora nie da się osadzić w ramce,
+    dane konta nie trafiają do pamięci podręcznej pośredników)."""
+    response = await call_next(request)
+    for k, v in _SECURITY_HEADERS.items():
+        response.headers.setdefault(k, v)
+    return response
 
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):

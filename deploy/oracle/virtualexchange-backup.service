@@ -1,0 +1,16 @@
+[Unit]
+Description=VirtualExchange – kopia zapasowa bazy
+
+[Service]
+Type=oneshot
+User=virtualexchange
+Group=virtualexchange
+WorkingDirectory=/opt/virtualexchange/backend
+EnvironmentFile=/etc/virtualexchange.env
+ExecStart=/opt/virtualexchange/venv/bin/python -m app.backup /var/backups/virtualexchange --keep 14
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/virtualexchange /var/backups/virtualexchange
+UMask=0077

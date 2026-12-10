@@ -53,6 +53,20 @@ produkcji i wprowadzają spółki na giełdę. Wszystkie pieniądze są wirtualn
 - Wprowadzenie z muzyką i dźwięk startu (do wyłączenia w Ustawieniach).
 - Tryb offline: cała giełda, boty, kopalnia i firmy działają na telefonie bez serwera.
 
+## Dwie wersje serwera
+
+Obie uruchamiają ten sam kod gry, a różnią się sposobem uruchomienia i ustawieniami:
+
+| | Lokalna (Windows) | Serwerowa (Oracle Cloud) |
+|---|---|---|
+| Start | `start_server.ps1` | `deploy/oracle/install.sh` (usługa systemd) |
+| Dostęp | sieć domowa albo Tailscale, `http://` | internet, `https://` (Caddy, Let's Encrypt) |
+| Tryb | rozwojowy: `/docs`, konto demo na żądanie | produkcyjny (`VE_ENV=production`): bez `/docs` i CORS, zawsze limity |
+| Kopie bazy | ręcznie | codziennie, 14 ostatnich |
+| Aktualizacja | `git pull` i ponowne uruchomienie | `sudo deploy/oracle/update.sh` |
+
+Instrukcja dla Oracle krok po kroku: [`deploy/oracle/README.md`](deploy/oracle/README.md). Bazę z Windowsa przenosi się jednym poleceniem (`restore.sh`).
+
 ## Szybki start: serwer na Windows
 
 ```powershell
@@ -101,6 +115,7 @@ Tylko właściciel nadaje role administratora i developera, wymusza reset hasła
 | `VE_DB_PATH` | ścieżka bazy SQLite |
 | `VE_RATE_LIMIT_ENABLED`, `VE_RATE_LIMIT` | limit zapytań na klucz |
 | `VE_DEMO_ACCOUNT=1` | konto demo ze znanym kluczem, tylko do testów lokalnych |
+| `VE_ENV=production` | tryb serwera publicznego (wersja na Oracle) |
 
 ## Aplikacja Android
 
@@ -152,7 +167,7 @@ Skrypt wypisze teksty bez tłumaczenia. Treści graczy (czat, nazwy) nie są tł
 ## Znane ograniczenia
 
 - Serwer używa SQLite; to wystarcza dla jednej instancji i kilkudziesięciu graczy.
-- Android ma włączony nieszyfrowany HTTP dla wygody w sieci lokalnej. Do grania przez internet użyj VPN (np. Tailscale) albo serwera z HTTPS.
+- Android pozwala na nieszyfrowany HTTP dla wygody w sieci lokalnej i ostrzega, gdy taki adres prowadzi do internetu. Do grania przez internet użyj wersji na Oracle (HTTPS) albo Tailscale.
 - Projekt jest rozwijany w kierunku wersji 1.0 i nie jest prawdziwą giełdą: nie ma prawdziwych pieniędzy, płatności ani brokera.
 
 Szczegółowa lista wymagań i statusów: `docs/CHECKLISTA.md`.
