@@ -15,3 +15,5 @@ data/loadtest*
 *loadtest_keys*.txt
 /backups/
 backend/przed-przywroceniem/
+/tunnel.json
+backend/logs/

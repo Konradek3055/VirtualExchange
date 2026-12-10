@@ -73,11 +73,64 @@ try {
     Write-Host "  (Nie udało się wyłączyć QuickEdit/uśpienia: $($_.Exception.Message))" -ForegroundColor DarkGray
 }
 
-# Serwer działa niezależnie od telefonu. Gdyby proces padł, uruchamiamy go ponownie (Ctrl+C kończy na dobre).
-while ($true) {
-    & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 65536 --timeout-keep-alive 30
-    $code = $LASTEXITCODE
-    if ($code -eq 0) { break }
-    Write-Host "[VirtualExchange] Serwer zatrzymał się (kod $code) – restart za 3 s. Ctrl+C, aby zakończyć." -ForegroundColor Red
-    Start-Sleep -Seconds 3
+# Dostęp z internetu przez Cloudflare Tunnel – gdy skonfigurowany (cloudflare_tunnel.bat zapisuje tunnel.json).
+$tunnelProc = $null
+$tunnelFile = Join-Path $PSScriptRoot "tunnel.json"
+if (Test-Path $tunnelFile) {
+    $tcfg = Get-Content $tunnelFile -Raw | ConvertFrom-Json
+    $cf = (Get-Command cloudflared -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if (-not $cf) {
+        foreach ($c in @((Join-Path $env:LOCALAPPDATA "VirtualExchange\cloudflared.exe"),
+                         (Join-Path ${env:ProgramFiles(x86)} "cloudflared\cloudflared.exe"),
+                         (Join-Path $env:ProgramFiles "cloudflared\cloudflared.exe"))) {
+            if ($c -and (Test-Path $c)) { $cf = $c; break }
+        }
+    }
+    if (-not $cf) {
+        Write-Host "  Tunel: nie znaleziono cloudflared – uruchom cloudflare_tunnel.bat. Serwer działa tylko w sieci lokalnej." -ForegroundColor Red
+    } else {
+        # Serwer publiczny: bez konta demo i dokumentacji API, limity zawsze; adres gracza z nagłówka Cloudflare.
+        $env:VE_ENV = "production"
+        $env:VE_PROXY = "cloudflare"
+        $logDir = Join-Path $PSScriptRoot "backend\logs"
+        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+        $cfLog = Join-Path $logDir "cloudflared.log"
+        $cfErr = Join-Path $logDir "cloudflared-console.log"
+        Remove-Item $cfLog, $cfErr -ErrorAction SilentlyContinue
+        $port = if ($tcfg.port) { $tcfg.port } else { 8000 }
+        if ($tcfg.mode -eq "domain") {
+            $cfArgs = "tunnel --no-autoupdate --logfile `"$cfLog`" --config `"$($tcfg.config)`" run"
+        } else {
+            $cfArgs = "tunnel --no-autoupdate --logfile `"$cfLog`" --url http://127.0.0.1:$port"
+        }
+        $tunnelProc = Start-Process -FilePath $cf -ArgumentList $cfArgs -WindowStyle Hidden -PassThru -RedirectStandardError $cfErr
+        if ($tcfg.mode -eq "domain") {
+            Write-Host "  Internet (tunel) : https://$($tcfg.hostname)/" -ForegroundColor Green
+        } else {
+            $url = $null
+            for ($i = 0; $i -lt 30 -and -not $url; $i++) {
+                Start-Sleep -Seconds 1
+                $hit = Select-String -Path $cfLog, $cfErr -Pattern "https://[a-z0-9-]+\.trycloudflare\.com" -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($hit) { $url = $hit.Matches[0].Value }
+            }
+            if ($url) { Write-Host "  Internet (tunel) : $url/  (adres tymczasowy – zmieni się po restarcie)" -ForegroundColor Green }
+            else { Write-Host "  Tunel: adres jeszcze się nie pojawił – sprawdź $cfLog" -ForegroundColor Yellow }
+        }
+        Write-Host ""
+    }
 }
+
+# Serwer działa niezależnie od telefonu. Gdyby proces padł, uruchamiamy go ponownie (Ctrl+C kończy na dobre).
+try {
+    while ($true) {
+        & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 65536 --timeout-keep-alive 30
+        $code = $LASTEXITCODE
+        if ($code -eq 0) { break }
+        Write-Host "[VirtualExchange] Serwer zatrzymał się (kod $code) – restart za 3 s. Ctrl+C, aby zakończyć." -ForegroundColor Red
+        Start-Sleep -Seconds 3
+    }
+} finally {
+    # Tunel bez serwera tylko pokazywałby graczom błąd 502 – kończymy go razem z serwerem.
+    if ($tunnelProc -and -not $tunnelProc.HasExited) { Stop-Process -Id $tunnelProc.Id -Force -ErrorAction SilentlyContinue }
+}
+

@@ -93,6 +93,26 @@ Podczas pracy wyłącza tryb QuickEdit konsoli (kliknięcie w okno wstrzymywało
 
 Serwer działa niezależnie od aplikacji: rynek, kopalnia i firmy idą dalej, także gdy nikt nie jest zalogowany.
 
+### Gra przez internet (Cloudflare Tunnel)
+
+Działa za CGNAT operatora, bez otwierania portów w routerze i bez uprawnień administratora:
+
+```powershell
+.\cloudflare_tunnel.bat
+```
+
+1. **Stały adres z własną domeną (zalecane).** Potrzebna domena dodana do darmowego konta Cloudflare.
+   Skrypt instaluje `cloudflared` (winget albo oficjalne wydanie Cloudflare ze sprawdzeniem podpisu), otwiera
+   logowanie do Cloudflare w przeglądarce, tworzy tunel `virtualexchange`, kieruje na niego wybraną subdomenę
+   (np. `gra.twojadomena.pl`) i zapisuje konfigurację.
+2. **Szybki adres tymczasowy** `*.trycloudflare.com` – bez konta i domeny, do testów. Adres zmienia się przy każdym
+   uruchomieniu, Cloudflare nie daje gwarancji działania i ogranicza go do 200 równoczesnych zapytań.
+
+Potem wystarczy `start_server.bat`: uruchamia tunel razem z serwerem (i zamyka go razem z nim), pokazuje publiczny
+adres i włącza tryb serwera publicznego (`VE_ENV=production`, `VE_PROXY=cloudflare`). Gracze wpisują w aplikacji
+`https://<adres>/`. Stan: `cloudflare_tunnel.ps1 -Mode status`, wyłączenie: `cloudflare_tunnel.ps1 -Mode off`.
+Komputer z serwerem musi być włączony; logi tunelu: `backend\logs\cloudflared.log`.
+
 ### Kopie zapasowe
 
 Serwer sam robi kopię bazy co 6 h i trzyma 14 ostatnich (3,5 dnia) – domyślnie w folderze `backups` obok skryptu.
@@ -142,7 +162,7 @@ Tylko właściciel nadaje role administratora i developera, wymusza reset hasła
 | `VE_WS_PER_IP`, `VE_WS_TOTAL` | limit WebSocketów z jednego adresu / łącznie, domyślnie 50 / 2000 |
 | `VE_WS_PENDING_PER_IP`, `VE_WS_PENDING_TOTAL` | gniazda `/ws/v2` czekające na logowanie (najwyżej 5 s) z jednego adresu / łącznie, domyślnie 20 / 200 |
 | `VE_DEMO_ACCOUNT=1` | konto demo ze znanym kluczem, tylko do testów lokalnych |
-| `VE_ENV=production` | tryb serwera publicznego (wersja na Oracle) |
+| `VE_ENV=production` | tryb serwera publicznego: bez konta demo i dokumentacji API, limity zapytań zawsze (ustawia go `start_server` przy tunelu) |
 | `VE_BACKUP_DIR`, `VE_BACKUP_HOURS`, `VE_BACKUP_KEEP` | kopie bazy robione przez serwer: folder, co ile godzin (domyślnie 6), ile ostatnich zostawić (14) |
 | `VE_PROXY=cloudflare` | serwer za tunelem Cloudflare: prawdziwy adres gracza z nagłówka `CF-Connecting-IP` (tylko od lokalnego `cloudflared`) – bez tego wszyscy gracze mają jeden adres i wspólne limity |
 
