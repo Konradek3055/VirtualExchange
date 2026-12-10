@@ -1,6 +1,7 @@
 
 import os
 import sqlite3
+import time
 from pathlib import Path
 from contextlib import contextmanager
 
@@ -124,10 +125,41 @@ def init_db():
         init_social(db)
         db.commit()
 
+# Pomiar czekania na blokadę zapisu (VE_PROFILE_DB=1): ile transakcji, łączny i najdłuższy czas czekania na
+# BEGIN IMMEDIATE oraz najdłuższe trzymanie blokady. Bez zmiennej – brak jakiegokolwiek narzutu.
+LOCK_STATS = {"count": 0, "wait_total_ms": 0.0, "wait_max_ms": 0.0, "slow_waits": 0, "hold_max_ms": 0.0}
+
+
+def _profiling() -> bool:
+    return os.environ.get("VE_PROFILE_DB") == "1"
+
+
+def lock_stats_reset() -> dict:
+    """Zwraca zebrane liczniki i zeruje je (do okresowego logu)."""
+    out = dict(LOCK_STATS)
+    LOCK_STATS.update(count=0, wait_total_ms=0.0, wait_max_ms=0.0, slow_waits=0, hold_max_ms=0.0)
+    return out
+
+
 @contextmanager
 def transaction():
     db = connect()
     try:
+        if _profiling():
+            t0 = time.perf_counter()
+            db.execute("BEGIN IMMEDIATE")
+            waited = (time.perf_counter() - t0) * 1000
+            LOCK_STATS["count"] += 1
+            LOCK_STATS["wait_total_ms"] += waited
+            LOCK_STATS["wait_max_ms"] = max(LOCK_STATS["wait_max_ms"], waited)
+            LOCK_STATS["slow_waits"] += waited > 100
+            t1 = time.perf_counter()
+            try:
+                yield db
+                db.commit()
+            finally:
+                LOCK_STATS["hold_max_ms"] = max(LOCK_STATS["hold_max_ms"], (time.perf_counter() - t1) * 1000)
+            return
         db.execute("BEGIN IMMEDIATE")
         yield db
         db.commit()

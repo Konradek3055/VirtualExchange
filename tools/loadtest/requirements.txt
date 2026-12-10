@@ -1,0 +1,4 @@
+# Narzędzia testów wydajności (poza zależnościami serwera z backend/requirements.txt)
+httpx>=0.27,<1
+websockets>=12
+psutil>=5.9

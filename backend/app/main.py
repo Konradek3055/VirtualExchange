@@ -42,11 +42,23 @@ async def lifespan(app: FastAPI):
     if market_bots.bots_enabled():
         await asyncio.to_thread(market_bots.seed_bots_and_history)
         tasks.append(asyncio.create_task(market_bots.run_loop(market_bots.bot_interval_seconds(), notify_many)))
+    if os.environ.get("VE_PROFILE_DB") == "1":
+        tasks.append(asyncio.create_task(_log_lock_stats()))
     try:
         yield
     finally:
         for task in tasks:
             task.cancel()
+
+async def _log_lock_stats(every: float = 60.0) -> None:
+    """Co minutę w logu: ile transakcji zapisu, ile czekały na blokadę SQLite i jak długo najdłużej ją trzymały."""
+    from .db import lock_stats_reset
+    while True:
+        await asyncio.sleep(every)
+        s = lock_stats_reset()
+        if s["count"]:
+            log.warning("SQLite: %d transakcji zapisu, czekanie śr. %.1f ms, maks. %.1f ms, >100 ms: %d, najdłuższe trzymanie %.1f ms",
+                        s["count"], s["wait_total_ms"] / s["count"], s["wait_max_ms"], s["slow_waits"], s["hold_max_ms"])
 
 def is_production() -> bool:
     """Serwer publiczny (np. Oracle Cloud za Caddy z HTTPS): VE_ENV=production."""
