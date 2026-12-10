@@ -16,7 +16,7 @@ from . import social
 from . import ws_hub
 from . import backup
 from fastapi import Request, Path, Query
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from starlette.concurrency import run_in_threadpool
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
@@ -748,6 +748,10 @@ INTERVALS={"1m":60,"3m":180,"5m":300,"15m":900,"30m":1800,"1h":3600,"4h":14400,"
 SPARK_TTL = 10.0
 SPARK_MAX = 64
 _spark_cache: dict[tuple[str, str], tuple[float, list]] = {}
+# Gotowa odpowiedź dla całej listy (wszyscy gracze pytają o te same aktywa): bez ponownego składania JSON,
+# a po wygaśnięciu liczy ją jedno zapytanie – pozostałe czekają chwilę i dostają wynik (bez lawiny przeliczeń).
+_spark_body: dict[tuple[str, str], tuple[float, bytes]] = {}
+_spark_lock = threading.Lock()
 
 @app.get("/sparks")
 def sparks(symbols: str = Query(default="", max_length=4000)):
@@ -759,7 +763,23 @@ def sparks(symbols: str = Query(default="", max_length=4000)):
             wanted.append(sym)
     if len(wanted) > SPARK_MAX:
         raise HTTPException(400, f"Najwyżej {SPARK_MAX} instrumentów")
-    now, path = time.monotonic(), str(db_path())
+    path = str(db_path())
+    key = (path, ",".join(wanted))
+    hit = _spark_body.get(key)
+    if hit is not None and time.monotonic() - hit[0] < SPARK_TTL:
+        return Response(hit[1], media_type="application/json")
+    with _spark_lock:
+        hit = _spark_body.get(key)
+        if hit is not None and time.monotonic() - hit[0] < SPARK_TTL:
+            return Response(hit[1], media_type="application/json")
+        body = json.dumps(_spark_rows(wanted, path), separators=(",", ":")).encode()
+        if len(_spark_body) > 500:
+            _spark_body.clear()
+        _spark_body[key] = (time.monotonic(), body)
+    return Response(body, media_type="application/json")
+
+def _spark_rows(wanted: list[str], path: str) -> dict:
+    now = time.monotonic()
     out = {}
     for sym in wanted:
         hit = _spark_cache.get((path, sym))
@@ -776,7 +796,7 @@ def sparks(symbols: str = Query(default="", max_length=4000)):
             _spark_cache.clear()
         _spark_cache[(path, sym)] = (now, value)
         out[sym] = value
-    return JSONResponse(out)
+    return out
 
 @app.get("/candles/{symbol}")
 def candles(symbol:str,limit:int=100,interval:str="1m",since:int|None=None):

@@ -40,10 +40,56 @@ def tick_once(hours: Decimal = Decimal(1)) -> Optional[dict]:
     return None
 
 
+def _tick_in_worker() -> float:
+    """Wykonywane w osobnym procesie (patrz run_loop). Zwraca czas kroku w ms (cały krok to jedna transakcja)."""
+    import time
+    t0 = time.perf_counter()
+    tick_once()
+    return (time.perf_counter() - t0) * 1000
+
+
+def _record(ms: float) -> None:
+    """Czas transakcji z procesu gospodarki do statystyk blokad serwera (VE_PROFILE_DB=1)."""
+    from .. import db as dbmod
+    if dbmod._profiling() and ms > dbmod.LOCK_STATS["hold_max_ms"]:
+        dbmod.LOCK_STATS["hold_max_ms"], dbmod.LOCK_STATS["hold_where"] = ms, "gospodarka (osobny proces)"
+    if ms > 2000:
+        log.warning("Economy tick took %.0f ms", ms)
+
+
+def _new_pool():
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+    # spawn tak samo na Windowsie i Linuksie: czysty proces z tymi samymi zmiennymi (VE_DB_PATH itd.).
+    return ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+
+
 async def run_loop(seconds: float) -> None:
-    while True:
-        await asyncio.sleep(seconds)
-        await asyncio.to_thread(tick_once)
+    """Krok gospodarki to dużo obliczeń w Pythonie wewnątrz JEDNEJ transakcji zapisu. W procesie serwera dzieli
+    blokadę GIL z obsługą graczy i przy dużym ruchu trzymał blokadę zapisu bazy nawet 15 s (zlecenia i boty
+    czekały). W osobnym procesie liczy się z pełną prędkością; transakcja i jej atomowość bez zmian
+    (SQLite pilnuje blokady między procesami). VE_ECONOMY_PROCESS=0: po staremu w wątku serwera."""
+    use_process = os.environ.get("VE_ECONOMY_PROCESS", "1") != "0"
+    loop = asyncio.get_running_loop()
+    pool = _new_pool() if use_process else None
+    try:
+        while True:
+            await asyncio.sleep(seconds)
+            if pool is None:
+                await asyncio.to_thread(tick_once)
+                continue
+            try:
+                _record(await loop.run_in_executor(pool, _tick_in_worker))
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 – np. proces gospodarki padł: nowy przy następnym kroku
+                log.exception("Economy worker failed – restarting it")
+                pool.shutdown(wait=False, cancel_futures=True)
+                pool = _new_pool()
+    finally:
+        if pool is not None:
+            # Bieżący krok kończy się w całości (albo wycofuje) – czekamy, zanim serwer zamknie bazę.
+            await asyncio.shield(asyncio.to_thread(pool.shutdown, True, cancel_futures=True))
 
 
 def bootstrap_if_requested() -> bool:

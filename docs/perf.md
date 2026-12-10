@@ -437,3 +437,32 @@ serwerze); profilowanie blokad zapisuje, który kod trzymał blokadę najdłuże
 
 Po nowej bazie testowej (bez przeliczania przy starcie): najdłuższe czekanie na zapis 23 ms (wcześniej 4,6–5,4 s),
 najdłuższe trzymanie blokady 197 ms (krok gospodarki).
+
+## Drugi pomiar u właściciela (v5, po etapie 6) i poprawki z niego
+
+| graczy | zapytań/s | na gracza | p50 / p95 / p99 ms | świeżość rynku p50 / p95 ms | CPU śr / maks | 5xx / 429 / błędy / zerwania WS |
+|---|---|---|---|---|---|---|
+| 10 | 17.5 | 1.8 | 6 / 28 / 44 | 122 / 232 | 11% / 107% | 0 / 0 / 0 / 0 |
+| 25 | 41.9 | 1.7 | 11 / 145 / 433 | 198 / 291 | 80% / 1505% | 0 / 0 / 0 / 0 |
+| 50 | 86.0 | 1.7 | 23 / 376 / 873 | 278 / 386 | 200% / 1605% | 0 / 0 / 0 / 0 |
+| 100 | 146.3 | 1.5 | 114 / 789 / 1489 | 720 / 8769 | 508% / 2082% | 0 / 0 / 0 / 0 |
+| 200 | 229.7 | 1.1 | 437 / 1673 / 3135 | 1566 / 4947 | 806% / 1950% | 0 / 0 / 0 / 0 |
+
+W porównaniu z pierwszym pomiarem: zapytań na gracza 2,5 → 1,7/s, CPU przy 50 graczach 318% → 200%, p50 przy 50
+graczach 79 → 23 ms, przy 100: 233 → 114 ms, świeżość p50 przy 100 graczach 7,9 s → 0,7 s. Start serwera bez
+długiej blokady (pierwsza minuta: najdłużej 9,6 ms).
+
+Dwie rzeczy z tego pomiaru, poprawione:
+
+1. **Krok gospodarki trzymał blokadę zapisu 14,8 s przy 200 graczach** (przy 100: 40–150 ms). Cały krok to jedna
+   transakcja z dużą ilością obliczeń w Pythonie; w procesie serwera dzielił GIL z obsługą graczy i rozciągał się,
+   a zlecenia i boty czekały (najdłużej 5,8 s). Teraz krok liczy się w **osobnym procesie** (`VE_ECONOMY_PROCESS=0`
+   przywraca stary sposób). Transakcja i jej atomowość bez zmian – blokadę między procesami pilnuje SQLite. Czas
+   kroku trafia do statystyk blokad („gospodarka (osobny proces)”); krok > 2 s jest logowany. Test: krok
+   w osobnym procesie przesuwa świat i zachowuje ilość pieniądza.
+2. **`/sparks` wolne pod obciążeniem (p95 1,3–2,5 s)**: po wygaśnięciu pamięci każde równoczesne zapytanie
+   liczyło i składało odpowiedź od nowa. Teraz gotowa odpowiedź dla całej listy jest w pamięci, a po wygaśnięciu
+   liczy ją jedno zapytanie (pozostałe czekają chwilę na wynik). Test: 8 równoczesnych zapytań = jedno liczenie.
+
+Piaskownica (2 rdzenie) po poprawkach: najdłuższe trzymanie blokady 264 ms (wcześniej rosło z obciążeniem),
+0 wyjątków, 0 błędów przy 25 / 50 / 100 graczach. Efekt przy 200 graczach do sprawdzenia kolejnym pomiarem u właściciela.

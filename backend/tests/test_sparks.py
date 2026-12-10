@@ -20,7 +20,7 @@ def test_sparks_cached_and_validated(client, monkeypatch):
     calls = []
     real = main.candles_store.get
     monkeypatch.setattr(main.candles_store, "get", lambda *a, **k: calls.append(a) or real(*a, **k))
-    main._spark_cache.clear()
+    main._spark_cache.clear(); main._spark_body.clear()
     first = client.get("/sparks?symbols=AAA").json()
     for _ in range(5):
         assert client.get("/sparks?symbols=AAA").json() == first
@@ -32,8 +32,32 @@ def test_sparks_cached_and_validated(client, monkeypatch):
 
 def test_sparks_fallback_while_history_builds(client, monkeypatch):
     insert_trades(300, symbols=("AAA",), start=time.time() - 3600, step=10, seed=13)
-    main._spark_cache.clear()
+    main._spark_cache.clear(); main._spark_body.clear()
     expected = client.get("/sparks?symbols=AAA").json()
-    main._spark_cache.clear()
+    main._spark_cache.clear(); main._spark_body.clear()
     monkeypatch.setattr(main.candles_store, "get", lambda *a, **k: None)     # świece jeszcze się budują
     assert client.get("/sparks?symbols=AAA").json() == expected
+
+
+def test_concurrent_requests_compute_once(client, monkeypatch):
+    """Po wygaśnięciu pamięci wiele równoczesnych zapytań liczy odpowiedź raz (bez lawiny przeliczeń)."""
+    import threading
+    insert_trades(300, symbols=("AAA", "BBB"), start=time.time() - 3600, step=10, seed=14)
+    main._spark_cache.clear(); main._spark_body.clear()
+    calls = []
+    real = main._spark_rows
+
+    def slow(*a):
+        calls.append(1)
+        time.sleep(0.2)
+        return real(*a)
+
+    monkeypatch.setattr(main, "_spark_rows", slow)
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(client.get("/sparks?symbols=AAA,BBB").json()))
+               for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1 and len(results) == 8 and all(r == results[0] for r in results)
