@@ -35,6 +35,9 @@ class I18nTest {
         assertEquals("Last hour: 4.2% market share, 1.5B tokens, 12.00 USD", I18n.tr("Ostatnia godzina: udział w rynku 4.2%, 1.5 mld tokenów, 12.00 USD"))
         assertEquals("8 slots · 6000 W power supply · NVLink", I18n.tr("8 gniazd · zasilacz 6000 W · NVLink"))
         assertEquals("Not enough card memory: the model needs 140 GB, the cluster has 48 GB.", I18n.tr("Za mało pamięci kart: model potrzebuje 140 GB, klaster ma 48 GB."))
+        assertEquals("Share: chat 4.2%, code 10.1%, business 0.5%", I18n.tr("Udział: czat 4.2%, kod 10.1%, biznes 0.5%"))
+        assertEquals("AI workstation (4× PCIe) #3", I18n.tr("Stacja robocza AI (4× PCIe) #3"))
+        assertEquals("CPU: 2× 96 cores", I18n.tr("Procesor: 2× 96 rdzeni"))
         // Nieznany tekst zostaje bez zmian.
         assertEquals("BTC/USD", I18n.tr("BTC/USD"))
         assertEquals("", I18n.tr(""))

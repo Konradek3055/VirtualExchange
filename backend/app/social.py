@@ -46,8 +46,9 @@ CHANGELOG = [
         "Handel: ochrona ceny zleceń rynkowych, wartość w USD, szacowana średnia cena, średnia cena zakupu i wynik pozycji",
         "Handel z wykresu: przyciski z cenami kupna i sprzedaży, panel zlecenia pod wykresem, linie zleceń i pozycji na wykresie",
         "Wersja serwera na Oracle Cloud: HTTPS, usługa systemowa, tryb produkcyjny, kopie zapasowe; ostrzeżenie przed http:// do internetu",
-        "Karty konsumenckie i profesjonalne akceleratory (VRAM, TFLOPS), serwer 8×GPU z NVLink, ograniczone dostawy",
-        "Laboratorium AI: trening modeli według praw skalowania, limit pamięci kart, sprzedaż dostępu do modeli",
+        "Serwery AI, budowa z części (procesor, RAM, sieć, dyski), role trening/serwowanie, limit mocy i PUE serwerowni",
+        "Pretrening, dostrajanie (LoRA i pełne), modele otwarte na licencji, badania, rynek API w trzech segmentach, asystent obniżający płace w firmach",
+        "Nowe karty: NX 4080, L20 do serwowania, B100 SXM; karty wspólne dla kopalni i serwerowni",
     ]},
 ]
 DEFAULT_SETTINGS = {

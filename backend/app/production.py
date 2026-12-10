@@ -1634,12 +1634,15 @@ def economy_hour() -> None:
                 cap_left[id(st)] -= units
                 _track(m, "sold", gid, units)
 
-        # Płace, reputacja, księgowość, IPO.
+        # Płace, reputacja, księgowość, IPO. Asystent AI gracza (Serwerownia AI) obniża płace jego firm.
+        from . import ai_lab
+        ai_discount = ai_lab.wage_discounts(db)
         for st in active:
             b = books[id(st)]
             if st.get("network", {}).get("nodes"):
                 office_discount = max(0.8, 1.0 - 0.02 * int(st.get("office_level", 0)))
-                wages = _money(WAGE * int(st.get("employees", 1)) * D(str(office_discount * effects(st)["costs"])))
+                ai_cut = 1.0 - ai_discount.get(st.get("owner_id"), 0.0)
+                wages = _money(WAGE * int(st.get("employees", 1)) * D(str(office_discount * effects(st)["costs"] * ai_cut)))
                 paid = min(wages, max(D("0"), _dec(st, "cash")))
                 _add(st, "cash", -paid)
                 _pay_households(db, paid)

@@ -36,13 +36,17 @@ produkcji i wprowadzają spółki na giełdę. Wszystkie pieniądze są wirtualn
 - Wspólne sieci BTC, VXC i KRN dla wszystkich graczy: trudność, halving, wypłaty z puli albo solo.
 - Lokalizacje z limitem mocy, ramy z kartami, układy ASIC, chłodzenie, temperatura, zużycie i awarie.
 - Hurtownia ze wspólnym magazynem i importem. Opis opłacalności sprzętu (zwrot, próg ceny prądu) liczony z bieżącego rynku.
-- Karty konsumenckie (tańsze, mało pamięci) i profesjonalne akceleratory do centrów danych (dużo pamięci, ograniczone dostawy). Moduł SXM wchodzi tylko do serwera 8×GPU z NVLink.
+- Karty konsumenckie (tańsze, mało pamięci) i profesjonalne akceleratory do centrów danych (dużo pamięci, ograniczone dostawy). Karty są wspólne dla kopalni i serwerowni AI.
 
-**Laboratorium AI** (online)
-- Rama albo serwer w trybie „AI” zamiast kopania tworzy klaster. Liczy się realnie wykorzystana moc (MFU), a karty na riserach PCIe skalują się dużo gorzej niż w serwerze z NVLink.
-- Trening według prawdziwych zależności: koszt ok. 6 × parametry × tokeny, jakość z prawa skalowania Chinchilla (optimum ok. 20 tokenów na parametr), ok. 16 B pamięci kart na parametr. To pamięć ogranicza rozmiar modelu.
-- Dane kupuje się w trzech zbiorach o różnej cenie i jakości. Pieniądze trafiają do gospodarstw domowych.
-- Gotowy model udostępniasz po wybranej cenie. Klienci wybierają według jakości i ceny między modelami graczy a laboratoriami spoza gry, które z czasem się poprawiają. Gdy klaster trenuje, nie obsługuje klientów.
+**Serwerownia AI** (online, liczy serwer gry także przy zamkniętej aplikacji)
+- Serwery buduje się z obudowy (stacja robocza 4× PCIe, serwer 4U 8× PCIe, HGX 8× SXM z NVLink) i części: procesor (czy nadąży z danymi), RAM (offload większych modeli), sieć (skalowanie między serwerami), dyski (miejsce na zbiory danych).
+- Serwerownia: biuro, kolokacja albo własna hala – różny limit mocy, cena prądu, PUE i czynsz. Bezczynne karty biorą ok. 15% mocy.
+- Każdy serwer ma rolę: trening, serwowanie albo wyłączony. Serwery jednej roli pracują razem.
+- Pretrening według prawdziwych zależności: koszt ok. 6 × parametry × tokeny, jakość z prawa skalowania Chinchilla (optimum ok. 20 tokenów na parametr), ok. 16 B pamięci kart na parametr albo offload do RAM.
+- Dostrajanie (LoRA albo pełne) w trzech dziedzinach: czat, kod, biznes. Modele otwarte można kupić na licencji i od razu dostrajać.
+- Badania: filtrowanie danych, kwantyzacja, FP8, dekodowanie spekulatywne, RLHF, mieszanka ekspertów.
+- Rynek API w trzech segmentach: klienci wybierają według jakości i ceny między modelami graczy a laboratoriami spoza gry. Własny model może też pracować jako asystent w firmach gracza i obniżać płace do 20%.
+- Dane, licencje i pensje badaczy płaci się gospodarstwom domowym, a one płacą za dostęp do modeli – pieniądze krążą.
 
 **Firmy i gospodarka**
 - Rejestracja firmy, zakłady, łańcuchy dostaw od surowca do sklepu, drzewa rozwoju dla każdej branży.
@@ -123,6 +127,7 @@ Tylko właściciel nadaje role administratora i developera, wymusza reset hasła
 | `VE_RATE_LIMIT_ENABLED`, `VE_RATE_LIMIT` | limit zapytań na klucz |
 | `VE_DEMO_ACCOUNT=1` | konto demo ze znanym kluczem, tylko do testów lokalnych |
 | `VE_ENV=production` | tryb serwera publicznego (wersja na Oracle) |
+| `VE_PROXY=cloudflare` | serwer za tunelem Cloudflare: prawdziwy adres gracza z nagłówka `CF-Connecting-IP` (tylko od lokalnego `cloudflared`) – bez tego wszyscy gracze mają jeden adres i wspólne limity |
 
 ## Aplikacja Android
 

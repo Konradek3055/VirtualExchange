@@ -177,7 +177,7 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
             item { MiningHeader(v, loc, busy, onResetBreaker = { act("reset_breaker", ok = "Bezpiecznik włączony.") }) }
             item {
                 Column {
-                    TvTabs(listOf("Farma", "Sklep", "AI", "Sieci", "Miejsca", "Dziennik"), tab, { tab = it },
+                    TvTabs(listOf("Farma", "Sklep", "Serwerownia AI", "Sieci", "Miejsca", "Dziennik"), tab, { tab = it },
                         Modifier.padding(horizontal = 16.dp), big = true)
                     HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
                     if (message.isNotBlank()) {
@@ -584,7 +584,7 @@ private fun shopItems(
                     Column(Modifier.weight(1f).padding(start = if (kind != "rig") 10.dp else 0.dp)) {
                         Text(item.optString("name"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         if (kind == "rig") Text(item.optString("note"), color = Tv.Muted, fontSize = 11.sp)
-                        if (item.optString("segment") == "pro") Text(if (item.optBoolean("server_only")) "Profesjonalna · SXM – tylko w serwerze z NVLink"
+                        if (item.optString("segment") == "pro") Text(if (item.optBoolean("server_only")) "Profesjonalna · SXM – tylko w serwerze HGX (Serwerownia AI)"
                             else "Profesjonalna", color = Tv.Gold, fontSize = 11.sp)
                     }
                     Column(horizontalAlignment = Alignment.End) {
@@ -828,13 +828,7 @@ private fun DeviceSheet(
                             if (!busy) onAction("coin", JSONObject().put("coin", c.optString("symbol")))
                         }
                     }
-                    // Trening modeli liczy serwer – tryb AI tylko online.
-                    if (kind == "rig" && !Api.offline) Pill("AI · trening modeli", d.optString("coin") == "AI") {
-                        if (!busy) onAction("coin", JSONObject().put("coin", "AI"))
-                    }
                 }
-                if (kind == "rig" && d.optString("coin") == "AI") Text("Karty tej ramy pracują w Laboratorium AI (zakładka „AI”) i nie kopią.",
-                    color = Tv.Gold, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
                 Text("Tryb pracy", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
                 Row(Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).background(Tv.Chip).padding(2.dp)) {
                     listOf("eco" to "Eco −18% mocy, −34% prądu", "std" to "Standard", "oc" to "OC +14% mocy, +32% prądu").forEach { (m, label) ->

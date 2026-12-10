@@ -16,6 +16,7 @@ from fastapi import Request, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
+import ipaddress
 import os
 import logging
 import json
@@ -68,7 +69,7 @@ log = logging.getLogger("virtualexchange.api")
 async def rate_limit(request: Request, call_next):
     if request.url.path not in ("/health", "/admin/panel") and social.rate_limit_enabled():
         # Klucz limitu = adres klienta (nagłówek X-API-Key jest dowolny, więc nie może wyznaczać kubełka).
-        who = request.client.host if request.client else "?"
+        who = client_ip(request)
         if not social.api_limiter.allow(who):
             return JSONResponse({"detail": "Za dużo zapytań – zwolnij na chwilę"}, status_code=429)
     return await call_next(request)
@@ -333,13 +334,13 @@ def bots():
 @app.post("/auth/register")
 def auth_register(body:dict, request:Request):
     username = str(body.get("username","")).strip()
-    social.guard_login(request.client.host if request.client else "?", username)
+    social.guard_login(client_ip(request), username)
     return social.register(username, str(body.get("password","")), str(body.get("owner_code","")))
 
 @app.post("/auth/login")
 def auth_login(body:dict, request:Request):
     username = str(body.get("username","")).strip()
-    social.guard_login(request.client.host if request.client else "?", username)
+    social.guard_login(client_ip(request), username)
     return social.login(username, str(body.get("password","")), str(body.get("owner_code","")))
 
 @app.post("/auth/rotate")
@@ -675,10 +676,26 @@ def candles(symbol:str,limit:int=100,interval:str="1m"):
 # Limity WebSocketów (zwykły limiter HTTP ich nie widzi): ile gniazd z jednego adresu i ile łącznie.
 WS_PER_IP = int(os.environ.get("VE_WS_PER_IP", "20"))
 WS_TOTAL = int(os.environ.get("VE_WS_TOTAL", "2000"))
+_LOOPBACK = {"127.0.0.1", "::1"}
+
+
+def client_ip(conn) -> str:
+    """Adres gracza. Za tunelem Cloudflare (VE_PROXY=cloudflare) wszyscy przychodzą z 127.0.0.1 – wtedy prawdziwy adres
+    jest w nagłówku CF-Connecting-IP. Ufamy mu tylko w tym trybie i tylko od lokalnego cloudflared, inaczej da się go podrobić."""
+    host = conn.client.host if conn.client else "?"
+    if os.environ.get("VE_PROXY", "").strip().lower() == "cloudflare" and host in _LOOPBACK:
+        cf = conn.headers.get("cf-connecting-ip", "").strip()
+        try:
+            return str(ipaddress.ip_address(cf))
+        except ValueError:
+            pass
+    return host
+
+
 _ws_by_ip: dict[str, int] = {}
 
 async def _serve_socket(ws: WebSocket, key: str):
-    ip = ws.client.host if ws.client else "?"
+    ip = client_ip(ws)
     total = sum(len(v) for v in sockets.values())
     if _ws_by_ip.get(ip, 0) >= WS_PER_IP or total >= WS_TOTAL:
         await ws.close(code=1008)          # policy violation: za dużo połączeń
