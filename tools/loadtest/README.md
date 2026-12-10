@@ -1,5 +1,16 @@
 # Testy wydajności serwera
 
+## Najprościej: jeden skrypt
+
+Windows: `pomiar_wydajnosci.bat` w katalogu głównym repozytorium (wymaga `.venv` z `start_server.bat`).
+Linux: `python tools/loadtest/run_all.py`.
+
+Tworzy (raz) bazę testową, uruchamia OSOBNY serwer testowy na porcie 8765 (gra na 8000 może działać dalej; bez
+kopii zapasowych, żeby nie wypchnęły prawdziwych), mierzy 10, 25, 50, 100 i 200 graczy po 40 s i zapisuje tabelę
+w `tools/loadtest/wyniki/pomiar-<data>.md` (plus log serwera). Opcje: `--players 10,50,100`, `--duration 60`,
+`--mode legacy|v2|v3|v4` (v4 = obecna aplikacja), `--reseed`, `--help`.
+
+
 Narzędzia do powtarzalnych pomiarów. Wyniki kolejnych etapów zapisujemy w `docs/perf.md`.
 
 ```

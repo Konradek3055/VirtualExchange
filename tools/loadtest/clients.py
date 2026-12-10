@@ -27,7 +27,6 @@ import argparse
 import asyncio
 import json
 import random
-import statistics
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -292,9 +291,9 @@ async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str,
 
 
 async def run(a) -> dict:
-    keys = Path(a.keys).read_text(encoding="utf-8").split()
+    keys = Path(a.keys).read_text(encoding="utf-8").split()[a.key_offset:]
     if len(keys) < a.clients:
-        raise SystemExit(f"Za mało kluczy w {a.keys}: {len(keys)} < {a.clients}")
+        raise SystemExit(f"Za mało kluczy w {a.keys}: {len(keys)} < {a.clients} (od {a.key_offset})")
     async with httpx.AsyncClient(base_url=a.url, timeout=30) as http:
         symbols = [x["symbol"] for x in (await http.get("/assets")).json()]
     st = Stats()
@@ -315,6 +314,9 @@ async def run(a) -> dict:
                                             n=len(st.freshness)),
                    latency_ms={g: dict(p50=round(st.pct(v, 50), 1), p95=round(st.pct(v, 95), 1), p99=round(st.pct(v, 99), 1),
                                        n=len(v)) for g, v in st.lat.items()})
+    if a.raw:   # surowe pomiary – run_all.py scala wyniki kilku procesów klientów w dokładne percentyle
+        summary["raw"] = dict(lat={g: [round(x, 2) for x in v] for g, v in st.lat.items()},
+                              freshness=[round(x, 2) for x in st.freshness], bytes=st.bytes)
     return summary
 
 
@@ -326,11 +328,13 @@ def main() -> None:
     ap.add_argument("--duration", type=int, default=60)
     ap.add_argument("--symbol", default="AAPL")
     ap.add_argument("--json", default="")
+    ap.add_argument("--key-offset", type=int, default=0, help="pomiń tyle pierwszych kluczy (kilka procesów klientów)")
+    ap.add_argument("--raw", action="store_true", help="dołącz surowe pomiary do --json")
     ap.add_argument("--mode", choices=["legacy", "v2", "v3", "v4"], default="legacy",
                     help="legacy = aplikacja do etapu 2, v2 = z planistą odświeżania (etap 3), v3 = v2 + przyrostowe świece (etap 5), v4 = v3 + gniazdo /ws/v2 ze zdarzeniami konta (etap 4)")
     a = ap.parse_args()
     s = asyncio.run(run(a))
-    print(json.dumps(s, ensure_ascii=False, indent=2))
+    print(json.dumps({k: v for k, v in s.items() if k != "raw"}, ensure_ascii=False, indent=2))
     if a.json:
         Path(a.json).write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
 

@@ -17,3 +17,4 @@ data/loadtest*
 backend/przed-przywroceniem/
 /tunnel.json
 backend/logs/
+tools/loadtest/wyniki/
