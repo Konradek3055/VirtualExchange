@@ -36,6 +36,9 @@ def backup(target_dir: str | Path, keep: int = 14) -> Path:
             ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
         finally:
             dst.close()
+    except Exception:
+        tmp.unlink(missing_ok=True)     # np. pełny dysk: nie zostawiamy połówki pliku
+        raise
     finally:
         src.close()
     if ok != "ok":
@@ -46,7 +49,8 @@ def backup(target_dir: str | Path, keep: int = 14) -> Path:
         os.chmod(out, 0o600)          # baza zawiera skróty haseł i klucze API
     except OSError:
         pass
-    copies = sorted(p for p in target.glob(f"{PREFIX}*{SUFFIX}") if p.is_file())
+    # Od najstarszej (czas zapisu, nie nazwa – kopie z tej samej sekundy mają przyrostek).
+    copies = sorted((p for p in target.glob(f"{PREFIX}*{SUFFIX}") if p.is_file()), key=lambda p: (p.stat().st_mtime, p.name))
     for old in copies[:-keep] if keep > 0 else []:
         old.unlink(missing_ok=True)
     return out

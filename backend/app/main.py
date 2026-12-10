@@ -62,6 +62,17 @@ if not _PROD:
 sockets = {}
 log = logging.getLogger("virtualexchange.api")
 
+
+@app.middleware("http")
+async def rate_limit(request: Request, call_next):
+    if request.url.path not in ("/health", "/admin/panel") and social.rate_limit_enabled():
+        # Klucz limitu = adres klienta (nagłówek X-API-Key jest dowolny, więc nie może wyznaczać kubełka).
+        who = request.client.host if request.client else "?"
+        if not social.api_limiter.allow(who):
+            return JSONResponse({"detail": "Za dużo zapytań – zwolnij na chwilę"}, status_code=429)
+    return await call_next(request)
+
+# Rejestrowane po limiterze, więc jest warstwą zewnętrzną: nagłówki mają też odpowiedzi 429.
 _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -78,15 +89,6 @@ async def security_headers(request: Request, call_next):
     for k, v in _SECURITY_HEADERS.items():
         response.headers.setdefault(k, v)
     return response
-
-@app.middleware("http")
-async def rate_limit(request: Request, call_next):
-    if request.url.path not in ("/health", "/admin/panel") and social.rate_limit_enabled():
-        # Klucz limitu = adres klienta (nagłówek X-API-Key jest dowolny, więc nie może wyznaczać kubełka).
-        who = request.client.host if request.client else "?"
-        if not social.api_limiter.allow(who):
-            return JSONResponse({"detail": "Za dużo zapytań – zwolnij na chwilę"}, status_code=429)
-    return await call_next(request)
 
 _seen: dict[int, float] = {}
 
@@ -658,8 +660,25 @@ def candles(symbol:str,limit:int=100,interval:str="1m"):
             c["volume"] += q
     return list(result.values())[-limit:]
 
+# Limity WebSocketów (zwykły limiter HTTP ich nie widzi): ile gniazd z jednego adresu i ile łącznie.
+WS_PER_IP = int(os.environ.get("VE_WS_PER_IP", "20"))
+WS_TOTAL = int(os.environ.get("VE_WS_TOTAL", "2000"))
+_ws_by_ip: dict[str, int] = {}
+
 async def _serve_socket(ws: WebSocket, key: str):
-    await ws.accept()
+    ip = ws.client.host if ws.client else "?"
+    total = sum(len(v) for v in sockets.values())
+    if _ws_by_ip.get(ip, 0) >= WS_PER_IP or total >= WS_TOTAL:
+        await ws.close(code=1008)          # policy violation: za dużo połączeń
+        return
+    _ws_by_ip[ip] = _ws_by_ip.get(ip, 0) + 1
+    try:
+        await ws.accept()
+    except Exception:
+        _ws_by_ip[ip] -= 1
+        if _ws_by_ip[ip] <= 0:
+            _ws_by_ip.pop(ip, None)
+        raise
     sockets.setdefault(key,set()).add(ws)
     try:
         await ws.send_json({"type":"connected","symbol":key})
@@ -671,6 +690,9 @@ async def _serve_socket(ws: WebSocket, key: str):
         log.debug("WebSocket %s closed with error", key, exc_info=True)
     finally:
         sockets.get(key,set()).discard(ws)
+        _ws_by_ip[ip] = _ws_by_ip.get(ip, 1) - 1
+        if _ws_by_ip[ip] <= 0:
+            _ws_by_ip.pop(ip, None)
 
 @app.websocket("/ws/market")
 async def global_market_ws(ws:WebSocket):

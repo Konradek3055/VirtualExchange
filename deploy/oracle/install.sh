@@ -61,12 +61,21 @@ systemctl enable --now "$SERVICE" virtualexchange-backup.timer >/dev/null
 systemctl restart "$SERVICE"
 wait_healthy
 
-# Adres publiczny: własna domena albo darmowe <ip>.sslip.io (kieruje na to IP, pozwala na certyfikat).
+# Adres publiczny: podana domena, wcześniej użyta (ponowne uruchomienie nie zmienia adresu graczom)
+# albo darmowe <ip>.sslip.io (kieruje na to IP, pozwala na certyfikat).
+DOMAIN_FILE=/etc/virtualexchange.domain
+if [ -z "$DOMAIN" ] && [ -s "$DOMAIN_FILE" ]; then
+    DOMAIN=$(cat "$DOMAIN_FILE")
+fi
 if [ -z "$DOMAIN" ]; then
     IP=$(curl -fsS --max-time 5 https://api.ipify.org || true)
-    [ -n "$IP" ] || die "Nie znam publicznego IP. Podaj domenę: sudo $0 twoja.domena"
+    [[ "$IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "Nie znam publicznego IP. Podaj domenę: sudo $0 twoja.domena"
     DOMAIN="${IP//./-}.sslip.io"
 fi
+DOMAIN=$(printf '%s' "$DOMAIN" | tr '[:upper:]' '[:lower:]')
+[[ "$DOMAIN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "Nieprawidłowa domena: $DOMAIN"
+[ -z "$EMAIL" ] || [[ "$EMAIL" =~ ^[^[:space:]@{}]+@[^[:space:]@{}]+$ ]] || die "Nieprawidłowy e-mail: $EMAIL"
+printf '%s\n' "$DOMAIN" > "$DOMAIN_FILE"
 GLOBAL=""
 [ -n "$EMAIL" ] && GLOBAL="{
 	email $EMAIL
@@ -77,7 +86,8 @@ import sys
 t = open(sys.argv[1]).read()
 print(t.replace("{{DOMAIN}}", sys.argv[2]).replace("{{GLOBAL}}", sys.argv[3]), end="")
 PY
-caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+# Sprawdzenie składni jako użytkownik caddy (bez tworzenia plików z właścicielem root).
+runuser -u caddy -- caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 systemctl enable caddy >/dev/null
 systemctl reload caddy 2>/dev/null || systemctl restart caddy
 

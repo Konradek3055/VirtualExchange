@@ -53,6 +53,7 @@ Masz domenę albo darmową nazwę z DuckDNS? Ustaw rekord A na IP serwera i poda
 ```bash
 sudo ./install.sh gra.mojadomena.pl ja@example.com
 ```
+Ponowne uruchomienie `install.sh` bez argumentów zachowuje wcześniej ustawiony adres.
 
 Repozytorium prywatne? Sklonuj je z tokenem GitHub (`https://<token>@github.com/...`) albo dodaj na serwerze klucz wdrożeniowy (deploy key) tylko do odczytu.
 
@@ -105,7 +106,8 @@ Aktualizacja najpierw robi kopię bazy, a po restarcie sprawdza, czy serwer odpo
 - Z internetu dostępne są tylko porty 80 i 443 (Caddy). Serwer gry nasłuchuje na `127.0.0.1:8000`.
 - Limity zapytań i prób logowania są zawsze włączone i liczone na adres gracza; Caddy przekazuje go w nagłówku, któremu serwer ufa tylko od `127.0.0.1`.
 - Usługa działa jako użytkownik `virtualexchange` bez uprawnień. Kod jest tylko do odczytu, a zapisywać może wyłącznie katalog bazy.
-- Baza i kopie mają uprawnienia `600`, bo zawierają skróty haseł i klucze API.
+- Baza i kopie mają uprawnienia `600`, bo zawierają skróty haseł i klucze API. Caddy celowo nie prowadzi dziennika dostępu, bo zapisałby w nim klucze API z nagłówków.
+- WebSockety mają osobne limity: najwyżej 20 połączeń z jednego adresu, 2000 łącznie i ramki do 64 KB.
 - Role i reset haseł nadaje tylko właściciel, a z konsoli serwera robi się to przez `ve-manage`.
 - System sam instaluje łatki bezpieczeństwa (`unattended-upgrades`), a fail2ban blokuje zgadywanie haseł SSH.
 

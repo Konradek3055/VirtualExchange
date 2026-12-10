@@ -14,16 +14,10 @@
 		-Server
 	}
 
-	# WebSockety (/ws) przechodzą tą samą drogą.
-	reverse_proxy 127.0.0.1:8000 {
-		health_uri /health
-		health_interval 30s
-	}
+	# WebSockety (/ws) przechodzą tą samą drogą. Bez aktywnego sprawdzania zdrowia: przy jednym
+	# serwerze jedna wolna odpowiedź /health odcinałaby na chwilę wszystkich graczy.
+	reverse_proxy 127.0.0.1:8000
 
-	log {
-		output file /var/log/caddy/virtualexchange.log {
-			roll_size 20MiB
-			roll_keep 5
-		}
-	}
+	# Celowo bez dziennika dostępu: Caddy zapisuje w nim nagłówki zapytań, a X-API-Key to pełne
+	# uprawnienia konta. Błędy Caddy i tak trafiają do journalctl -u caddy.
 }

@@ -46,3 +46,28 @@ def test_backup_is_consistent_and_rotates(client, tmp_path):
     assert copy.execute("SELECT COUNT(*) FROM assets").fetchone()[0] == n
     copy.close()
     assert backup.main([str(tmp_path / "x"), "--keep", "1"]) == 0
+
+
+def test_rate_limited_response_has_security_headers(client, monkeypatch):
+    from app import social
+    monkeypatch.setattr(social, "rate_limit_enabled", lambda: True)
+    monkeypatch.setattr(social.api_limiter, "allow", lambda who: False)
+    r = client.get("/assets")
+    assert r.status_code == 429 and r.headers["x-frame-options"] == "DENY"
+
+
+def test_websocket_connections_are_capped_per_address(client, monkeypatch):
+    import pytest
+    from starlette.websockets import WebSocketDisconnect
+    from app import main
+    monkeypatch.setattr(main, "WS_PER_IP", 2)
+    with client.websocket_connect("/ws/market") as a, client.websocket_connect("/ws/BTC") as b:
+        assert a.receive_json()["type"] == "connected" and b.receive_json()["type"] == "connected"
+        with pytest.raises(WebSocketDisconnect) as e:
+            with client.websocket_connect("/ws/market") as c:
+                c.receive_json()
+        assert e.value.code == 1008
+    # Po rozłączeniu licznik wraca do zera – można połączyć się ponownie.
+    with client.websocket_connect("/ws/market") as d:
+        assert d.receive_json()["type"] == "connected"
+    assert main._ws_by_ip == {}

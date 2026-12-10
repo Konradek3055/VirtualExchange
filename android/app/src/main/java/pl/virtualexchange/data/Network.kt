@@ -13,7 +13,8 @@ fun insecureRemote(url: String): Boolean {
     }
     if (host.isEmpty() || host == "localhost" || host.endsWith(".local") || host.endsWith(".lan") ||
         host.endsWith(".home.arpa") || host.endsWith(".ts.net")) return false
-    if (host == "::1" || host.startsWith("fe80:") || host.startsWith("fd")) return false
+    // Adresy IPv6 (zawsze z dwukropkiem): pętla zwrotna, link-local i prywatne fc00::/7.
+    if (':' in host && (host == "::1" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd"))) return false
     val p = host.split('.').map { it.toIntOrNull() }
     if (p.size == 4 && p.all { it != null && it in 0..255 }) {
         val (a, b) = p[0]!! to p[1]!!
