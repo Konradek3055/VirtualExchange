@@ -35,6 +35,18 @@ class I18nTest {
         assertEquals("", I18n.tr(""))
     }
 
+    @Test fun numbersFollowLanguage() {
+        assertEquals("1,234.50", pl.virtualexchange.ui.fmtUsd(1234.5))
+        assertEquals("+1.25%", pl.virtualexchange.ui.fmtPct(1.25))
+        assertEquals("1.5K", pl.virtualexchange.ui.fmtCompact(1500.0))
+        assertEquals("0.00012345", pl.virtualexchange.ui.fmtQty("0.00012345"))
+        I18n.set(ctx, "pl")
+        assertEquals("1\u00A0234,50", pl.virtualexchange.ui.fmtUsd(1234.5))
+        assertEquals("−1,25%", pl.virtualexchange.ui.fmtPct(-1.25))
+        assertEquals("1,5 tys.", pl.virtualexchange.ui.fmtCompact(1500.0))
+        assertEquals("2\u00A0500,5", pl.virtualexchange.ui.fmtQty("2500.5"))
+    }
+
     @Test fun polishModeIsIdentity() {
         I18n.set(ctx, "pl")
         assertEquals("Anuluj", I18n.tr("Anuluj"))
