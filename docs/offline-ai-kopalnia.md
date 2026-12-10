@@ -27,3 +27,13 @@ Odświeżenie danych testu po zmianie wzorów na serwerze: `cd backend && python
 
 Zasada: offline to kopia logiki serwera, nie osobna gra – każda zmiana wzorów na serwerze wymaga zmiany
 w Kotlinie i odświeżenia przypadków testowych.
+
+## Następne zadania (zlecone 2026-12-10 wieczorem)
+
+1. **Pełne 1:1 z serwerem, bez uproszczeń.** Najpierw kopalnia offline jak `mining.py` (serwery z części,
+   stany hurtowni z dostawami, import z czasem dostawy, zużycie i naprawy, temperatura), potem serwerownia na
+   wspólnym magazynie sprzętu z kopalnią (karty z ram, karty w drodze, `cards_in_rigs`) i rabat asystenta
+   w płacach firm offline. Usunąć z `AiLab.kt` listę uproszczeń i rozszerzyć `AiLabTest` o kroki symulacji.
+2. **Zapisy gry offline (sloty).** Kilka niezależnych gier offline: wybór/utworzenie/usunięcie zapisu (nazwa,
+   data, stan konta), każdy slot to osobny plik stanu `OfflinePersistence`; migracja obecnego zapisu do slotu 1.
+3. **Lepsze boty rynku** (serwer `market_bots.py` i offline) – po punktach 1–2.
