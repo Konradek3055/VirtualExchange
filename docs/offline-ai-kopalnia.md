@@ -34,6 +34,5 @@ w Kotlinie i odświeżenia przypadków testowych.
    stany hurtowni z dostawami, import z czasem dostawy, zużycie i naprawy, temperatura), potem serwerownia na
    wspólnym magazynie sprzętu z kopalnią (karty z ram, karty w drodze, `cards_in_rigs`) i rabat asystenta
    w płacach firm offline. Usunąć z `AiLab.kt` listę uproszczeń i rozszerzyć `AiLabTest` o kroki symulacji.
-2. **Zapisy gry offline (sloty).** Kilka niezależnych gier offline: wybór/utworzenie/usunięcie zapisu (nazwa,
-   data, stan konta), każdy slot to osobny plik stanu `OfflinePersistence`; migracja obecnego zapisu do slotu 1.
+2. ~~Zapisy gry offline (sloty)~~ – już są (commit 5f2338d): 5 slotów, Ustawienia → tryb offline → „Zapis gry offline”.
 3. **Lepsze boty rynku** (serwer `market_bots.py` i offline) – po punktach 1–2.
