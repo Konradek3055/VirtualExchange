@@ -124,7 +124,9 @@ Tylko właściciel nadaje role administratora i developera, wymusza reset hasła
 | `VE_MARKET_PROTECTION_PCT` | ochrona ceny zleceń rynkowych w % (domyślnie 10) |
 | `VE_OWNER` | nazwa konta właściciela serwera |
 | `VE_DB_PATH` | ścieżka bazy SQLite |
-| `VE_RATE_LIMIT_ENABLED`, `VE_RATE_LIMIT` | limit zapytań na klucz |
+| `VE_RATE_LIMIT_ENABLED`, `VE_RATE_LIMIT` | limit zapytań na konto (poprawny klucz API) albo na adres (bez klucza), domyślnie 15/s |
+| `VE_RATE_LIMIT_IP` | sufit zapytań z jednego adresu razem dla wszystkich kont, domyślnie 150/s |
+| `VE_WS_PER_IP`, `VE_WS_TOTAL` | limit WebSocketów z jednego adresu / łącznie, domyślnie 50 / 2000 |
 | `VE_DEMO_ACCOUNT=1` | konto demo ze znanym kluczem, tylko do testów lokalnych |
 | `VE_ENV=production` | tryb serwera publicznego (wersja na Oracle) |
 | `VE_PROXY=cloudflare` | serwer za tunelem Cloudflare: prawdziwy adres gracza z nagłówka `CF-Connecting-IP` (tylko od lokalnego `cloudflared`) – bez tego wszyscy gracze mają jeden adres i wspólne limity |

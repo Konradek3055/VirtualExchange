@@ -259,3 +259,39 @@ tylko świece od `since`, wynik jest ten sam (test `fullResponseFromOldServerOrO
 - Świeżość p50 przy 25 graczach 478 → 271 ms.
 - p95 przy 50 graczach to szum wysyconego 2-rdzeniowego środowiska, nie regresja: dwa dodatkowe przebiegi po
   50 graczy dały v3 p50/p95 646/7764 i 565/1820 ms, a v2 1221/8512 i 1532/3638 ms. Mediana w v3 jest ok. 2× lepsza.
+
+## Etap 7 – limity zapytań na konto
+
+Dotąd limit 15 zapytań/s (zapas 40) był na adres IP. Gracze za wspólnym adresem – CGNAT operatora komórkowego,
+szkolne/akademikowe wi-fi – dzieliliby jeden limit i blokowali się nawzajem. Teraz:
+
+- **poprawny klucz API → kubełek konta** (15/s, zapas 40). Klucz jest sprawdzany w bazie (konto istnieje, nie jest
+  zbanowane ani usunięte) – sam nagłówek jest dowolny, więc losowe klucze nie dają nowych kubełków;
+- **bez klucza, zły klucz, klucz zbanowanego konta, logowanie → kubełek adresu** jak dotąd (logowanie ma dodatkowo
+  osobny limit prób);
+- **sufit na adres** dla wszystkich zapytań razem: `VE_RATE_LIMIT_IP`, domyślnie 150/s (zapas 300) – jeden adres
+  nie zaleje serwera dowolną liczbą kont;
+- klucz → konto w pamięci 30 s, czyszczone od razu przy zmianie klucza, zmianie hasła, usunięciu konta i każdej
+  akcji administratora na graczu (ban, reset hasła, usunięcie). Pamięć wybiera tylko kubełek – uprawnienia są
+  sprawdzane w bazie przy każdym zapytaniu jak dotąd. Przy braku w pamięci zapytanie do bazy idzie w wątku,
+  nie blokuje pętli zdarzeń;
+- WebSockety rynku są publiczne (bez konta), więc zostają na adres; domyślny `VE_WS_PER_IP` 20 → 50
+  (aplikacja otwiera jedno gniazdo). Limity gniazd na konto przyjdą z etapem 4 (gniazdo z logowaniem).
+
+Testy (`tests/test_rate_limit.py`): dwóch graczy z jednego adresu ma osobne limity; jedno konto z wielu adresów
+dzieli limit; 8 losowych kluczy z jednego adresu → 3× 429; sufit adresu przy wielu kontach; ban i zmiana klucza
+od razu zabierają kubełek konta.
+
+### Pomiar (v3, limity WŁĄCZONE: 15/s na konto; sufit adresu podniesiony, bo wszyscy testowi gracze są na 127.0.0.1)
+
+| graczy | zapytań/s | zapytań/s na gracza | świeżość rynku p50 / p95 ms | najwolniejsza grupa p95 ms | CPU śr / maks | RAM maks MB | uchwyty bazy maks / po | 5xx | błędy | zerwania WS | KB/s na gracza |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 34.4 | 3.4 | 198 / 778 | co 15 s: 120 | 19% / 99% | 86 | 18 / 2 | 0 | 0 | 0 | 2.4 |
+| 25 | 79.9 | 3.2 | 305 / 964 | co 15 s: 440 | 44% / 129% | 114 | 52 / 3 | 0 | 0 | 0 | 2.4 |
+| 50 | 130.5 | 2.6 | 645 / 2024 | co 15 s: 773 | 75% / 136% | 138 | 84 / 0 | 0 | 0 | 0 | 2.1 |
+
+- **Zero odpowiedzi 429** u zwykłych graczy (1384 / 3214 / 5657 zapytań, wszystkie 200) – aplikacja z etapów 3 i 5
+  mieści się w limicie z dużym zapasem.
+- CPU i opóźnienia jak w etapie 5 (różnice w granicach szumu) – koszt warstwy limitów jest niewidoczny.
+- „Uchwyty po” 2–3 to zapytania jeszcze w toku w chwili ostatniej próbki; 3000 wyszukań klucza w jednym procesie
+  nie zmienia liczby otwartych plików (brak wycieku).

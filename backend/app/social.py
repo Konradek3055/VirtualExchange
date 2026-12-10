@@ -353,7 +353,45 @@ def rate_limit_enabled() -> bool:
 
 
 login_limiter = RateLimiter(rate=10 / 60, burst=10)
+# Limit zwykłych zapytań: na KONTO dla poprawnego klucza API, na adres dla reszty (bez klucza, zły klucz, logowanie).
 api_limiter = RateLimiter(rate=float(os.environ.get("VE_RATE_LIMIT", "15")), burst=40)
+# Sufit na adres dla wszystkich zapytań razem: gracze za wspólnym adresem (CGNAT operatora, szkolne wi-fi) mają
+# własne limity kont, ale jeden adres nie zaleje serwera dowolną liczbą kont ani losowymi kluczami.
+ip_ceiling = RateLimiter(rate=float(os.environ.get("VE_RATE_LIMIT_IP", "150")), burst=300)
+
+# Klucz API → id konta, tylko do wyboru kubełka limitu (autoryzacja i tak sprawdza konto w bazie przy każdym
+# zapytaniu). Zbanowane/usunięte konta i nieznane klucze → None, czyli limit na adres.
+RATE_KEY_TTL = 30.0
+_rate_keys: dict[str, tuple[int | None, float]] = {}
+
+
+def rate_account_cached(key: str | None) -> tuple[bool, int | None]:
+    """(czy znane bez pytania bazy, id konta) – żeby middleware pytał bazę tylko w wątku, nie w pętli zdarzeń."""
+    if not key or len(key) > 128:
+        return True, None
+    hit = _rate_keys.get(key)
+    if hit is not None and time.monotonic() - hit[1] < RATE_KEY_TTL:
+        return True, hit[0]
+    return False, None
+
+
+def rate_account(key: str | None) -> int | None:
+    known, account = rate_account_cached(key)
+    if known:
+        return account
+    now = time.monotonic()
+    with connect() as db:
+        row = db.execute("SELECT id FROM accounts WHERE api_key=? AND banned=0 AND deleted=0", (key,)).fetchone()
+    if len(_rate_keys) > 50_000:
+        _rate_keys.clear()
+    account = row[0] if row else None
+    _rate_keys[key] = (account, now)
+    return account
+
+
+def forget_rate_keys() -> None:
+    """Po zmianie klucza, banie lub usunięciu konta – limit od razu wraca na adres."""
+    _rate_keys.clear()
 chat_limiter = RateLimiter(rate=0.5, burst=3)
 
 

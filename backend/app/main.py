@@ -16,6 +16,7 @@ from . import social
 from fastapi import Request, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
+from starlette.concurrency import run_in_threadpool
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
 import threading
@@ -99,9 +100,17 @@ log = logging.getLogger("virtualexchange.api")
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
     if request.url.path not in ("/health", "/admin/panel") and social.rate_limit_enabled():
-        # Klucz limitu = adres klienta (nagłówek X-API-Key jest dowolny, więc nie może wyznaczać kubełka).
-        who = client_ip(request)
-        if not social.api_limiter.allow(who):
+        # Kubełek: konto dla POPRAWNEGO klucza API (sprawdzonego w bazie – samego nagłówka nie da się użyć, bo jest
+        # dowolny), adres dla reszty. Gracze za wspólnym adresem (CGNAT) nie dzielą więc jednego limitu, a losowe
+        # klucze nie dają nowych kubełków. Dodatkowo wysoki sufit na adres dla wszystkiego razem.
+        ip = client_ip(request)
+        if not social.ip_ceiling.allow(ip):
+            return JSONResponse({"detail": "Za dużo zapytań – zwolnij na chwilę"}, status_code=429)
+        key = request.headers.get("x-api-key")
+        known, account = social.rate_account_cached(key)
+        if not known:
+            account = await run_in_threadpool(social.rate_account, key)
+        if not social.api_limiter.allow(f"a:{account}" if account is not None else f"ip:{ip}"):
             return JSONResponse({"detail": "Za dużo zapytań – zwolnij na chwilę"}, status_code=429)
     return await call_next(request)
 
@@ -384,17 +393,26 @@ def auth_login(body:dict, request:Request):
 @app.post("/auth/rotate")
 def auth_rotate(x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
-    return social.rotate_key(account["id"])
+    try:
+        return social.rotate_key(account["id"])
+    finally:
+        social.forget_rate_keys()
 
 @app.post("/auth/password")
 def auth_password(body:dict, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key, allow_password_change=True)
-    return social.change_password(account["id"], str(body.get("old_password","")), str(body.get("password","")))
+    try:
+        return social.change_password(account["id"], str(body.get("old_password","")), str(body.get("password","")))
+    finally:
+        social.forget_rate_keys()
 
 @app.post("/auth/delete")
 def auth_delete(body:dict, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
-    return social.delete_own_account(account, str(body.get("password","")), str(body.get("confirm","")))
+    try:
+        return social.delete_own_account(account, str(body.get("password","")), str(body.get("confirm","")))
+    finally:
+        social.forget_rate_keys()
 
 @app.post("/auth/privacy")
 def auth_privacy(body:dict, x_api_key:str|None=Header(default=None)):
@@ -460,7 +478,10 @@ def admin_overview(x_api_key:str|None=Header(default=None)):
 
 @app.post("/admin/players/{player_id}/{op}")
 def admin_player(player_id:int, op:str, body:dict, x_api_key:str|None=Header(default=None)):
-    return social.admin_player(_admin(x_api_key), player_id, op, body or {})
+    try:
+        return social.admin_player(_admin(x_api_key), player_id, op, body or {})
+    finally:
+        social.forget_rate_keys()   # ban, reset hasła, usunięcie – klucz gracza nie wyznacza już kubełka konta
 
 @app.post("/admin/broadcast")
 def admin_broadcast(body:dict, x_api_key:str|None=Header(default=None)):
@@ -726,7 +747,7 @@ def candles(symbol:str,limit:int=100,interval:str="1m",since:int|None=None):
     return out[-limit:]
 
 # Limity WebSocketów (zwykły limiter HTTP ich nie widzi): ile gniazd z jednego adresu i ile łącznie.
-WS_PER_IP = int(os.environ.get("VE_WS_PER_IP", "20"))
+WS_PER_IP = int(os.environ.get("VE_WS_PER_IP", "50"))   # aplikacja otwiera 1 gniazdo; 50 = gracze za CGNAT/wspólnym wi-fi
 WS_TOTAL = int(os.environ.get("VE_WS_TOTAL", "2000"))
 _LOOPBACK = {"127.0.0.1", "::1"}
 
