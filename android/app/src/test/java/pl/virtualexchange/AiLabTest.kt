@@ -11,7 +11,7 @@ import java.math.BigDecimal
 
 /**
  * Serwerownia AI offline = ta sama logika co serwer. Oczekiwane wartości w resources/ai_lab_expected.json wygenerował
- * backend/app/ai_lab.py (skrypt w docs/offline-ai-kopalnia.md); po zmianie wzorów na serwerze trzeba je odświeżyć.
+ * backend/app/ai_lab.py (tools/ai_lab_expected.py); po zmianie wzorów na serwerze trzeba je odświeżyć.
  */
 class AiLabTest {
     private val exp = JSONObject(javaClass.classLoader!!.getResource("ai_lab_expected.json")!!.readText())

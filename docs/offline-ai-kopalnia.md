@@ -9,9 +9,8 @@ nie zużywa, rabat asystenta na płace firm offline jeszcze nie działa.
 Zostało: kopalnia offline (`Mining.kt`) nadal w starej wersji (bez serwerów z części, stanów hurtowni, importu) –
 punkt 1 poniżej; potem wspólny magazyn kart kopalni i serwerowni jak na serwerze.
 
-Odświeżenie danych testu po zmianie wzorów na serwerze: skrypt generujący `ai_lab_expected.json` jest w historii
-commita „Serwerownia AI offline” (backend: `ai_lab.loss/score/ft_gain/_shares/pool/train_memory_ok/serve_capacity/
-estimate_*` na stałym zestawie serwerów).
+Odświeżenie danych testu po zmianie wzorów na serwerze: `cd backend && python ../tools/ai_lab_expected.py >
+../android/app/src/test/resources/ai_lab_expected.json`, potem dostosować `AiLab.kt`, aż `AiLabTest` przejdzie.
 
 ## Kolejność
 
