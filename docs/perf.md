@@ -233,3 +233,29 @@ Nowa aplikacja (v2):
 - Jeden „błąd sieci” w trybie legacy (25 graczy): `RemoteProtocolError` na `/assets` – serwer zamknął bezczynne
   połączenie keep-alive w chwili jego ponownego użycia (serwer testowy miał domyślne 5 s; `start_server.ps1`
   używa 30 s, a OkHttp w aplikacji takie zapytanie ponawia sam).
+
+## Etap 5 – przyrostowe świece (`?since=`)
+
+Serwer: `GET /candles/{symbol}?interval=…&since=<unix s>` zwraca tylko świece od podanej chwili (zaokrąglonej w dół
+do początku świecy). Bez `since` – jak dotąd, więc stara aplikacja działa bez zmian; `since` spoza 0..2^40 → 400.
+Ścieżka zapasowa (gdy tabela świec jeszcze się buduje) filtruje tak samo.
+
+Aplikacja (`CandleSync.kt`): pamięta surowe świece oglądanego instrumentu i interwału, po sygnale pyta tylko
+od ostatniej świecy i ją **zastępuje** (jest wciąż otwarta; sumowanie podwoiłoby wolumen). Pełne pobranie:
+przy zmianie instrumentu/interwału, co 5 min i gdy przyrost jest niespójny (w odpowiedzi brak świecy `since`
+albo zdublowane świece). Stary serwer i tryb offline ignorują `since` i zwracają całość – aplikacja bierze z niej
+tylko świece od `since`, wynik jest ten sam (test `fullResponseFromOldServerOrOfflineIsTrimmedToSince`).
+
+### Pomiar (`clients.py --mode v3` = v2 + przyrostowe świece, ten sam serwer i baza)
+
+| graczy | zapytań/s | zapytań/s na gracza | świeżość rynku p50 / p95 ms | najwolniejsza grupa p95 ms | CPU śr / maks | RAM maks MB | uchwyty bazy maks / po | 5xx | błędy | zerwania WS | KB/s na gracza |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 33.9 | 3.4 | 250 / 718 | co 15 s: 94 | 18% / 86% | 87 | 19 / 0 | 0 | 0 | 0 | 2.4 |
+| 25 | 82.7 | 3.3 | 271 / 834 | co 15 s: 345 | 44% / 138% | 111 | 44 / 0 | 0 | 0 | 0 | 2.4 |
+| 50 | 126.6 | 2.5 | 1327 / 9226 | co 15 s: 950 | 72% / 137% | 138 | 87 / 0 | 0 | 0 | 0 | 2.0 |
+
+- Dane na gracza: 5,0–7,1 → 2,0–2,4 KB/s (−60…66%; razem z etapem 2 z 23,6 KB/s na starcie).
+- CPU przy tej samej liczbie graczy niższe o 2–10 pkt. proc.; liczba zapytań bez zmian (zmienia się ich rozmiar).
+- Świeżość p50 przy 25 graczach 478 → 271 ms.
+- p95 przy 50 graczach to szum wysyconego 2-rdzeniowego środowiska, nie regresja: dwa dodatkowe przebiegi po
+  50 graczy dały v3 p50/p95 646/7764 i 565/1820 ms, a v2 1221/8512 i 1532/3638 ms. Mediana w v3 jest ok. 2× lepsza.

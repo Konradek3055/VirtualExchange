@@ -683,13 +683,20 @@ def trades(symbol:str):
 INTERVALS={"1m":60,"3m":180,"5m":300,"15m":900,"30m":1800,"1h":3600,"4h":14400,"1d":86400}
 
 @app.get("/candles/{symbol}")
-def candles(symbol:str,limit:int=100,interval:str="1m"):
-    """Świece OHLCV z faktycznych transakcji. interval: 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1d."""
+def candles(symbol:str,limit:int=100,interval:str="1m",since:int|None=None):
+    """Świece OHLCV z faktycznych transakcji. interval: 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1d.
+
+    since (unix s, opcjonalnie): tylko świece od przedziału zawierającego tę chwilę – łącznie z bieżącą, jeszcze
+    otwartą. Aplikacja pobiera tak tylko zmiany zamiast całej historii; bez since odpowiedź jak dotąd."""
     if interval not in INTERVALS:
         raise HTTPException(400,"interval must be one of 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1d")
     sec=INTERVALS[interval]
     limit = max(1,min(limit,1000))
-    fast = candles_store.get(symbol.upper(), sec, limit)
+    if since is not None:
+        if since < 0 or since > 2**40:
+            raise HTTPException(400,"since: znacznik czasu unix w sekundach")
+        since = since // sec * sec
+    fast = candles_store.get(symbol.upper(), sec, limit, since)
     if fast is not None:
         return JSONResponse(fast)       # gotowe typy JSON – bez kosztownego jsonable_encoder dla 1000 świec
     # Historia świec jeszcze się uzupełnia (pierwsze uruchomienie po aktualizacji) – stare liczenie z transakcji.
@@ -713,7 +720,10 @@ def candles(symbol:str,limit:int=100,interval:str="1m"):
             c["low"] = min(c["low"],p)
             c["close"] = p
             c["volume"] += q
-    return list(result.values())[-limit:]
+    out = list(result.values())
+    if since is not None:
+        out = [c for c in out if calendar.timegm(time.strptime(c["time"],"%Y-%m-%d %H:%M")) >= since]
+    return out[-limit:]
 
 # Limity WebSocketów (zwykły limiter HTTP ich nie widzi): ile gniazd z jednego adresu i ile łącznie.
 WS_PER_IP = int(os.environ.get("VE_WS_PER_IP", "20"))

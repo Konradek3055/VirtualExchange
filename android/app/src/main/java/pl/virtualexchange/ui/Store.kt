@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import pl.virtualexchange.data.Api
 import pl.virtualexchange.data.RefreshPlanner
 import pl.virtualexchange.data.Candle
+import pl.virtualexchange.data.CandleSync
 import pl.virtualexchange.data.Level
 import pl.virtualexchange.data.objects
 import pl.virtualexchange.data.parseCandles
@@ -165,22 +166,44 @@ class Store {
         false
     }
 
+    /** Surowe świece (z serwera, przed wypełnieniem luk) oglądanego instrumentu i interwału – do pobierania przyrostowego. */
+    private var rawCandles = listOf<Candle>()
+    private var rawKey = ""
+    private var rawFullAt = 0L
+
+    /**
+     * Świece instrumentu: przy tych samych danych tylko przyrost od ostatniej świecy (`since`), inaczej całość.
+     * Całość także co [CandleSync.FULL_RELOAD_MS] i gdy przyrost jest niespójny.
+     */
+    private suspend fun loadCandles(symbol: String, iv: String): Pair<List<Candle>, Boolean> {
+        val now = System.currentTimeMillis()
+        val last = rawCandles.lastOrNull()
+        if (rawKey == "$symbol|$iv" && last != null && now - rawFullAt < CandleSync.FULL_RELOAD_MS) {
+            val since = CandleSync.epochSeconds(last.time)
+            if (since != null) {
+                val fresh = parseCandles(Api.getArray("candles/$symbol?limit=2000&interval=$iv&since=$since"))
+                CandleSync.merge(rawCandles, fresh, last.time)?.let { return it to false }
+            }
+        }
+        return parseCandles(Api.getArray("candles/$symbol?limit=2000&interval=$iv")) to true
+    }
+
     private suspend fun fetchMarket(): Boolean = try {
         val symbol = selected
         val iv = interval
         val book = Api.getObject("orderbook/$symbol")
         val newTrades = Api.getArray("trades/$symbol").objects().take(30)
-        val newCandles = fillCandles(
-            parseCandles(Api.getArray("candles/$symbol?limit=2000&interval=$iv")),
-            TvIntervals.seconds(iv),
-            continuous = true,
-        )
+        val (raw, full) = loadCandles(symbol, iv)
+        val newCandles = fillCandles(raw, TvIntervals.seconds(iv), continuous = true)
         // Gracz zdążył przełączyć instrument lub interwał – nie pokazuj starych danych pod nową nazwą.
         if (symbol == selected && iv == interval) {
             bids = parseLevels(book.optJSONArray("bids"))
             asks = parseLevels(book.optJSONArray("asks"))
             trades = newTrades
             candles = newCandles
+            rawCandles = raw
+            rawKey = "$symbol|$iv"
+            if (full) rawFullAt = System.currentTimeMillis()
         } else {
             planner.force(RefreshPlanner.Part.MARKET)
         }

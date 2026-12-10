@@ -228,3 +228,32 @@ def test_backfill_stops_cleanly_and_resumes(fresh):
         assert candles._state(db)[1] == 0
     assert candles.backfill_all(pause=0) is True  # kolejny start wznawia i kończy
     all_match()
+
+
+def test_incremental_candles_since(client):
+    insert_trades(600, symbols=("AAA",), step=20, seed=12)
+    full = client.get("/candles/AAA?limit=1000&interval=1m").json()
+    assert len(full) > 100
+    pivot = full[-5]["time"]
+    since = calendar.timegm(time.strptime(pivot, "%Y-%m-%d %H:%M"))
+    part = client.get(f"/candles/AAA?limit=1000&interval=1m&since={since}").json()
+    assert part == full[-5:]                                         # od przedziału since, łącznie z bieżącym
+    mid = client.get(f"/candles/AAA?limit=1000&interval=1m&since={since + 30}").json()
+    assert mid == full[-5:]                                          # środek przedziału = cały przedział
+    # Nowa transakcja w bieżącej świecy: przyrost zawiera zaktualizowaną świecę.
+    last_ts = calendar.timegm(time.strptime(full[-1]["time"], "%Y-%m-%d %H:%M"))
+    with transaction() as db:
+        db.execute("INSERT INTO trades(symbol,price,quantity,buy_order_id,sell_order_id,buyer_id,seller_id,created_at) "
+                   "VALUES('AAA','999','3',0,0,1,1,?)", (time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(last_ts + 5)),))
+    again = client.get(f"/candles/AAA?limit=1000&interval=1m&since={last_ts}").json()
+    assert len(again) == 1 and again[0]["close"] == 999 and again[0]["volume"] == full[-1]["volume"] + 3
+    assert client.get(f"/candles/AAA?interval=1m&since={last_ts + 3600}").json() == []
+    assert client.get("/candles/AAA?interval=1m&since=-1").status_code == 400
+    assert client.get("/candles/AAA?interval=1m&since=abc").status_code == 422
+    # Ta sama semantyka, gdy historia świec jeszcze się uzupełnia (stare liczenie z transakcji).
+    with transaction() as db:
+        db.execute("UPDATE candle_state SET value=value+1000000000 WHERE key='boundary'")
+    old = client.get(f"/candles/AAA?limit=1000&interval=1m&since={since}").json()
+    with transaction() as db:
+        db.execute("UPDATE candle_state SET value=value-1000000000 WHERE key='boundary'")
+    assert same(old, client.get(f"/candles/AAA?limit=1000&interval=1m&since={since}").json())

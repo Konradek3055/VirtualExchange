@@ -163,8 +163,9 @@ def _label(bucket: int) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.gmtime(bucket))
 
 
-def get(symbol: str, seconds: int, limit: int) -> list[dict] | None:
-    """Ostatnie `limit` świec instrumentu w formacie GET /candles, albo None, gdy historia nie jest jeszcze gotowa."""
+def get(symbol: str, seconds: int, limit: int, since: int | None = None) -> list[dict] | None:
+    """Ostatnie `limit` świec instrumentu w formacie GET /candles (od przedziału `since`, jeśli podany),
+    albo None, gdy historia nie jest jeszcze gotowa."""
     with connect() as db:
         if not ready(db):
             return None
@@ -172,8 +173,8 @@ def get(symbol: str, seconds: int, limit: int) -> list[dict] | None:
     if dirty:
         rebuild_dirty(symbol)
     with connect() as db:
-        rows = db.execute("SELECT bucket, open, high, low, close, volume FROM candles WHERE symbol=? AND iv=? "
-                          "ORDER BY bucket DESC LIMIT ?", (symbol, seconds, limit)).fetchall()
+        rows = db.execute("SELECT bucket, open, high, low, close, volume FROM candles WHERE symbol=? AND iv=? AND bucket>=? "
+                          "ORDER BY bucket DESC LIMIT ?", (symbol, seconds, since or 0, limit)).fetchall()
     return [{"time": _label(r[0]), "open": r[1], "high": r[2], "low": r[3], "close": r[4], "volume": r[5]}
             for r in reversed(rows)]
 

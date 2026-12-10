@@ -15,6 +15,8 @@ Każdy klient zachowuje się jak dzisiejsza aplikacja (stan z commitu, na który
   powiadomienia co 5 s, miniwykresy co 30 s; czat nie wywołuje odświeżania; jedno pobieranie naraz.
 W obu trybach mierzona jest „świeżość rynku”: czas od sygnału transakcji na oglądanym instrumencie do końca
 pobrania danych, które ją uwzględniają.
+--mode v3 – jak v2, plus świece przyrostowo (`?since=` od ostatniej świecy, całość co 5 min albo przy niespójności;
+  jak CandleSync.kt w aplikacji).
 
 Wynik: zapytania na sekundę, opóźnienia p50/p95/p99 na grupę, bajty przesłane siecią (po kompresji),
 kody 429/5xx, rozłączenia gniazd. --json zapisuje surowe podsumowanie.
@@ -54,8 +56,9 @@ class Stats:
         return xs[min(len(xs) - 1, int(round(p / 100 * (len(xs) - 1))))]
 
 
-async def get(http: httpx.AsyncClient, st: Stats, group: str, path: str, key: str) -> None:
+async def get(http: httpx.AsyncClient, st: Stats, group: str, path: str, key: str):
     t = time.perf_counter()
+    r = None
     try:
         r = await http.get(path, headers={"X-API-Key": key})
         st.codes[r.status_code] += 1
@@ -65,6 +68,7 @@ async def get(http: httpx.AsyncClient, st: Stats, group: str, path: str, key: st
         st.error_kinds[f"{type(e).__name__} {path.split('?')[0]}"] += 1
     st.requests += 1
     st.lat[group].append((time.perf_counter() - t) * 1000)
+    return r
 
 
 async def client(i: int, url: str, key: str, symbols: list[str], symbol: str, stop: float, st: Stats) -> None:
@@ -140,13 +144,20 @@ def signal_symbol(text) -> str | None:
 MARKET_MIN, MARKET_MAX, SIGNAL_MIN, PERIOD, SLOW, SPARKS = 1000, 5000, 3000, 5000, 15000, 30000
 
 
-async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str, stop: float, st: Stats) -> None:
+def label_epoch(label: str) -> int:
+    import calendar
+    return calendar.timegm(time.strptime(label, "%Y-%m-%d %H:%M"))
+
+
+async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str, stop: float, st: Stats,
+                    incremental: bool = False) -> None:
     ws_url = url.replace("https://", "wss://").replace("http://", "ws://").rstrip("/") + "/ws/market"
     limits = httpx.Limits(max_connections=4, max_keepalive_connections=4)
     sig = {"market": 0, "any": 0, "since": None}
     last = {}
     handled = {"market": 0, "assets": 0, "account": 0}
     trades_at = [0.0]
+    raw = {"candles": [], "full_at": 0.0}      # v3: świece w pamięci do pobierania przyrostowego
 
     def since(part: str, now: float) -> float:
         return (now - last[part]) * 1000 if part in last else 1e18
@@ -198,8 +209,23 @@ async def client_v2(i: int, url: str, key: str, symbols: list[str], symbol: str,
                     if "assets" in due:
                         await get(http, st, "lista aktywów", "/assets", key)
                     if "market" in due:
-                        for p in [f"/orderbook/{symbol}", f"/trades/{symbol}", f"/candles/{symbol}?limit=2000&interval=1m"]:
+                        for p in [f"/orderbook/{symbol}", f"/trades/{symbol}"]:
                             await get(http, st, "rynek", p, key)
+                        merged = None
+                        if incremental and raw["candles"] and time.monotonic() - raw["full_at"] < 300:
+                            since_label = raw["candles"][-1]["time"]
+                            r = await get(http, st, "rynek", f"/candles/{symbol}?limit=2000&interval=1m&since={label_epoch(since_label)}", key)
+                            if r is not None and r.status_code == 200:
+                                newer = [c for c in r.json() if c["time"] >= since_label]
+                                if newer and newer[0]["time"] == since_label:
+                                    merged = [c for c in raw["candles"] if c["time"] < since_label] + newer
+                        if merged is None:
+                            r = await get(http, st, "rynek", f"/candles/{symbol}?limit=2000&interval=1m", key)
+                            if incremental and r is not None and r.status_code == 200:
+                                merged = r.json()
+                                raw["full_at"] = time.monotonic()
+                        if incremental and merged is not None:
+                            raw["candles"] = merged[-2000:]
                         if covered is not None:
                             st.freshness.append((time.perf_counter() - covered) * 1000)
                     if "stats" in due:
@@ -242,8 +268,11 @@ async def run(a) -> dict:
     st = Stats()
     t0 = time.time()
     stop = t0 + a.duration
-    runner = client_v2 if a.mode == "v2" else client
-    await asyncio.gather(*(runner(i, a.url, keys[i], symbols, a.symbol, stop, st) for i in range(a.clients)))
+    if a.mode == "legacy":
+        jobs = [client(i, a.url, keys[i], symbols, a.symbol, stop, st) for i in range(a.clients)]
+    else:
+        jobs = [client_v2(i, a.url, keys[i], symbols, a.symbol, stop, st, incremental=a.mode == "v3") for i in range(a.clients)]
+    await asyncio.gather(*jobs)
     took = time.time() - t0
     summary = dict(clients=a.clients, duration_s=round(took, 1), requests=st.requests, rps=round(st.requests / took, 1),
                    wire_mb=round(st.bytes / 1e6, 2), wire_kbps_per_client=round(st.bytes / took / 1024 / a.clients, 1),
@@ -264,8 +293,8 @@ def main() -> None:
     ap.add_argument("--duration", type=int, default=60)
     ap.add_argument("--symbol", default="AAPL")
     ap.add_argument("--json", default="")
-    ap.add_argument("--mode", choices=["legacy", "v2"], default="legacy",
-                    help="legacy = aplikacja do etapu 2, v2 = aplikacja z planistą odświeżania (etap 3)")
+    ap.add_argument("--mode", choices=["legacy", "v2", "v3"], default="legacy",
+                    help="legacy = aplikacja do etapu 2, v2 = z planistą odświeżania (etap 3), v3 = v2 + przyrostowe świece (etap 5)")
     a = ap.parse_args()
     s = asyncio.run(run(a))
     print(json.dumps(s, ensure_ascii=False, indent=2))
