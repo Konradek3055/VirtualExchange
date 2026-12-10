@@ -213,7 +213,7 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
                     QuickButton("Kup", ask, Tv.Up, Modifier.weight(1f)) { ticket = "buy"; store.tradeSide = "buy" }
                 }
             } else {
-                val maxH = (LocalConfiguration.current.screenHeightDp * 0.52f).dp
+                val maxH = (LocalConfiguration.current.screenHeightDp * 0.45f).dp
                 Column(Modifier.fillMaxWidth().heightIn(max = maxH)) {
                     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(I18n.tr("Zlecenie {}").replace("{}", "$symbol/USD"), color = Color.White, fontSize = 14.sp,
