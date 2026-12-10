@@ -816,7 +816,9 @@ def candles(symbol:str,limit:int=100,interval:str="1m",since:int|None=None):
             c["low"] = min(c["low"],p)
             c["close"] = p
             c["volume"] += q
-    out = list(result.values())
+    # Po czasie: transakcje z datą wstecz (boty) mają wyższe id niż późniejsze, a świeca minuty bez innych
+    # transakcji trafiałaby na koniec listy.
+    out = sorted(result.values(), key=lambda c: c["time"])
     if since is not None:
         out = [c for c in out if calendar.timegm(time.strptime(c["time"],"%Y-%m-%d %H:%M")) >= since]
     return out[-limit:]

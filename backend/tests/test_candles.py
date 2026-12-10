@@ -26,7 +26,9 @@ def old_candles(symbol: str, sec: int) -> list[dict]:
         p, q = float(row["price"]), float(row["quantity"])
         c = result.setdefault(label, {"time": label, "open": p, "high": p, "low": p, "close": p, "volume": 0.0})
         c["high"], c["low"], c["close"], c["volume"] = max(c["high"], p), min(c["low"], p), p, c["volume"] + q
-    return list(result.values())
+    # Po czasie, nie w kolejności transakcji: transakcja z datą wstecz (boty) w minucie bez wcześniejszych transakcji
+    # trafiłaby inaczej na koniec listy (tak robił stary algorytm – patrz test_fallback_keeps_time_order).
+    return sorted(result.values(), key=lambda c: c["time"])
 
 
 def same(a: list[dict], b: list[dict]) -> bool:
@@ -257,3 +259,15 @@ def test_incremental_candles_since(client):
     with transaction() as db:
         db.execute("UPDATE candle_state SET value=value-1000000000 WHERE key='boundary'")
     assert same(old, client.get(f"/candles/AAA?limit=1000&interval=1m&since={since}").json())
+
+
+def test_fallback_keeps_time_order(client, monkeypatch):
+    """Tryb zapasowy /candles (historia świec jeszcze się buduje): świeca z transakcji z datą wstecz w minucie bez
+    innych transakcji ląduje na swoim miejscu, nie na końcu (stary algorytm dokładał ją na koniec)."""
+    now = time.time() // 60 * 60
+    insert_trades(30, symbols=("AAA",), start=now - 3600, step=60, seed=21)     # minuty -60 … -31
+    insert_trades(1, symbols=("AAA",), start=now - 7200, seed=22)               # później dopisana, 2 h wstecz
+    monkeypatch.setattr(candles, "get", lambda *a, **k: None)
+    got = client.get("/candles/AAA?limit=100&interval=1m").json()
+    assert [c["time"] for c in got] == sorted(c["time"] for c in got) and len(got) == 31
+    assert same(got, old_candles("AAA", 60))
