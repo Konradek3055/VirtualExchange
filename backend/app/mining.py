@@ -45,14 +45,23 @@ COINS = [
 COIN = {c["symbol"]: c for c in COINS}
 
 HARDWARE = [
-    dict(id="nx2060", kind="gpu", name="Nerovia NX 2060", price=280.0, watts=130.0, hash={"VexHash": 28.0, "KryoHash": 18.0},
-         note="Tania na start, słaba sprawność."),
-    dict(id="nx3070", kind="gpu", name="Nerovia NX 3070", price=520.0, watts=140.0, hash={"VexHash": 62.0, "KryoHash": 40.0},
-         note="Najlepszy stosunek mocy do prądu na VexHash."),
-    dict(id="nx3080", kind="gpu", name="Nerovia NX 3080", price=780.0, watts=230.0, hash={"VexHash": 98.0, "KryoHash": 70.0},
-         note="Mocna, ale grzeje i ciągnie prąd."),
-    dict(id="nx4090", kind="gpu", name="Nerovia NX 4090", price=1650.0, watts=320.0, hash={"VexHash": 135.0, "KryoHash": 128.0},
-         note="Flagowiec; najlepsza na KryoHash."),
+    # Karty konsumenckie (NX): tanie, dobre do kopania, mało pamięci do AI. vram w GB, tflops = FP16/BF16 (gęste).
+    dict(id="nx2060", kind="gpu", segment="consumer", name="Nerovia NX 2060", price=280.0, watts=130.0, vram=6, tflops=26.0,
+         hash={"VexHash": 28.0, "KryoHash": 18.0}, note="Tania na start, słaba sprawność."),
+    dict(id="nx3070", kind="gpu", segment="consumer", name="Nerovia NX 3070", price=520.0, watts=140.0, vram=8, tflops=40.0,
+         hash={"VexHash": 62.0, "KryoHash": 40.0}, note="Najlepszy stosunek mocy do prądu na VexHash."),
+    dict(id="nx3080", kind="gpu", segment="consumer", name="Nerovia NX 3080", price=780.0, watts=230.0, vram=10, tflops=60.0,
+         hash={"VexHash": 98.0, "KryoHash": 70.0}, note="Mocna, ale grzeje i ciągnie prąd."),
+    dict(id="nx4090", kind="gpu", segment="consumer", name="Nerovia NX 4090", price=1650.0, watts=320.0, vram=24, tflops=165.0,
+         hash={"VexHash": 135.0, "KryoHash": 128.0}, note="Flagowiec; najlepsza na KryoHash i najlepsza konsumencka do AI."),
+    # Karty profesjonalne (V/H): dużo pamięci i mocy do AI, drogie, kopanie się nimi nie zwraca. H90 tylko w serwerze (SXM).
+    dict(id="nv_v40", kind="gpu", segment="pro", name="Nerovia V40 (48 GB)", price=5200.0, watts=300.0, vram=48, tflops=150.0,
+         hash={"VexHash": 110.0, "KryoHash": 95.0}, stock_cap=12, note="Karta stacji roboczej: 48 GB pamięci, pasywne chłodzenie."),
+    dict(id="nv_v80", kind="gpu", segment="pro", name="Nerovia V80 (80 GB)", price=12500.0, watts=400.0, vram=80, tflops=312.0,
+         hash={"VexHash": 150.0, "KryoHash": 140.0}, stock_cap=8, note="Akcelerator centrum danych, 80 GB HBM."),
+    dict(id="nv_h90", kind="gpu", segment="pro", name="Nerovia H90 SXM (94 GB)", price=28000.0, watts=700.0, vram=94, tflops=990.0,
+         hash={"VexHash": 190.0, "KryoHash": 180.0}, stock_cap=8, server_only=True,
+         note="Najmocniejszy akcelerator AI. Moduł SXM – tylko w serwerze z NVLink."),
     dict(id="hf_s9", kind="asic", name="Hashforge S9", price=180.0, watts=1350.0, hash={"SHA-256": 14.0},
          note="Stary ASIC z drugiej ręki. Opłaca się tylko przy bardzo tanim prądzie."),
     dict(id="hf_s19", kind="asic", name="Hashforge S19", price=1900.0, watts=3250.0, hash={"SHA-256": 95.0},
@@ -63,6 +72,10 @@ HARDWARE = [
          note="Otwarta rama, riser-y, zasilacz 80+ Gold."),
     dict(id="rig6p", kind="rig", name="Rama 6×GPU + zasilacz 1600 W", price=260.0, watts=0.0, hash={}, slots=6, psu=1600.0,
          note="Mocniejszy zasilacz pod NX 3080/4090."),
+    # Serwer: karty połączone NVLink – trening AI skaluje się prawie liniowo (w ramie na riserach x1 – słabo).
+    dict(id="srv8", kind="rig", segment="pro", name="Serwer 8×GPU z NVLink (6 kW)", price=9000.0, watts=0.0, hash={}, slots=8,
+         psu=6000.0, base_watts=600.0, fabric="nvlink", stock_cap=10,
+         note="Serwer do AI: szybkie połączenie kart, procesory i sieć 400 Gb/s. Ciągnie 0,6 kW sam z siebie."),
 ]
 HW = {h["id"]: h for h in HARDWARE}
 
@@ -95,6 +108,11 @@ MODE_WEAR = {"eco": 0.7, "std": 1.0, "oc": 1.7}
 POWER_ACCOUNT = "Sieć energetyczna"
 SHOP_ACCOUNT = "Hurtownia sprzętu"
 MINERS_ACCOUNT = "Górnicy sieci"
+
+
+def stock_cap(hw: dict) -> int:
+    """Pełny magazyn hurtowni dla modelu (sprzęt profesjonalny przychodzi w małych partiach)."""
+    return int(hw.get("stock_cap") or SHOP_STOCK[hw["kind"]])
 
 
 def cooling_mult(level: int) -> float:
@@ -169,10 +187,10 @@ def _shop_state(db, now_min: float) -> dict:
     nxt = float(st.get("next_delivery", now_min + SHOP_DELIVERY_MINUTES))
     stock = st.get("stock", {})
     for h in HARDWARE:
-        stock.setdefault(h["id"], SHOP_STOCK[h["kind"]])
+        stock.setdefault(h["id"], stock_cap(h))
     while now_min >= nxt:
         for h in HARDWARE:
-            full = SHOP_STOCK[h["kind"]]
+            full = stock_cap(h)
             stock[h["id"]] = min(full, int(stock[h["id"]]) + max(1, int(full * SHOP_RESTOCK_SHARE)))
         nxt += SHOP_DELIVERY_MINUTES
     st.update(stock=stock, next_delivery=nxt)
@@ -185,7 +203,7 @@ def _save_shop(db, st: dict) -> None:
 
 def _shop_price(db, hw: dict, stock: int) -> float:
     """Cena katalogowa × braki w magazynie (do +60%) × koniunktura (drożeje, gdy kopanie się opłaca)."""
-    full = SHOP_STOCK[hw["kind"]]
+    full = stock_cap(hw)
     scarcity = 1.0 + 0.6 * max(0.0, 1.0 - stock / full)
     coins = [c["symbol"] for c in COINS if c["algo"] in hw["hash"]]
     if coins:
@@ -323,6 +341,17 @@ def _units(farm: dict) -> list:
             status = "Uszkodzony" if d.get("broken") else ("Wybierz monetę" if coin is None else "Pracuje")
             out.append(dict(device=d, watts=hw["watts"] * MODE_WATTS[mode] if ok else 0.0, hash=h, algo="SHA-256",
                             coin=d.get("coin", ""), status=status))
+        elif d.get("coin") == "AI":
+            # Rama/serwer w laboratorium AI: karty liczą trening, nie kopią. Prąd i ciepło jak przy kopaniu.
+            cards = [c for c in _gpus_on(farm, d["id"]) if not c.get("broken")]
+            # Bez treningu i bez klientów karty stoją bezczynnie i biorą ok. 15% mocy.
+            busy = 1.0 if farm.get("ai_busy") else 0.15
+            full = sum(HW[c["model"]]["watts"] * MODE_WATTS[mode] for c in cards)
+            watts = full * busy
+            status = "Brak kart" if not cards else (f"Za słaby zasilacz ({int(full)} W > {int(hw['psu'])} W)" if full > hw["psu"]
+                                                    else "Laboratorium AI")
+            out.append(dict(device=d, watts=watts + hw.get("base_watts", 35.0) if status == "Laboratorium AI" else 0.0,
+                            hash=0.0, algo="AI", coin="AI", status=status, ai=status == "Laboratorium AI"))
         else:
             cards = [c for c in _gpus_on(farm, d["id"]) if not c.get("broken")]
             algo = coin["algo"] if coin else ""
@@ -342,7 +371,7 @@ def _units(farm: dict) -> list:
                 out.append(dict(device=d, watts=0.0, hash=0.0, algo=algo, coin=d.get("coin", ""), status=status))
             else:
                 h = sum(HW[c["model"]]["hash"].get(algo, 0.0) * _cond_mult(c["condition"]) for c in cards) * MODE_HASH[mode]
-                out.append(dict(device=d, watts=watts + 35.0, hash=h, algo=algo, coin=d["coin"], status=status))
+                out.append(dict(device=d, watts=watts + hw.get("base_watts", 35.0), hash=h, algo=algo, coin=d["coin"], status=status))
     return out
 
 
@@ -402,10 +431,16 @@ def _place(farm: dict, d: dict, loc: dict) -> int:
         d.update(installed=True, coin="VXC" if hw["kind"] == "rig" else "BTC")
         return 1
     for r in farm["devices"]:
-        if HW[r["model"]]["kind"] == "rig" and r.get("installed") and len(_gpus_on(farm, r["id"])) < HW[r["model"]]["slots"]:
+        if HW[r["model"]]["kind"] == "rig" and r.get("installed") and len(_gpus_on(farm, r["id"])) < HW[r["model"]]["slots"] \
+                and fits(hw, HW[r["model"]]):
             d["rig"] = r["id"]
             break
     return 0
+
+
+def fits(card: dict, rig: dict) -> bool:
+    """Moduł SXM (H90) wchodzi tylko do serwera z NVLink; zwykłe karty PCIe – wszędzie."""
+    return not card.get("server_only") or rig.get("fabric") == "nvlink"
 
 
 def _deliver(farm: dict, now_min: float) -> None:
@@ -478,7 +513,11 @@ def _farm_hour(db, account_id: int, farm: dict, hours: float, now_min: float, po
     farm["hour_acc"]["cost"] = farm["hour_acc"].get("cost", 0.0) + (0.0 if farm["no_power"] else float(bill))
     hashes: dict[str, float] = {}
     for u in active:
-        hashes[u["coin"]] = hashes.get(u["coin"], 0.0) + u["hash"] * thr
+        if not u.get("ai"):
+            hashes[u["coin"]] = hashes.get(u["coin"], 0.0) + u["hash"] * thr
+    # Klaster AI z ram/serwerów, które w tej godzinie faktycznie miały prąd (laboratorium liczy na nim trening).
+    from . import ai_lab
+    farm["ai_cluster"] = ai_lab.cluster(farm, [u for u in active if u.get("ai")], thr)
     # Model cieplny po stronie serwera: każda pracująca karta/ASIC grzeje się ponad temperaturę farmy.
     running_ids = set()
     for u in active:
@@ -596,6 +635,12 @@ def step(game_minutes: float) -> None:
                 net["minted"] += _mint(db, miners, sym, to_npc)
             for tacc, amt in to_company.items():
                 net["minted"] += _mint(db, tacc, sym, amt)
+        # Laboratoria AI: postęp treningów na klastrach z tej godziny i sprzedaż dostępu do modeli.
+        from . import ai_lab
+        ai_revenue = ai_lab.step(db, farms, hours, now_min, _time_label(now_min))
+        for acc, usd in ai_revenue.items():
+            if acc in farms:
+                farms[acc]["hour_acc"]["revenue"] = farms[acc]["hour_acc"].get("revenue", 0.0) + usd
         # Godzinowe podsumowania farm
         for acc, farm in farms.items():
             if acc not in player_hash and not farm["devices"]:
@@ -712,9 +757,10 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
                   "Uszkodzony" if d.get("broken") else unit["status"] if unit else
                   "W magazynie" if hw["kind"] == "gpu" and not d.get("rig") else rig_unit["status"] if rig_unit else "Nie zainstalowano")
         devices.append(dict(d, kind=hw["kind"], name=hw["name"], watts=hw["watts"], hash=hw["hash"], psu=hw.get("psu", 0.0),
+                            segment=hw.get("segment", "consumer"), vram=hw.get("vram", 0), tflops=hw.get("tflops", 0.0),
                             slots=hw.get("slots", 0), status=status,
                             unit_watts=unit["watts"] if unit else (hw["watts"] * MODE_WATTS[rig_unit["device"].get("mode", "std")]
-                                                                   if rig_unit and rig_unit["hash"] > 0 else 0.0),
+                                                                   if rig_unit and (rig_unit["hash"] > 0 or rig_unit.get("ai")) else 0.0),
                             unit_hash=gpu_hash if hw["kind"] == "gpu" else (0.0 if stopped else (unit["hash"] if unit else 0.0) * thr),
                             rated_hash=rated if hw["kind"] == "gpu" else (unit["hash"] if unit else 0.0),
                             temp=d.get("temp", farm["temperature"]), temp_source="server",
@@ -738,8 +784,10 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         shop.append(dict(id=h["id"], kind=h["kind"], name=h["name"], watts=h["watts"], price=price, list_price=h["price"],
                          note=_outlook_note(h, o, rank, len(peers), loc["power"]), outlook=o,
                          slots=h.get("slots", 0), psu=h.get("psu", 0.0), hash=h["hash"],
+                         segment=h.get("segment", "consumer"), vram=h.get("vram", 0), tflops=h.get("tflops", 0.0),
+                         fabric=h.get("fabric", "risers" if h["kind"] == "rig" else ""), server_only=bool(h.get("server_only")),
                          vendor={"gpu": "NRVA", "asic": "SLCA"}.get(h["kind"], ""), in_stock=stock > 0, stock=stock,
-                         stock_max=SHOP_STOCK[h["kind"]], import_price=round(price * IMPORT_PREMIUM, 2),
+                         stock_max=stock_cap(h), import_price=round(price * IMPORT_PREMIUM, 2),
                          import_hours=IMPORT_ETA_MINUTES / 60.0))
     shop_info = dict(next_delivery_hours=round(max(0.0, sst["next_delivery"] - now_min) / 60.0, 1),
                      restock=SHOP_RESTOCK_SHARE)
@@ -766,7 +814,8 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         installed_kw=sum(u["watts"] for u in units) / 1000.0,
         running=not stopped and bool(my_hash) and not stale,
         status=("Serwer kopalni nie odpowiada" if stale else "Wybity bezpiecznik" if farm["tripped"] else
-                "Brak środków na prąd" if farm["no_power"] else ("Pracuje" if my_hash else "Stoi")),
+                "Brak środków na prąd" if farm["no_power"] else ("Pracuje" if my_hash else
+                                                                  "Laboratorium AI" if farm.get("ai_cluster", {}).get("cards") else "Stoi")),
         players=active_miners(db),
     )
 
@@ -842,6 +891,8 @@ def action(account_id: int, op: str, body: dict) -> dict:
                 raise MiningError("Wybierz ramę")
             if len(_gpus_on(farm, rig["id"])) >= HW[rig["model"]]["slots"]:
                 raise MiningError("Rama jest pełna")
+            if not fits(HW[d["model"]], HW[rig["model"]]):
+                raise MiningError(f"{HW[d['model']]['name']} to moduł SXM – zamontujesz go tylko w serwerze z NVLink")
             d["rig"] = rig["id"]
         elif op == "uninstall":
             device()["rig"] = 0
@@ -850,6 +901,11 @@ def action(account_id: int, op: str, body: dict) -> dict:
             if mode not in MODE_HASH:
                 raise MiningError("Nieznany tryb")
             device()["mode"] = mode
+        elif op == "coin" and str(body.get("coin", "")) == "AI":
+            d = device()
+            if HW[d["model"]]["kind"] != "rig":
+                raise MiningError("Do laboratorium AI przełączysz ramę albo serwer z kartami")
+            d["coin"] = "AI"
         elif op == "coin":
             d = device()
             coin = COIN.get(str(body.get("coin", "")))
@@ -882,7 +938,7 @@ def action(account_id: int, op: str, body: dict) -> dict:
             if not d.get("broken") and d["condition"] >= 60.0:
                 # Sprawny sprzęt wraca do hurtowni jako odnowiony i zwiększa podaż.
                 sst = _shop_state(db, now_min)
-                sst["stock"][d["model"]] = min(SHOP_STOCK[HW[d["model"]]["kind"]], int(sst["stock"][d["model"]]) + 1)
+                sst["stock"][d["model"]] = min(stock_cap(HW[d["model"]]), int(sst["stock"][d["model"]]) + 1)
                 _save_shop(db, sst)
         elif op == "pool":
             coin = COIN.get(str(body.get("coin", "")))

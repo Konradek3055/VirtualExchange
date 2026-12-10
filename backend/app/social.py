@@ -46,6 +46,8 @@ CHANGELOG = [
         "Handel: ochrona ceny zleceń rynkowych, wartość w USD, szacowana średnia cena, średnia cena zakupu i wynik pozycji",
         "Handel z wykresu: przyciski z cenami kupna i sprzedaży, panel zlecenia pod wykresem, linie zleceń i pozycji na wykresie",
         "Wersja serwera na Oracle Cloud: HTTPS, usługa systemowa, tryb produkcyjny, kopie zapasowe; ostrzeżenie przed http:// do internetu",
+        "Karty konsumenckie i profesjonalne akceleratory (VRAM, TFLOPS), serwer 8×GPU z NVLink, ograniczone dostawy",
+        "Laboratorium AI: trening modeli według praw skalowania, limit pamięci kart, sprzedaż dostępu do modeli",
     ]},
 ]
 DEFAULT_SETTINGS = {

@@ -9,6 +9,7 @@ from .economy.api import router as economy_router
 from . import production
 from .economy import scheduler as economy_scheduler
 from . import market_bots
+from . import ai_lab
 from . import mining
 from . import social
 from fastapi import Request, Path
@@ -466,6 +467,17 @@ def mining_action(op:str, body:dict, x_api_key:str|None=Header(default=None)):
         return mining.action(account["id"], op, body or {})
     except mining.MiningError as error:
         raise HTTPException(400, str(error))
+
+@app.get("/ai")
+def ai_view(x_api_key:str|None=Header(default=None)):
+    """Laboratorium AI: klaster z kopalni, trening, modele i rynek API."""
+    account = account_from_key(x_api_key)
+    return ai_lab.view(account["id"])
+
+@app.post("/ai/{op}")
+def ai_action(op:str, body:dict, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return ai_lab.action(account["id"], op, body or {})
 
 @app.get("/leaderboard")
 def leaderboard(limit:int=20):
