@@ -94,7 +94,7 @@ object Api {
         if (m == null) {
             val context = appContext
             val saved = try {
-                context?.let { OfflinePersistence.load(it) }
+                context?.let { OfflinePersistence.load(it, offlineSlot) }
             } catch (error: Exception) {
                 offlinePersistenceBlocked = true
                 offlineSaveProblem = "Nie udało się wczytać zapisu gry offline. Grasz na tymczasowej sesji, a stary plik jest zachowany " +
@@ -126,7 +126,7 @@ object Api {
         val context = appContext ?: return
 
         try {
-            OfflinePersistence.save(context, m.snapshot())
+            OfflinePersistence.save(context, m.snapshot(), offlineSlot)
             if (offlineSaveProblem.startsWith("Nie udało się zapisać")) offlineSaveProblem = ""
         } catch (error: Exception) {
             offlineSaveProblem = "Nie udało się zapisać gry offline (${error.message ?: "brak miejsca?"}). Postęp od ostatniego zapisu może przepaść."
@@ -159,7 +159,27 @@ object Api {
         applyMode()
     }
 
-    /** Nowa symulacja od zera (nowe saldo gracza, nowe boty i historia). */
+    /** Slot zapisu gry offline (1–5): każdy to osobna gra. Online jest jedna gra – na serwerze. */
+    val offlineSlot: Int get() = (prefs?.getInt("offlineSlot", 1) ?: 1).coerceIn(1, OfflinePersistence.SLOTS)
+
+    /** Sloty z czasem ostatniego zapisu (null = pusty). */
+    fun offlineSlots(): List<Pair<Int, Long?>> =
+        (1..OfflinePersistence.SLOTS).map { s -> s to appContext?.let { OfflinePersistence.savedAt(it, s) } }
+
+    /** Przełączenie na inny slot: bieżąca gra jest najpierw zapisywana, potem wczytuje się wybrana (albo nowa). */
+    fun switchOfflineSlot(slot: Int) {
+        if (slot == offlineSlot || slot !in 1..OfflinePersistence.SLOTS) return
+        stopBotsAndPersist()
+        synchronized(this) {
+            market = null
+            offlinePersistenceBlocked = false
+            offlineSaveProblem = ""
+            prefs?.edit()?.putInt("offlineSlot", slot)?.commit()
+        }
+        applyMode()
+    }
+
+    /** Nowa symulacja od zera w bieżącym slocie (nowe saldo gracza, nowe boty i historia). */
     fun resetOffline() {
         botJob?.cancel()
 
@@ -167,7 +187,7 @@ object Api {
             market = null
             offlinePersistenceBlocked = false
             offlineSaveProblem = ""
-            appContext?.let { OfflinePersistence.clear(it) }
+            appContext?.let { OfflinePersistence.clear(it, offlineSlot) }
         }
 
         applyMode()

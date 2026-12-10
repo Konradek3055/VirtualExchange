@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1077,11 +1078,30 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
         if (!offline && Api.sessionLost && !Api.loggedIn)
             Text("Zapisane logowanie wygasło na tym telefonie – zaloguj się ponownie.", color = Tv.Gold, fontSize = 12.sp)
         if (offline) {
+            // Zapisy offline: każdy slot to osobna gra (online jest jedna – na serwerze).
+            var slot by remember { mutableStateOf(Api.offlineSlot) }
+            val slots = remember(slot) { Api.offlineSlots() }
+            Text("Zapis gry offline", color = Tv.Muted, fontSize = 12.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                slots.forEach { (n, at) ->
+                    Pill(if (at == null) "Slot $n · pusty" else "Slot $n", n == slot) {
+                        if (n != slot) {
+                            Api.switchOfflineSlot(n); slot = n
+                            store.message = if (at == null) "Slot $n: nowa gra offline" else "Wczytano grę ze slotu $n"
+                            scope.launch { store.refreshAll() }
+                        }
+                    }
+                }
+            }
+            slots.firstOrNull { it.first == slot }?.second?.let { at ->
+                Text("Ostatni zapis: " + java.text.SimpleDateFormat("d.MM.yyyy HH:mm", java.util.Locale("pl")).format(java.util.Date(at)),
+                    color = Tv.Muted, fontSize = 12.sp)
+            }
             OutlinedButton(onClick = {
                 Api.resetOffline()
-                store.message = "Utworzono nową symulację offline"
+                store.message = "Utworzono nową symulację offline w slocie ${Api.offlineSlot}"
                 scope.launch { store.refreshAll() }
-            }, shape = RoundedCornerShape(6.dp)) { Text("Zacznij symulację od nowa") }
+            }, shape = RoundedCornerShape(6.dp)) { Text("Zacznij ten slot od nowa") }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TvInput("Adres serwera", url, { url = it }, placeholder = "np. 192.168.1.20:8000 albo https://gra.domena.pl")
