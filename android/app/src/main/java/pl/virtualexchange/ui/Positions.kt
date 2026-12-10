@@ -50,3 +50,12 @@ fun unrealized(pos: Position?, held: Double, last: Double): Pair<Double, Double>
     val pnl = (last - pos.avgCost) * covered
     return pnl to (last / pos.avgCost - 1) * 100
 }
+
+/** Pozycja z odpowiedzi serwera /me/positions (liczona z pełnej historii transakcji). */
+fun positionFromJson(o: JSONObject): Position = Position(
+    tradedQty = o.optString("qty").toDoubleOrNull() ?: 0.0,
+    avgCost = o.optString("avg_cost").toDoubleOrNull() ?: 0.0,
+    realized = o.optString("realized").toDoubleOrNull() ?: 0.0,
+    bought = o.optString("bought").toDoubleOrNull() ?: 0.0,
+    sold = o.optString("sold").toDoubleOrNull() ?: 0.0,
+)

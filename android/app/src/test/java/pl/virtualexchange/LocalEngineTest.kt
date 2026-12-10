@@ -43,6 +43,20 @@ class LocalEngineTest {
         e.checkInvariants()
     }
 
+    @Test fun costBasisSurvivesTradeHistoryAndSnapshot() {
+        val (e, s, b) = engine()
+        e.placeOrder(s, "BTCX", "sell", "limit", bd("5"), bd("100")); e.placeOrder(b, "BTCX", "buy", "limit", bd("5"), bd("100"))
+        e.placeOrder(s, "BTCX", "buy", "limit", bd("4"), bd("110")); e.placeOrder(b, "BTCX", "sell", "limit", bd("4"), bd("110"))
+        e.placeOrder(s, "BTCX", "sell", "limit", bd("1"), bd("130")); e.placeOrder(b, "BTCX", "buy", "limit", bd("1"), bd("130"))
+        val basis = e.basisOf(b)["BTCX"]!!
+        assertEquals(0, basis.qty.compareTo(bd("2")))
+        assertEquals(0, basis.avg()!!.compareTo(bd("115")))
+        assertEquals(0, basis.realized.compareTo(bd("40")))
+        // Po zapisie i odczycie koszt jest ten sam, nawet gdyby transakcji już nie było.
+        val copy = LocalEngine().apply { restore(e.snapshot()) }
+        assertEquals(0, copy.basisOf(b)["BTCX"]!!.avg()!!.compareTo(bd("115")))
+    }
+
     @Test fun timePriorityAtSamePrice() {
         val (e, s, b) = engine()
         val first = e.placeOrder(s, "BTCX", "sell", "limit", bd("1"), bd("100")).order.id

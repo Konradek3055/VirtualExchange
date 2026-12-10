@@ -59,6 +59,27 @@ class Trade(
 )
 
 class Fill(val price: BigDecimal, val quantity: BigDecimal)
+
+/**
+ * Koszt pozycji gracza liczony na bieżąco z każdej transakcji (metoda średniego kosztu). Nie zależy od
+ * przycinania listy transakcji, więc średnia cena zakupu zostaje poprawna także po długiej grze.
+ */
+class Basis(var qty: BigDecimal = BigDecimal.ZERO, var cost: BigDecimal = BigDecimal.ZERO, var realized: BigDecimal = BigDecimal.ZERO,
+            var bought: BigDecimal = BigDecimal.ZERO, var sold: BigDecimal = BigDecimal.ZERO) {
+    fun add(side: String, q: BigDecimal, p: BigDecimal) {
+        if (side == "buy") { qty += q; cost += p * q; bought += q; return }
+        sold += q
+        val covered = q.min(qty)
+        if (covered.signum() > 0) {
+            val avg = cost.divide(qty, 12, java.math.RoundingMode.HALF_UP)
+            realized += (p - avg) * covered
+            cost -= avg * covered
+            qty -= covered
+            if (qty.signum() == 0) cost = BigDecimal.ZERO
+        }
+    }
+    fun avg(): BigDecimal? = if (qty.signum() > 0) cost.divide(qty, 8, java.math.RoundingMode.HALF_UP) else null
+}
 /** Wynik zlecenia; [reason] mówi, czemu reszta zlecenia rynkowego nie weszła (jak na serwerze). */
 class PlaceResult(val order: Order, val fills: List<Fill>, val reason: String? = null) {
     val filled: BigDecimal get() = fills.fold(BigDecimal.ZERO) { a, f -> a + f.quantity }
@@ -111,6 +132,13 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
     val orders = LinkedHashMap<Int, Order>()          // historia + otwarte
     private val open = LinkedHashMap<Int, Order>()    // tylko aktywne (księga)
     val trades = ArrayList<Trade>()
+    /** Koszt pozycji graczy (bez botów): konto → aktywo → koszt. */
+    val basis = HashMap<Int, HashMap<String, Basis>>()
+
+    private fun record(accountId: Int, symbol: String, side: String, qty: BigDecimal, price: BigDecimal) {
+        if (accounts[accountId]?.isBot != false) return
+        basis.getOrPut(accountId) { HashMap() }.getOrPut(symbol) { Basis() }.add(side, qty, price)
+    }
     /** Świece budowane na bieżąco z każdej transakcji; przetrwają przycinanie [trades]. */
     private val candleStore = HashMap<String, CandleSeries>()
     private val issued = HashMap<String, BigDecimal>()
@@ -350,6 +378,8 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             maker.status = "PARTIAL"
         }
         asset.lastPrice = price
+        record(buy.accountId, asset.symbol, "buy", qty, price)
+        record(sell.accountId, asset.symbol, "sell", qty, price)
         val ts = clock()
         trades.add(Trade(++tradeSeq, asset.symbol, price, qty, buy.id, sell.id, buy.accountId, sell.accountId, ts))
         recordCandle(asset.symbol, ts, price, qty)
@@ -420,6 +450,8 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
     }
 
     /** Transakcje konta (najnowsze pierwsze); opcjonalnie jednego aktywa. */
+    fun basisOf(accountId: Int): Map<String, Basis> = synchronized(lock) { basis[accountId]?.toMap() ?: emptyMap() }
+
     fun tradesOf(accountId: Int, symbol: String? = null, limit: Int = 200): List<Trade> = synchronized(lock) {
         trades.asReversed().asSequence()
             .filter { (it.buyerId == accountId || it.sellerId == accountId) && (symbol == null || it.symbol == symbol) }
@@ -585,6 +617,13 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             .put("trades", tradeRows)
             .put("issued", issuedRows)
             .put("candles", candleRows)
+            .put("basis", JSONObject().also { out ->
+                basis.forEach { (acc, m) ->
+                    out.put(acc.toString(), JSONObject().also { o ->
+                        m.forEach { (sym, b) -> o.put(sym, listOf(b.qty, b.cost, b.realized, b.bought, b.sold).joinToString(",") { it.toPlainString() }) }
+                    })
+                }
+            })
     }
 
     /** Odtwarza stan, w tym otwarte zlecenia i ich blokady. */
@@ -686,6 +725,24 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
                 row.getInt("sellerId"),
                 row.getLong("ts"),
             ))
+        }
+
+        basis.clear()
+        val savedBasis = snapshot.optJSONObject("basis")
+        if (savedBasis != null) {
+            for (acc in savedBasis.keys()) {
+                val m = savedBasis.getJSONObject(acc)
+                for (sym in m.keys()) {
+                    val v = m.getString(sym).split(",").map { BigDecimal(it) }
+                    if (v.size == 5) basis.getOrPut(acc.toInt()) { HashMap() }[sym] = Basis(v[0], v[1], v[2], v[3], v[4])
+                }
+            }
+        } else {
+            // Starszy zapis: odtwarzamy koszt z zachowanych transakcji (najlepsze, co da się zrobić).
+            for (t in trades) {
+                record(t.buyerId, t.symbol, "buy", t.quantity, t.price)
+                record(t.sellerId, t.symbol, "sell", t.quantity, t.price)
+            }
         }
 
         val issuedRows = snapshot.getJSONObject("issued")

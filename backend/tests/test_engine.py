@@ -348,3 +348,24 @@ def test_my_trades_lists_only_own_fills_with_side(client):
     assert sold[0]["side"] == "sell"
     assert client.get("/me/trades", headers=other).json() == []
     assert client.get("/me/trades").status_code == 401
+
+
+def test_positions_use_full_history_with_average_cost(client):
+    owner, buyer = world(client)
+    order(client, owner, "BTCX", "sell", "limit", 5, "100")
+    order(client, buyer, "BTCX", "buy", "limit", 5, "100")       # 5 po 100
+    order(client, owner, "BTCX", "buy", "limit", 4, "110")
+    order(client, buyer, "BTCX", "sell", "limit", 4, "110")      # sprzedaż 4 po 110: zysk 40
+    order(client, owner, "BTCX", "sell", "limit", 1, "130")
+    order(client, buyer, "BTCX", "buy", "limit", 1, "130")       # dokupienie 1 po 130
+    p = client.get("/me/positions", headers=buyer).json()["BTCX"]
+    assert D(p["qty"]) == 2 and D(p["avg_cost"]) == 115 and D(p["realized"]) == 40
+    # Historia ograniczona do 1 transakcji nie zmienia kosztu liczonego przez serwer.
+    assert len(client.get("/me/trades?limit=1", headers=buyer).json()) == 1
+
+
+def test_protection_env_nan_falls_back(client, monkeypatch):
+    monkeypatch.setenv("VE_MARKET_PROTECTION_PCT", "nan")
+    owner, buyer = world(client)
+    order(client, owner, "BTCX", "sell", "limit", 1, "10")
+    assert order(client, buyer, "BTCX", "buy", "market", 1).json()["status"] == "FILLED"

@@ -112,6 +112,9 @@ def init_db():
         db.execute("CREATE INDEX IF NOT EXISTS idx_orders_book ON orders(symbol,side,status,id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_orders_match ON orders(symbol,side,status,price_i,id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_trades_symbol ON trades(symbol,id)")
+        # Historia i koszt pozycji gracza: osobno po stronie kupującego i sprzedającego.
+        db.execute("CREATE INDEX IF NOT EXISTS idx_trades_buyer ON trades(buyer_id,id)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_trades_seller ON trades(seller_id,id)")
         db.commit()
         from .economy.store import migrate   # additive economy tables + versioned migrations
         migrate(db)

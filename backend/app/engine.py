@@ -23,6 +23,8 @@ def _protection():
         pct = Decimal(os.environ.get("VE_MARKET_PROTECTION_PCT", "10"))
     except decimal.InvalidOperation:
         pct = Decimal(10)
+    if not pct.is_finite():
+        pct = Decimal(10)
     return max(Decimal("0.5"), min(pct, Decimal(100))) / 100
 
 def get_balance(db, account, symbol):

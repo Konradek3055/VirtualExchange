@@ -23,6 +23,14 @@ class Store {
     var trades by mutableStateOf(listOf<JSONObject>())
     /** Moje wykonane transakcje (najnowsze pierwsze) – do historii i średniej ceny zakupu. */
     var myTrades by mutableStateOf(listOf<JSONObject>())
+    /** Koszt pozycji z serwera (pełna historia): aktywo → qty, avg_cost, realized. */
+    var positions by mutableStateOf(JSONObject())
+    private var tradesAt = 0L
+    private var ordersSeen = ""
+
+    /** Pozycja w aktywie: z serwera, a gdy go nie obsługuje – z pobranej historii transakcji. */
+    fun position(symbol: String): Position? =
+        positions.optJSONObject(symbol)?.let(::positionFromJson) ?: positionOf(myTrades, symbol)
     var bots by mutableStateOf(listOf<JSONObject>())
     var sentiment by mutableStateOf<JSONObject?>(null)
     var leaderboard by mutableStateOf(listOf<JSONObject>())
@@ -129,6 +137,20 @@ class Store {
         }
     }
 
+    /**
+     * Historia moich transakcji i koszt pozycji. Nie przy każdym ticku rynku: po zmianie moich zleceń
+     * (nowe, wykonane, anulowane), na żądanie albo najwyżej co 30 s.
+     */
+    suspend fun refreshTrades(force: Boolean = false) {
+        val seen = orders.joinToString(",") { it.optString("id") + it.optString("status") + it.optString("remaining") }
+        if (!force && seen == ordersSeen && System.currentTimeMillis() - tradesAt < 30_000) return
+        ordersSeen = seen
+        tradesAt = System.currentTimeMillis()
+        // Starszy serwer nie ma tych tras – wtedy po prostu bez średniej ceny zakupu.
+        myTrades = try { Api.getArray("me/trades?limit=200", true).objects() } catch (_: Exception) { myTrades }
+        positions = try { Api.getObject("me/positions", auth = true) } catch (_: Exception) { positions }
+    }
+
     suspend fun refreshAccount() {
         try {
             val identity = Api.getObject("me", auth = true)
@@ -138,8 +160,6 @@ class Store {
             if (!Api.offline) Api.rememberRole(role)
             portfolio = Api.getArray("portfolio", true).objects()
             orders = Api.getArray("orders", true).objects()
-            // Starszy serwer nie ma historii transakcji – wtedy po prostu bez średniej ceny zakupu.
-            myTrades = try { Api.getArray("me/trades?limit=500", true).objects() } catch (_: Exception) { myTrades }
             accountError = ""
         } catch (error: Exception) {
             accountError = error.message ?: "Błąd konta"
@@ -164,6 +184,7 @@ class Store {
             status = "BŁĄD RYNKU: ${error.message}"
         }
         refreshAccount()
+        refreshTrades()
     }
 
     suspend fun refreshNotifications() {

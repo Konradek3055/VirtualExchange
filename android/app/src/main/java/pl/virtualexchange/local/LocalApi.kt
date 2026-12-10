@@ -208,10 +208,18 @@ object LocalApi {
                     JSONObject().put("symbol", sym).put("bids", lv(bids)).put("asks", lv(asks)).toString()
                 }
 
+                method == "GET" && route == "me/positions" -> JSONObject().also { out ->
+                    e.basisOf(m.playerId).forEach { (sym, b) ->
+                        out.put(sym, JSONObject().put("qty", d(b.qty)).put("avg_cost", b.avg()?.let { d(it) } ?: JSONObject.NULL)
+                            .put("realized", d(b.realized.setScale(8, RoundingMode.HALF_UP))).put("bought", d(b.bought)).put("sold", d(b.sold)))
+                    }
+                }.toString()
+
                 method == "GET" && route == "me/trades" -> {
                     val sym = query.split("&").firstOrNull { it.startsWith("symbol=") }?.removePrefix("symbol=")?.uppercase()
+                    val lim = query.split("&").firstOrNull { it.startsWith("limit=") }?.removePrefix("limit=")?.toIntOrNull()?.coerceIn(1, 1000) ?: 200
                     JSONArray().also { arr ->
-                        e.tradesOf(m.playerId, sym).forEach {
+                        e.tradesOf(m.playerId, sym, lim).forEach {
                             val buy = it.buyerId == m.playerId
                             arr.put(JSONObject().put("id", it.id).put("symbol", it.symbol).put("side", if (buy) "buy" else "sell")
                                 .put("price", d(it.price)).put("quantity", d(it.quantity)).put("value", d(it.price * it.quantity))

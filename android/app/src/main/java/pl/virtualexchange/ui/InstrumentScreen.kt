@@ -106,7 +106,7 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
                     val abs24 = if (pct != null && last > 0) last - last / (1 + pct / 100) else 0.0
                     Text(fmtSigned(abs24) + " (" + (pct?.let { fmtPct(it) } ?: fmtPct(0.0)) + ")  24h",
                         color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium, fontFamily = Mono)
-                    positionOf(store.myTrades, symbol)?.takeIf { it.avgCost > 0 }?.let { pos ->
+                    store.position(symbol)?.takeIf { it.avgCost > 0 }?.let { pos ->
                         val held = store.portfolio.firstOrNull { it.optString("symbol") == symbol }
                             ?.let { (it.optString("available").toDoubleOrNull() ?: 0.0) + (it.optString("locked").toDoubleOrNull() ?: 0.0) } ?: 0.0
                         unrealized(pos, held, last)?.let { (v, p) ->

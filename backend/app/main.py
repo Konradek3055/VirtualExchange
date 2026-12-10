@@ -523,26 +523,56 @@ def my_orders(x_api_key:str|None=Header(default=None)):
         ).fetchall()
     return [dict(row) for row in rows]
 
+def _my_fills(db, account_id, symbol=None, limit=None, newest_first=True):
+    """Transakcje konta z obu stron, każda strona przez własny indeks (buyer_id/seller_id, id)."""
+    cond = " AND symbol=?" if symbol else ""
+    args = [account_id] + ([symbol] if symbol else []) + [account_id] + ([symbol] if symbol else [])
+    sql = f"""SELECT id,symbol,price,quantity,buy_order_id AS order_id,created_at,'buy' AS side FROM trades WHERE buyer_id=?{cond}
+              UNION ALL
+              SELECT id,symbol,price,quantity,sell_order_id AS order_id,created_at,'sell' AS side FROM trades WHERE seller_id=?{cond}
+              ORDER BY id {"DESC" if newest_first else "ASC"}"""
+    if limit:
+        sql += " LIMIT ?"; args.append(limit)
+    return db.execute(sql, args).fetchall()
+
 @app.get("/me/trades")
 def my_trades(symbol:str|None=None,limit:int=200,x_api_key:str|None=Header(default=None)):
     """Moje wykonane transakcje (najnowsze pierwsze): strona, cena, ilość, wartość, numer zlecenia."""
     account = account_from_key(x_api_key)
     limit = max(1,min(limit,1000))
-    sql = """SELECT id,symbol,price,quantity,buy_order_id,sell_order_id,buyer_id,seller_id,created_at
-             FROM trades WHERE (buyer_id=? OR seller_id=?)"""
-    args = [account["id"],account["id"]]
-    if symbol:
-        sql += " AND symbol=?"; args.append(symbol.strip().upper())
-    sql += " ORDER BY id DESC LIMIT ?"; args.append(limit)
     with connect() as db:
-        rows = db.execute(sql,args).fetchall()
-    out = []
+        rows = _my_fills(db, account["id"], symbol.strip().upper() if symbol else None, limit)
+    return [{"id":r["id"],"symbol":r["symbol"],"side":r["side"],"price":r["price"],"quantity":r["quantity"],
+             "value":str((Decimal(r["price"])*Decimal(r["quantity"])).quantize(Decimal("0.00000001"))),
+             "order_id":r["order_id"],"created_at":r["created_at"]} for r in rows]
+
+@app.get("/me/positions")
+def my_positions(x_api_key:str|None=Header(default=None)):
+    """Koszt pozycji z całej historii transakcji (metoda średniego kosztu): ilość kupiona i niesprzedana,
+    średnia cena zakupu, zrealizowany wynik. Monety z kopalni czy akcje z emisji nie mają ceny zakupu."""
+    account = account_from_key(x_api_key)
+    with connect() as db:
+        rows = _my_fills(db, account["id"], newest_first=False)
+    pos = {}
     for r in rows:
-        buy = r["buyer_id"] == account["id"]
-        out.append({"id":r["id"],"symbol":r["symbol"],"side":"buy" if buy else "sell","price":r["price"],
-                    "quantity":r["quantity"],"value":str((Decimal(r["price"])*Decimal(r["quantity"])).quantize(Decimal("0.00000001"))),
-                    "order_id":r["buy_order_id"] if buy else r["sell_order_id"],"created_at":r["created_at"]})
-    return out
+        p = pos.setdefault(r["symbol"], {"qty":Decimal(0),"cost":Decimal(0),"realized":Decimal(0),"bought":Decimal(0),"sold":Decimal(0)})
+        price, q = Decimal(r["price"]), Decimal(r["quantity"])
+        if r["side"] == "buy":
+            p["qty"] += q; p["cost"] += price*q; p["bought"] += q
+        else:
+            p["sold"] += q
+            covered = min(q, p["qty"])
+            if covered > 0:
+                avg = p["cost"]/p["qty"]
+                p["realized"] += (price-avg)*covered
+                p["cost"] -= avg*covered
+                p["qty"] -= covered
+                if p["qty"] == 0:
+                    p["cost"] = Decimal(0)
+    step = Decimal("0.00000001")
+    return {s:{"qty":str(p["qty"].normalize()),"avg_cost":str((p["cost"]/p["qty"]).quantize(step)) if p["qty"] > 0 else None,
+               "realized":str(p["realized"].quantize(step)),"bought":str(p["bought"].normalize()),"sold":str(p["sold"].normalize())}
+            for s,p in pos.items()}
 
 @app.get("/orderbook/{symbol}")
 def orderbook(symbol:str):

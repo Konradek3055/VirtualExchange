@@ -329,10 +329,15 @@ fun reasonText(reason: String): String = when (reason) {
 /** Podsumowanie wykonanego zlecenia (jak potwierdzenie na giełdzie) i jego kolor. */
 fun orderResult(r: JSONObject, symbol: String): Pair<String, Color> {
     val buy = r.optString("side", "buy") == "buy"
-    val filled = r.optString("filled").toDoubleOrNull() ?: 0.0
+    // Starszy serwer nie przysyła podsumowania – liczymy je z listy transakcji w odpowiedzi.
+    val fills = r.optJSONArray("trades")
+    val fromFills = fills?.let { a -> (0 until a.length()).sumOf { a.getJSONObject(it).optString("quantity").toDoubleOrNull() ?: 0.0 } } ?: 0.0
+    val filled = r.optString("filled").toDoubleOrNull() ?: fromFills
     val remaining = r.optString("remaining").toDoubleOrNull() ?: 0.0
-    val avg = r.optString("avg_price").toDoubleOrNull()
-    val value = r.optString("value").toDoubleOrNull() ?: 0.0
+    val valueFromFills = fills?.let { a -> (0 until a.length()).sumOf { i -> a.getJSONObject(i).let {
+        (it.optString("price").toDoubleOrNull() ?: 0.0) * (it.optString("quantity").toDoubleOrNull() ?: 0.0) } } } ?: 0.0
+    val value = r.optString("value").toDoubleOrNull() ?: valueFromFills
+    val avg = r.optString("avg_price").toDoubleOrNull() ?: if (filled > 0) value / filled else null
     val reason = r.optString("reason").takeUnless { it.isBlank() || it == "null" }
     val done = if (avg != null) I18n.tr("po śr. {} USD").replace("{}", fmtPx(avg)) else ""
     return when (r.optString("status")) {
@@ -397,7 +402,7 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
     // Sprawdzenie przed wysłaniem: blokujące błędy wyłączają przycisk, ostrzeżenia tylko informują.
     val blocking: String? = when {
         qtyNum <= 0 -> null
-        kind == "limit" && refPrice <= 0 -> "Podaj cenę"
+        kind == "limit" && (price.isBlank() || refPrice <= 0 || !refPrice.isFinite()) -> "Podaj cenę"
         side == "buy" && kind == "limit" && qtyNum * refPrice > usdAvail + 1e-9 ->
             I18n.tr("Za mało USD: potrzeba {}, dostępne {}").replaceFirst("{}", fmtUsd(qtyNum * refPrice)).replaceFirst("{}", fmtUsd(usdAvail))
         side == "buy" && kind == "market" && usdAvail <= 0 -> "Brak dostępnych USD"
@@ -487,8 +492,8 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
                     TvStepper(
                         total, { v ->
                             total = v; pctSel = 0
-                            val t = v.replace(',', '.').toDoubleOrNull() ?: 0.0
-                            qty = if (t > 0 && refPrice > 0) plainNum(BigDecimal(t).divide(BigDecimal(refPrice), 8, RoundingMode.DOWN).toPlainString()) else ""
+                            val t = v.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+                            qty = if (t > 0 && refPrice > 0 && refPrice.isFinite()) plainNum(BigDecimal(t).divide(BigDecimal(refPrice), 8, RoundingMode.DOWN).toPlainString()) else ""
                         }, "Wartość (USD)",
                         onMinus = {}, onPlus = {}, enabled = refPrice > 0, suffix = "USD",
                     )
@@ -517,6 +522,7 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
                                     result = orderResult(response, symbol)
                                     qty = ""; total = ""; pctSel = 0
                                     store.refreshAll()
+                                    store.refreshTrades(force = true)
                                 } catch (error: Exception) {
                                     result = (error.message ?: "Błąd zlecenia") to Tv.Down
                                 } finally {
@@ -597,7 +603,7 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
 private fun PositionPanel(store: Store, symbol: String, usdRow: JSONObject?, row: JSONObject?) {
     val held = (row?.dec("available") ?: 0.0) + (row?.dec("locked") ?: 0.0)
     val last = store.lastPrice.toDoubleOrNull() ?: 0.0
-    val pos = positionOf(store.myTrades, symbol)
+    val pos = store.position(symbol)
     val pnl = unrealized(pos, held, last)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -816,7 +822,7 @@ fun TvPortfolioTab(
     // Wynik niezrealizowany każdej pozycji (z historii transakcji) i suma dla portfela.
     val pnls = holdings.associate { (row, _) ->
         val sym = row.optString("symbol")
-        sym to unrealized(positionOf(store.myTrades, sym), row.dec("available") + row.dec("locked"), row.optDouble("last_price", 0.0))
+        sym to unrealized(store.position(sym), row.dec("available") + row.dec("locked"), row.optDouble("last_price", 0.0))
     }
     val pnlTotal = pnls.values.filterNotNull().sumOf { it.first }
     val pnlBase = pnls.values.filterNotNull().sumOf { (v, p) -> if (p != 0.0) v / (p / 100) else 0.0 }
@@ -901,7 +907,7 @@ fun TvPortfolioTab(
                     val name = displayName(store.assets.firstOrNull { it.optString("symbol") == symbol }?.optString("name", symbol) ?: symbol)
                     HoldingRow(symbol, name, row.dec("available") + row.dec("locked"), value, row.dec("locked"),
                         changePct(store, symbol), showValues, pnls[symbol],
-                        positionOf(store.myTrades, symbol)?.avgCost?.takeIf { it > 0 }) { store.selected = symbol; onOpen() }
+                        store.position(symbol)?.avgCost?.takeIf { it > 0 }) { store.selected = symbol; onOpen() }
                 }
             }
             1 -> {
