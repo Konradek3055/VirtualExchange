@@ -489,13 +489,15 @@ fun TvTradeTab(store: Store, scope: CoroutineScope, onChart: () -> Unit = {}) {
                     PercentTrack(pctSel, sideColor) { p -> pctSel = p; qty = if (p == 0) "" else pctQty(store, side, kind, price, p); total = "" }
                     Spacer(Modifier.height(6.dp))
                     // Wartość w USD: wpisz kwotę, a ilość policzy się sama (jak „Total” na giełdach).
+                    val setTotal: (String) -> Unit = { v ->
+                        total = v; pctSel = 0
+                        val t = v.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+                        qty = if (t > 0 && refPrice > 0 && refPrice.isFinite()) plainNum(BigDecimal(t).divide(BigDecimal(refPrice), 8, RoundingMode.DOWN).toPlainString()) else ""
+                    }
                     TvStepper(
-                        total, { v ->
-                            total = v; pctSel = 0
-                            val t = v.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
-                            qty = if (t > 0 && refPrice > 0 && refPrice.isFinite()) plainNum(BigDecimal(t).divide(BigDecimal(refPrice), 8, RoundingMode.DOWN).toPlainString()) else ""
-                        }, "Wartość (USD)",
-                        onMinus = {}, onPlus = {}, enabled = refPrice > 0, suffix = "USD",
+                        total, setTotal, "Wartość (USD)",
+                        onMinus = { setTotal(bump(total, 0.0, -10.0, 2)) }, onPlus = { setTotal(bump(total, 0.0, 10.0, 2)) },
+                        enabled = refPrice > 0, suffix = "USD",
                     )
                     Spacer(Modifier.height(8.dp))
                     TvKv("Dostępne", if (side == "buy") fmtUsd(usdAvail) + " USD" else fmtQty(assetAvail.toString()) + " " + symbol)
