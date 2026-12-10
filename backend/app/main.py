@@ -14,6 +14,7 @@ from . import candles as candles_store
 from . import mining
 from . import social
 from . import ws_hub
+from . import backup
 from fastapi import Request, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.gzip import GZipMiddleware
@@ -50,6 +51,8 @@ async def lifespan(app: FastAPI):
     if os.environ.get("VE_PROFILE_DB") == "1":
         tasks.append(asyncio.create_task(_log_lock_stats()))
     tasks.append(asyncio.create_task(ws_hub.hub.run(ws_validate_many)))
+    if backup.schedule() is not None:
+        tasks.append(asyncio.create_task(backup.run_loop()))
     # Uzupełnianie historii świec w tle (paczkami) – serwer przyjmuje graczy od razu.
     stop_backfill = threading.Event()
     backfill = asyncio.create_task(asyncio.to_thread(candles_store.backfill_all, 0.02, stop_backfill))

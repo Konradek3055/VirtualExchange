@@ -93,6 +93,19 @@ Podczas pracy wyłącza tryb QuickEdit konsoli (kliknięcie w okno wstrzymywało
 
 Serwer działa niezależnie od aplikacji: rynek, kopalnia i firmy idą dalej, także gdy nikt nie jest zalogowany.
 
+### Kopie zapasowe
+
+Serwer sam robi kopię bazy co 6 h i trzyma 14 ostatnich (3,5 dnia) – domyślnie w folderze `backups` obok skryptu.
+Lepiej wskazać inny dysk albo folder synchronizowany z chmurą, bo awaria dysku zabrałaby bazę razem z kopiami:
+
+```powershell
+setx VE_BACKUP_DIR "D:\Kopie\VirtualExchange"     # potem nowe okno i start_server.bat
+```
+
+Przywracanie (przy **zatrzymanym** serwerze): `restore_backup.bat` – lista kopii, próba na kopii tymczasowej,
+potwierdzenie słowem TAK. Obecna baza nie jest kasowana, tylko odkładana do `backend\przed-przywroceniem\<data>`.
+Raz na jakiś czas warto sprawdzić, czy kopie dają się przywrócić: `restore_backup.ps1 -Check` (nic nie zmienia).
+
 ## Uruchomienie ręczne (Linux, macOS, Termux)
 
 ```bash
@@ -130,6 +143,7 @@ Tylko właściciel nadaje role administratora i developera, wymusza reset hasła
 | `VE_WS_PENDING_PER_IP`, `VE_WS_PENDING_TOTAL` | gniazda `/ws/v2` czekające na logowanie (najwyżej 5 s) z jednego adresu / łącznie, domyślnie 20 / 200 |
 | `VE_DEMO_ACCOUNT=1` | konto demo ze znanym kluczem, tylko do testów lokalnych |
 | `VE_ENV=production` | tryb serwera publicznego (wersja na Oracle) |
+| `VE_BACKUP_DIR`, `VE_BACKUP_HOURS`, `VE_BACKUP_KEEP` | kopie bazy robione przez serwer: folder, co ile godzin (domyślnie 6), ile ostatnich zostawić (14) |
 | `VE_PROXY=cloudflare` | serwer za tunelem Cloudflare: prawdziwy adres gracza z nagłówka `CF-Connecting-IP` (tylko od lokalnego `cloudflared`) – bez tego wszyscy gracze mają jeden adres i wspólne limity |
 
 ## Aplikacja Android

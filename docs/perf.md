@@ -347,3 +347,40 @@ Porównanie z v3 (etap 5) na tej samej bazie:
 - pierwszy przebieg wykazał 5 / 27 / 56 zerwań: limit 5 gniazd czekających na logowanie z jednego adresu był za
   ciasny, gdy wielu graczy łączy się naraz zza jednego adresu (tu wszyscy z 127.0.0.1; w praktyce CGNAT po
   restarcie serwera). Domyślny limit podniesiony do 20 (`VE_WS_PENDING_PER_IP`), w pomiarze 1000 – zerwań 0.
+
+## Etap 8 – kopie zapasowe i przywracanie na Windows
+
+- Serwer robi kopie sam, gdy ustawiono `VE_BACKUP_DIR` (`start_server.ps1` ustawia domyślnie folder `backups`):
+  co `VE_BACKUP_HOURS` (6) godzin, zostawia `VE_BACKUP_KEEP` (14) ostatnich. Po restarcie nie czeka pełnego okresu,
+  jeśli ostatnia kopia jest stara, ani nie robi nowej, jeśli jest świeża; pierwsza kopia minutę po starcie.
+  Kopia przez mechanizm kopii SQLite (spójna w trakcie zapisów), kontrola spójności, zapis przez plik tymczasowy;
+  nieudana kopia (pełny dysk, odłączony dysk sieciowy) nie zatrzymuje gry – ponowna próba za godzinę.
+- Kopia to jeden samodzielny plik (tryb dziennika DELETE, bez `-wal`/`-shm` obok); serwer po przywróceniu sam wraca
+  do WAL.
+- `python -m app.restore` / `restore_backup.bat`:
+  - `--check` – próba na kopii w katalogu tymczasowym: spójność, wymagane tabele, migracje jak przy starcie
+    serwera (w osobnym procesie), porównanie liczby kont i transakcji przed i po – bieżąca baza nie jest ruszana;
+  - przywrócenie odmawia, gdy serwer odpowiada na `/health` albo baza jest otwarta przez inny proces; obecna baza
+    razem z `-wal` i `-shm` (mogą zawierać zatwierdzone zmiany) jest przenoszona do `przed-przywroceniem\<data>`,
+    nowa trafia na miejsce dopiero po kontroli (plik tymczasowy + podmiana).
+
+Testy (`tests/test_backup_restore.py`, 7): przywrócenie z odłożeniem poprzedniej bazy (i jej danymi), próba bez
+zmian w bazie, odmowa dla uszkodzonego pliku, obcej bazy, brakującego pliku i samej bieżącej bazy, odmowa przy
+działającym serwerze i przy bazie otwartej przez inny proces, harmonogram, pętla serwera z rotacją kopii.
+
+### Próba na bazie z pomiarów (300 346 transakcji, 108 kont, 41 MB; Linux, 2 rdzenie)
+
+| krok | czas | wynik |
+|---|---|---|
+| kopia przy działającym serwerze | 0,6 s | zapisana, spójna |
+| przywrócenie przy działającym serwerze | 0,6 s | odmowa: „Serwer działa – zatrzymaj go…”, kod 1 |
+| próba (`--check`) | 1,5 s | udana, liczby kont i transakcji zgodne po migracjach |
+| przywrócenie po zatrzymaniu serwera | 1,3 s | przywrócona, poprzednia baza w `przed-przywroceniem\20261210-200125` |
+
+Ta sama procedura **na Windowsie jest jeszcze do sprawdzenia** (tu nie ma Windowsa): `restore_backup.ps1 -Check`
+przy działającym serwerze, potem zatrzymanie serwera, `restore_backup.bat`, start serwera i zalogowanie się.
+Na Windowsie jest dodatkowa ochrona: otwartego pliku bazy nie da się przenieść, więc przywrócenie przy
+działającym serwerze zawiedzie także wtedy, gdyby sprawdzenie `/health` coś przeoczyło.
+
+Przy okazji znaleziony błąd w samym narzędziu: sprawdzanie kopii zostawiało obok niej pliki `-shm`/`-wal`
+(kopia była w trybie WAL) – poprawione (kopie w trybie DELETE, sprawdzanie z `immutable=1`).

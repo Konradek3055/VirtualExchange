@@ -14,6 +14,11 @@ $env:VE_ECONOMY_ENABLED = "1"
 $env:VE_ECONOMY_AUTO_BOOTSTRAP = "1"
 $env:VE_ECONOMY_AUTOTICK_SECONDS = "15"
 
+# Kopie zapasowe bazy robi sam serwer (co 6 h, 14 ostatnich). Domyślnie folder "backups" obok skryptu;
+# lepiej wskazać inny dysk albo folder OneDrive/Google Drive (awaria dysku zabrałaby bazę razem z kopiami):
+#   setx VE_BACKUP_DIR "D:\Kopie\VirtualExchange"   (potem nowe okno PowerShell)
+if (-not $env:VE_BACKUP_DIR) { $env:VE_BACKUP_DIR = Join-Path $PSScriptRoot "backups" }
+
 # Wybór prawdziwego adresu IPv4 w sieci lokalnej (pomija vEthernet, WSL, Tailscale i link-local)
 $lanIp = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
     $_.InterfaceAlias -notlike "*vEthernet*" -and
@@ -43,6 +48,7 @@ if ($tailscaleIp) {
 Write-Host "  API Docs         : http://127.0.0.1:8000/docs" -ForegroundColor Cyan
 Write-Host "  Panel admina     : http://localhost:8000/admin/panel" -ForegroundColor Cyan
 Write-Host "  Role na serwerze : .venv\Scripts\python.exe -m app.manage list" -ForegroundColor Gray
+Write-Host "  Kopie bazy       : $env:VE_BACKUP_DIR (co 6 h; przywracanie: restore_backup.bat)" -ForegroundColor Gray
 Write-Host "====================================================" -ForegroundColor Green
 Write-Host ""
 
@@ -75,4 +81,3 @@ while ($true) {
     Write-Host "[VirtualExchange] Serwer zatrzymał się (kod $code) – restart za 3 s. Ctrl+C, aby zakończyć." -ForegroundColor Red
     Start-Sleep -Seconds 3
 }
-

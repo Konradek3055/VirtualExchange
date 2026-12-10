@@ -26,6 +26,23 @@ jobs:
           shellcheck -x -P SCRIPTDIR -s bash deploy/oracle/install.sh deploy/oracle/update.sh deploy/oracle/restore.sh deploy/oracle/common.sh deploy/oracle/ve-manage
           for f in deploy/oracle/*.service deploy/oracle/*.timer; do systemd-analyze verify "$f" 2>&1 | grep -v "Failed to open\|No such file\|not executable\|/opt/virtualexchange" || true; done
 
+      - name: Check Windows scripts
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($f in Get-ChildItem -Path . -Filter *.ps1 -Recurse -File) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
+            foreach ($e in $errors) { Write-Host "::error file=$($f.FullName),line=$($e.Extent.StartLineNumber)::$($e.Message)"; $failed = $true }
+            Write-Host "$($f.Name): $(@($errors).Count) błędów składni"
+          }
+          if (Get-Module -ListAvailable PSScriptAnalyzer) {
+            $issues = @(Invoke-ScriptAnalyzer -Path . -Recurse -Severity Error)
+            $issues | Format-Table RuleName, ScriptName, Line, Message -AutoSize | Out-String -Width 200 | Write-Host
+            if ($issues.Count) { $failed = $true }
+          }
+          if ($failed) { exit 1 }
+
   android:
     runs-on: ubuntu-latest
     steps:

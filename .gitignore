@@ -13,3 +13,5 @@ backend/*.bak
 # Testy wydajności (tools/loadtest): bazy i klucze graczy testowych
 data/loadtest*
 *loadtest_keys*.txt
+/backups/
+backend/przed-przywroceniem/

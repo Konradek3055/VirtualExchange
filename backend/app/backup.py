@@ -1,6 +1,8 @@
 """Kopia zapasowa bazy SQLite bez zatrzymywania serwera.
 
 Użycie:  python -m app.backup <katalog> [--keep 14]
+Serwer robi kopie sam, gdy ustawiono VE_BACKUP_DIR (co VE_BACKUP_HOURS h, domyślnie 6; VE_BACKUP_KEEP kopii,
+domyślnie 14 = 3,5 dnia). Przywracanie: python -m app.restore (opis w app/restore.py).
 
 Korzysta z wbudowanego mechanizmu kopii SQLite (spójna kopia także w trakcie zapisów, tryb WAL), zapisuje
 plik `virtualexchange-RRRRMMDD-GGMMSS.sqlite3`, sprawdza go (`PRAGMA integrity_check`) i usuwa najstarsze
@@ -33,6 +35,8 @@ def backup(target_dir: str | Path, keep: int = 14) -> Path:
         dst = sqlite3.connect(tmp)
         try:
             src.backup(dst)
+            # Kopia jako jeden samodzielny plik (bez -wal/-shm obok); serwer po przywróceniu sam wraca do WAL.
+            dst.execute("PRAGMA journal_mode=DELETE")
             ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
         finally:
             dst.close()
@@ -54,6 +58,55 @@ def backup(target_dir: str | Path, keep: int = 14) -> Path:
     for old in copies[:-keep] if keep > 0 else []:
         old.unlink(missing_ok=True)
     return out
+
+
+# ---------------------------------------------------------------- kopie robione przez sam serwer
+
+FIRST_DELAY = 60.0       # pierwsza kopia po starcie (gdy w katalogu nie ma żadnej) – serwer najpierw wstaje
+RETRY_DELAY = 3600.0     # po nieudanej kopii
+
+
+def schedule() -> tuple[Path, float, int] | None:
+    """(katalog, co ile sekund, ile kopii zostawić) z VE_BACKUP_DIR / VE_BACKUP_HOURS / VE_BACKUP_KEEP, albo None."""
+    directory = os.environ.get("VE_BACKUP_DIR", "").strip()
+    if not directory:
+        return None
+    hours = float(os.environ.get("VE_BACKUP_HOURS", "6"))
+    keep = int(os.environ.get("VE_BACKUP_KEEP", "14"))
+    return Path(directory), max(0.05, hours) * 3600, keep
+
+
+def newest_age(directory: Path, now: float | None = None) -> float | None:
+    """Wiek najnowszej kopii w sekundach (None, gdy brak) – po restarcie serwera nie robimy kopii od razu, jeśli
+    ostatnia jest świeża, ani nie czekamy pełnego okresu, jeśli jest stara."""
+    copies = [p for p in directory.glob(f"{PREFIX}*{SUFFIX}") if p.is_file()] if directory.is_dir() else []
+    if not copies:
+        return None
+    return (now or time.time()) - max(p.stat().st_mtime for p in copies)
+
+
+async def run_loop() -> None:
+    import asyncio
+    import logging
+    log = logging.getLogger("virtualexchange.backup")
+    plan = schedule()
+    if plan is None:
+        return
+    directory, every, keep = plan
+    log.warning("Kopie zapasowe: %s, co %.1f h, %d ostatnich", directory, every / 3600, keep)
+    while True:
+        age = newest_age(directory)
+        wait = FIRST_DELAY if age is None else max(0.0, every - age)
+        await asyncio.sleep(wait)
+        try:
+            out = await asyncio.to_thread(backup, directory, keep)
+            log.warning("Kopia zapasowa zapisana: %s", out)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Nieudana kopia (pełny dysk, odłączony dysk sieciowy) nie zatrzymuje gry; ponowna próba za godzinę.
+            log.exception("Kopia zapasowa nie powiodła się – ponowna próba za godzinę")
+            await asyncio.sleep(min(RETRY_DELAY, every))
 
 
 def main(argv: list[str]) -> int:
