@@ -7,6 +7,7 @@
 #
 # Bezpieczne do ponownego uruchomienia: nie nadpisuje bazy ani /etc/virtualexchange.env.
 set -euo pipefail
+# shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 need_root "$@"
 

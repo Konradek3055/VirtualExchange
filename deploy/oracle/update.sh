@@ -3,6 +3,7 @@
 #   sudo ./update.sh            # git pull + kopia bazy + wdrożenie + restart
 #   sudo ./update.sh --no-pull  # bez git pull (np. kod skopiowany ręcznie)
 set -euo pipefail
+# shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 need_root "$@"
 

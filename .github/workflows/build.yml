@@ -23,7 +23,7 @@ jobs:
 
       - name: Check Oracle deploy scripts
         run: |
-          shellcheck -x -s bash deploy/oracle/install.sh deploy/oracle/update.sh deploy/oracle/restore.sh deploy/oracle/common.sh deploy/oracle/ve-manage
+          shellcheck -x -P SCRIPTDIR -s bash deploy/oracle/install.sh deploy/oracle/update.sh deploy/oracle/restore.sh deploy/oracle/common.sh deploy/oracle/ve-manage
           for f in deploy/oracle/*.service deploy/oracle/*.timer; do systemd-analyze verify "$f" 2>&1 | grep -v "Failed to open\|No such file\|not executable\|/opt/virtualexchange" || true; done
 
   android:

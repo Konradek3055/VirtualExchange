@@ -4,6 +4,7 @@
 #   sudo ./restore.sh /var/backups/virtualexchange/virtualexchange-20261210-033000.sqlite3
 # Obecna baza trafia najpierw do kopii zapasowych, więc tę operację da się cofnąć.
 set -euo pipefail
+# shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 need_root "$@"
 
