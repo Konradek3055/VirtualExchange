@@ -555,6 +555,9 @@ def step(game_minutes: float) -> None:
         player_hash: dict[int, dict[str, float]] = {}
         for acc, farm in farms.items():
             if not farm["devices"]:
+                # Bez sprzętu nie ma klastra – inaczej laboratorium liczyłoby na starej wartości.
+                farm["ai_cluster"] = {}
+                farm["ai_busy"] = False
                 continue
             _deliver(farm, now_min)
             farm["last_step"] = time.time()

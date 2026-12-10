@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import math
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
 from fastapi import HTTPException
 
@@ -126,6 +126,17 @@ def estimate(params: float, tokens: float, dataset: str, cl: dict) -> dict:
 
 # ------------------------------------------------------------------ stan
 
+def farm_cluster(farm: dict | None) -> dict:
+    """Klaster z ostatniej godziny farmy; pusta farma (sprzedany sprzęt) nie ma klastra."""
+    if not farm or not farm.get("devices"):
+        return {}
+    return farm.get("ai_cluster") or {}
+
+
+def _serving(lab: dict, m: dict) -> bool:
+    return bool(m.get("deployed")) and not lab.get("job") and not m.get("serving_note")
+
+
 def init_tables(db) -> None:
     db.execute("CREATE TABLE IF NOT EXISTS ai_labs(account_id INTEGER PRIMARY KEY, state TEXT NOT NULL)")
 
@@ -174,11 +185,11 @@ def step(db, farms: dict, hours: float, now_min: float, time_label: str) -> dict
     from . import mining, production
     init_tables(db)
     labs = {r["account_id"]: json.loads(r["state"]) for r in db.execute(
-        "SELECT l.account_id, l.state FROM ai_labs l JOIN accounts a ON a.id=l.account_id WHERE a.banned=0")}
+        "SELECT l.account_id, l.state FROM ai_labs l JOIN accounts a ON a.id=l.account_id WHERE a.banned=0 AND a.deleted=0")}
     # 1) trening
     for acc, lab in labs.items():
         job = lab.get("job")
-        cl = (farms.get(acc) or {}).get("ai_cluster") or {}
+        cl = farm_cluster(farms.get(acc))
         if not job:
             continue
         if not cl or cl.get("tflops_eff", 0.0) <= 0:
@@ -197,14 +208,17 @@ def step(db, farms: dict, hours: float, now_min: float, time_label: str) -> dict
                          loss=round(l, 4), score=score(l), trained_hours=round(job["hours"], 1), created=time_label,
                          deployed=False, price=1.0, served_tokens=0.0, revenue=0.0)
             lab["models"].insert(0, model)
-            del lab["models"][MAX_MODELS:]
+            # Przy limicie znika najstarszy model, który nie obsługuje klientów.
+            while len(lab["models"]) > MAX_MODELS:
+                old = next((x for x in reversed(lab["models"]) if not x.get("deployed")), lab["models"][-1])
+                lab["models"].remove(old)
             lab["job"] = None
             _event(lab, time_label, f"Trening zakończony: {model['name']} – wynik {model['score']}/100.", "good")
     # 2) rynek API: laboratoria spoza gry + modele graczy, których klaster nie trenuje i mieści model
     offers = _npc_offers(now_min)
     serving = []
     for acc, lab in labs.items():
-        cl = (farms.get(acc) or {}).get("ai_cluster") or {}
+        cl = farm_cluster(farms.get(acc))
         for m in lab["models"]:
             if not m.get("deployed"):
                 continue
@@ -225,16 +239,20 @@ def step(db, farms: dict, hours: float, now_min: float, time_label: str) -> dict
     revenue: dict[int, float] = {}
     if due:
         hh = production.households(db)
-        budget = float(mining._usd(db, hh))
+        remaining = mining._usd(db, hh)
         total = sum(v[1] for v in due.values())
-        scale = min(1.0, budget / total) if total > 0 else 0.0      # klienci nie zapłacą więcej, niż mają
+        scale = min(1.0, float(remaining) / total) if total > 0 else 0.0      # klienci nie zapłacą więcej, niż mają
         for acc, (served, usd, share, m) in due.items():
-            pay = Decimal(str(round(usd * scale, 2)))
+            lab = labs[acc]
+            # Grosze poniżej 0,01 USD przechodzą na następną godzinę zamiast znikać; wypłata nigdy nie przekracza kasy.
+            owed = Decimal(repr(usd * scale)) + Decimal(str(lab.get("revenue_carry", "0")))
+            pay = min(owed.quantize(Decimal("0.01"), rounding=ROUND_DOWN), remaining)
+            lab["revenue_carry"] = str(max(Decimal("0"), owed - pay))
             if pay > 0:
                 mining._transfer_usd(db, hh, acc, pay)
+                remaining -= pay
             m["served_tokens"] = m.get("served_tokens", 0.0) + served * scale
             m["revenue"] = round(m.get("revenue", 0.0) + float(pay), 2)
-            lab = labs[acc]
             lab["revenue_total"] = round(lab.get("revenue_total", 0.0) + float(pay), 2)
             lab["last_hour"] = dict(share=round(share, 4), tokens=served * scale / max(hours, 1e-9), revenue=float(pay) / max(hours, 1e-9))
             revenue[acc] = float(pay)
@@ -253,7 +271,7 @@ def step(db, farms: dict, hours: float, now_min: float, time_label: str) -> dict
 
 def _cluster_of(db, account_id: int) -> dict:
     from . import mining
-    return (mining._farm(db, account_id) or {}).get("ai_cluster") or {}
+    return farm_cluster(mining._farm(db, account_id))
 
 
 def view(account_id: int) -> dict:
@@ -275,9 +293,12 @@ def _view(db, account_id: int, now_min: float) -> dict:
     # Rynek do podglądu: laboratoria spoza gry i udostępnione modele wszystkich graczy.
     offers = _npc_offers(now_min)
     names = {r["id"]: r["username"] for r in db.execute("SELECT id, username FROM accounts")}
-    for r in db.execute("SELECT account_id, state FROM ai_labs"):
-        for m in json.loads(r["state"]).get("models", []):
-            if m.get("deployed"):
+    # Te same warunki co przy rozliczeniu: konto aktywne, model udostępniony i faktycznie obsługuje klientów.
+    for r in db.execute("SELECT l.account_id, l.state FROM ai_labs l JOIN accounts a ON a.id=l.account_id "
+                        "WHERE a.banned=0 AND a.deleted=0"):
+        other = json.loads(r["state"])
+        for m in other.get("models", []):
+            if _serving(other, m):
                 offers.append(dict(name=m["name"], owner=names.get(r["account_id"], "?"), score=m["score"], price=m["price"],
                                    npc=False, mine=r["account_id"] == account_id))
     for o, sh in zip(offers, _shares(offers)):
@@ -292,7 +313,7 @@ def _view(db, account_id: int, now_min: float) -> dict:
 def _num(body: dict, key: str, lo: float, hi: float) -> float:
     try:
         v = float(body.get(key))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise AiError(f"Nieprawidłowa wartość: {key}")
     if not math.isfinite(v) or v < lo or v > hi:
         raise AiError(f"{key}: dozwolone od {lo:g} do {hi:g}")
@@ -359,4 +380,11 @@ def action(account_id: int, op: str, body: dict) -> dict:
         else:
             raise AiError("Nieznana operacja laboratorium", 404)
         _save(db, account_id, lab)
+        # Prąd kart w trybie AI liczy kopalnia: od razu pełny pobór przy treningu albo obsłudze klientów, inaczej bieg jałowy.
+        farm = mining._farm(db, account_id)
+        if farm.get("devices"):
+            busy = bool(lab.get("job")) or any(m.get("deployed") for m in lab["models"])
+            if farm.get("ai_busy") != busy:
+                farm["ai_busy"] = busy
+                mining._save_farm(db, account_id, farm)
         return _view(db, account_id, now_min)

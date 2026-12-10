@@ -130,3 +130,78 @@ def test_ai_errors_are_clear(client):
     assert client.post("/ai/train", json={"name": "X1", "params_b": 1e9, "tokens_b": 2}, headers=h).status_code == 400
     assert client.post("/ai/nieznane", json={}, headers=h).status_code == 404
     assert client.get("/ai").status_code == 401
+
+
+def _deployed_model(acc_id, name="Gotowy", score=60.0):
+    with transaction() as db:
+        ai_lab.init_tables(db)
+        lab = ai_lab._new()
+        lab["seq"] = 1
+        lab["models"] = [dict(id=1, name=name, params=1e9, tokens=2e10, dataset="web", loss=2.6, score=score,
+                              trained_hours=1, created="", deployed=True, price=1.0, served_tokens=0.0, revenue=0.0)]
+        ai_lab._save(db, acc_id, lab)
+
+
+def test_selling_hardware_stops_training_and_serving(client):
+    acc, h = _player(client, "sprzedawca")
+    _ai_rig(client, h, n=6)
+    client.post("/ai/train", json={"name": "Duży", "params_b": 0.76, "tokens_b": 15, "dataset": "web"}, headers=h)
+    mining.step(60.0)
+    done = client.get("/ai", headers=h).json()["job"]["flops_done"]
+    assert done > 0
+    for d in client.get("/mining", headers=h).json()["devices"]:
+        if d["kind"] == "gpu":
+            client.post("/mining/sell", json={"device": d["id"]}, headers=h)
+    for d in client.get("/mining", headers=h).json()["devices"]:
+        client.post("/mining/sell", json={"device": d["id"]}, headers=h)
+    assert client.get("/mining", headers=h).json()["devices"] == []
+    for _ in range(3):
+        mining.step(60.0)
+    v = client.get("/ai", headers=h).json()
+    assert v["cluster"] == {} and v["job"]["flops_done"] == done
+
+
+def test_idle_cards_draw_little_power_until_lab_works(client):
+    acc, h = _player(client, "oszczedny")
+    rig = _ai_rig(client, h, n=6)
+    idle = next(d for d in client.get("/mining", headers=h).json()["devices"] if d["id"] == rig)["unit_watts"]
+    client.post("/ai/train", json={"name": "Pracuś", "params_b": 0.125, "tokens_b": 2.5, "dataset": "web"}, headers=h)
+    mining.step(5.0)
+    busy = next(d for d in client.get("/mining", headers=h).json()["devices"] if d["id"] == rig)["unit_watts"]
+    assert busy > 3 * idle
+
+
+def test_api_money_is_conserved_and_capped_by_households(client):
+    accs = []
+    for i in range(3):
+        acc, h = _player(client, f"lab{i}")
+        _ai_rig(client, h, n=6)
+        _deployed_model(acc["id"], name=f"M{i}")
+        accs.append(acc["id"])
+    with transaction() as db:
+        hh = production.households(db)
+        set_balance(db, hh, "USD", D("0.05"), D("0"))        # prawie pusta kasa gospodarstw
+    with transaction() as db:
+        revenue = ai_lab.step(db, {a: mining._farm(db, a) for a in accs}, 1.0, 600.0, "t")
+        assert get_balance(db, hh, "USD")[0] >= 0
+        assert D(str(round(sum(revenue.values()), 2))) <= D("0.05")
+    with transaction() as db:
+        set_balance(db, hh, "USD", D("100000"), D("0"))
+        before = sum(get_balance(db, a, "USD")[0] for a in accs) + get_balance(db, hh, "USD")[0]
+        ai_lab.step(db, {a: mining._farm(db, a) for a in accs}, 1.0, 600.0, "t")
+        after = sum(get_balance(db, a, "USD")[0] for a in accs) + get_balance(db, hh, "USD")[0]
+        assert before == after
+        assert get_balance(db, hh, "USD")[0] < D("100000")
+
+
+def test_others_cannot_touch_my_model_and_huge_numbers_are_rejected(client):
+    owner, _ = _player(client, "wlasciciel")
+    _deployed_model(owner["id"])
+    _, h2 = _player(client, "intruz")
+    assert client.post("/ai/undeploy", json={"model": 1}, headers=h2).status_code == 404
+    assert client.post("/ai/delete", json={"model": 1}, headers=h2).status_code == 404
+    with connect() as db:
+        assert ai_lab._lab(db, owner["id"])["models"][0]["deployed"]
+    r = client.post("/ai/estimate", content='{"params_b": 1' + "0" * 400 + ', "tokens_b": 2}',
+                    headers={**h2, "Content-Type": "application/json"})
+    assert r.status_code == 400
