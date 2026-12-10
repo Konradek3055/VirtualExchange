@@ -167,6 +167,8 @@ object LocalApi {
                 }
 
                 method == "GET" && route == "mining" -> m.miningView().toString()
+                method == "GET" && route == "ai" -> m.aiView().toString()
+                method == "POST" && parts[0] == "ai" && parts.size == 2 -> m.aiAction(parts[1], body ?: JSONObject()).toString()
 
                 method == "GET" && parts[0] == "companies" && parts.size == 3 && parts[2] == "tech" ->
                     m.techView(parts[1]).toString()

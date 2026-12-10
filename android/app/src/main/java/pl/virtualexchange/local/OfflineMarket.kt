@@ -94,6 +94,33 @@ class OfflineMarket(
 
     /** Kopalnia gracza i sieci kryptowalut. Musi powstać przed blokiem init. */
     private val mining = MiningState()
+    /** Serwerownia AI offline (logika 1:1 z serwerem, patrz AiLab.kt). */
+    private val aiLab = AiLab()
+    private val aiBank = object : AiBank {
+        override fun cash() = (engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO).toDouble()
+        override fun pay(amount: BigDecimal, to: String) = playerPays(amount, to)
+        override fun householdsCash(): BigDecimal = householdPool.max(BigDecimal.ZERO)
+        override fun fromHouseholds(amount: BigDecimal) {
+            householdPool = householdPool.subtract(amount)
+            engine.grantAsset(playerId, LocalEngine.USD, amount)
+        }
+        override fun sellToMarket(amount: BigDecimal): Boolean {
+            if (amount > economyPool) return false
+            economyPool = economyPool.subtract(amount)
+            engine.grantAsset(playerId, LocalEngine.USD, amount)
+            return true
+        }
+    }
+    private fun aiNowMin(): Double = (simNow - (if (mining.startedAt == 0L) simNow else mining.startedAt)).coerceAtLeast(0L) / 60_000.0
+
+    @Synchronized
+    fun aiView(): JSONObject = aiLab.view(aiBank, aiNowMin())
+
+    @Synchronized
+    fun aiAction(op: String, body: JSONObject): JSONObject {
+        if (mining.startedAt == 0L) mining.startedAt = simNow
+        return aiLab.action(aiBank, op, body, aiNowMin(), gameTimeLabel())
+    }
 
     private class Seed(val symbol: String, val name: String, val supply: String, val price: String)
 
@@ -220,6 +247,7 @@ class OfflineMarket(
             val added = ensureStarterAssets()
             ensureGiants()
             mining.load(restoredState.optJSONObject("mining"))
+            aiLab.load(restoredState.optJSONObject("ai_lab"))
             mining.ensureNetworks(this::coinPrice)
             restoredState.optJSONObject("fundamentals")?.let { f ->
                 val keys = f.keys()
@@ -269,6 +297,7 @@ class OfflineMarket(
             .put("marketVersion", MARKET_VERSION)
             .put("fundamentals", JSONObject().also { f -> fundamentals.forEach { (k, v) -> f.put(k, v) } })
             .put("mining", mining.toJson())
+            .put("ai_lab", aiLab.toJson())
             .put("lastEconomyTick", lastEconomyTick)
             .put("economyPool", economyPool.toPlainString())
             .put("householdPool", householdPool.toPlainString())
@@ -1076,7 +1105,9 @@ class OfflineMarket(
         val target = max(marketTs + MIN_TICK_MS, wallClock())
         if (target - marketTs > CATCHUP_TICK_MS) catchUpMarket(target) else marketTick(target)
         settleEconomy()
-        miningTick(if (simulatedMs > 0L) simulatedMs else GAME_STEP_MS)
+        val stepMs = if (simulatedMs > 0L) simulatedMs else GAME_STEP_MS
+        miningTick(stepMs)
+        aiLab.step(aiBank, stepMs / HOUR_MS.toDouble(), aiNowMin(), gameTimeLabel())
         engine.prune()
     }
 

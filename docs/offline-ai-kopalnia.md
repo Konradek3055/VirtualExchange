@@ -1,9 +1,17 @@
 # Plan: serwerownia AI i nowa kopalnia w grze offline
 
-Stan (2026-12-10): serwerownia AI (`backend/app/ai_lab.py`, ok. 1000 linii) i nowa kopalnia z serwerami z części
-(`backend/app/mining.py`, 1089 linii) działają tylko na serwerze. Gra offline (`android/.../local/`) ma starą
-kopalnię (`Mining.kt`, 365 linii: same karty, bez serwerów, części, chłodzenia i AI) i nie ma serwerowni AI –
-ekran AI pokazuje offline komunikat „działa na razie tylko online”.
+Stan (2026-12-10, wieczór): **serwerownia AI działa offline** (`local/AiLab.kt`, logika 1:1 z `ai_lab.py`;
+`AiLabTest` porównuje wzory, rynek, pule sprzętu i szacunki z wartościami wygenerowanymi przez serwer
+i sprawdza pełną grę: trening → udostępnienie → przychód, bilans pieniądza). Uproszczenia offline: własny magazyn
+serwerów i kart serwerowni (osobny od kopalni offline), hurtownia bez stanów i importu (zakup od razu), sprzęt się
+nie zużywa, rabat asystenta na płace firm offline jeszcze nie działa.
+
+Zostało: kopalnia offline (`Mining.kt`) nadal w starej wersji (bez serwerów z części, stanów hurtowni, importu) –
+punkt 1 poniżej; potem wspólny magazyn kart kopalni i serwerowni jak na serwerze.
+
+Odświeżenie danych testu po zmianie wzorów na serwerze: skrypt generujący `ai_lab_expected.json` jest w historii
+commita „Serwerownia AI offline” (backend: `ai_lab.loss/score/ft_gain/_shares/pool/train_memory_ok/serve_capacity/
+estimate_*` na stałym zestawie serwerów).
 
 ## Kolejność
 

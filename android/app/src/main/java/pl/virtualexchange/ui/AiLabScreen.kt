@@ -99,12 +99,6 @@ fun AiLabPanel(store: Store, onFarm: () -> Unit) {
 
     LaunchedEffect(Unit) {
         while (true) {
-            if (Api.offline) {                         // serwerownia AI liczy się na razie tylko na serwerze
-                error = "offline"
-                view = null                            // bez starego widoku z serwera po przejściu offline
-                delay(4000)
-                continue
-            }
             try {
                 view = Api.getObject("ai", auth = true)
                 error = ""
@@ -117,9 +111,7 @@ fun AiLabPanel(store: Store, onFarm: () -> Unit) {
     val v = view
     if (v == null) {
         Column(Modifier.padding(16.dp)) {
-            if (Api.offline) EmptyState("Serwerownia AI działa na razie tylko online",
-                "W grze offline jej jeszcze nie ma – połącz się z serwerem, żeby trenować i udostępniać modele.")
-            else if (error.isNotEmpty()) EmptyState("Serwer nie obsługuje jeszcze serwerowni AI",
+            if (error.isNotEmpty()) EmptyState("Serwer nie obsługuje jeszcze serwerowni AI",
                 "Zaktualizuj serwer – nowa wersja ma serwerownię. ($error)")
             else Text("Wczytywanie serwerowni…", color = Tv.Muted)
         }
