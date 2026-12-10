@@ -109,6 +109,10 @@ class ScreenShots {
 
     @Test fun markets() { val s = store(); shot("02-rynki") { TvMarketTab(s) {} } }
 
+    @Test fun instrumentTicket() { val s = store("BTC"); shot("25-wykres-zlecenie", settleMs = 3000, before = {
+        rule.onNodeWithText("Kup").performClick()
+    }) { InstrumentScreen(s, {}, {}) } }
+
     @Test fun instrument() { val s = store("BTC"); shot("03-instrument-btc") { InstrumentScreen(s, {}, {}) } }
 
     @Test fun instrumentCompany() { val s = store("NRVA"); shot("04-instrument-nrva", before = {

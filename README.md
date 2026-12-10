@@ -20,6 +20,10 @@ produkcji i wprowadzają spółki na giełdę. Wszystkie pieniądze są wirtualn
   - szacowana średnia cena zlecenia rynkowego policzona z księgi,
   - sprawdzanie środków przed wysłaniem,
   - potwierdzenie z ilością i średnią ceną wykonania.
+- Handel prosto z wykresu, jak w TradingView:
+  - pod wykresem przyciski „Sprzedaj” i „Kup” z najlepszymi cenami,
+  - po dotknięciu panel zlecenia pod wykresem; dotknięcie poziomu w księdze bierze jego cenę,
+  - na wykresie linie Twoich otwartych zleceń i średniej ceny pozycji.
 - Pozycje jak u brokera: średnia cena zakupu, wynik niezrealizowany i zrealizowany. Do tego historia zleceń i moich transakcji.
 - Wykres w stylu TradingView:
   - interwały od 1 minuty do 1 dnia; świece, Heikin Ashi, słupki, linia i obszar,

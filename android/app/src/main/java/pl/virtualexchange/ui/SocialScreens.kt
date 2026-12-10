@@ -74,6 +74,7 @@ private val LOCAL_CHANGELOG = listOf(
         "Lżejsza i szybsza aplikacja: wydanie zoptymalizowane zamiast wersji debug",
         "Interfejs po polsku i po angielsku (Ustawienia → Język / Language)",
         "Handel: ochrona ceny zleceń rynkowych, wartość w USD, szacowana średnia cena, średnia cena zakupu i wynik pozycji",
+        "Handel z wykresu: przyciski z cenami kupna i sprzedaży, panel zlecenia pod wykresem, linie zleceń i pozycji na wykresie",
         "Kopalnia online pokazuje tylko dane z serwera – bez szacunków telefonu",
     ),
     "0.8" to listOf(

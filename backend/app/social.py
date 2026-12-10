@@ -44,6 +44,7 @@ CHANGELOG = [
         "Wprowadzenie z muzyką zgraną ze scenami, płynniejsze przejścia; lżejsza i szybsza wersja release",
         "Interfejs po polsku i po angielsku (Ustawienia → Język / Language)",
         "Handel: ochrona ceny zleceń rynkowych, wartość w USD, szacowana średnia cena, średnia cena zakupu i wynik pozycji",
+        "Handel z wykresu: przyciski z cenami kupna i sprzedaży, panel zlecenia pod wykresem, linie zleceń i pozycji na wykresie",
     ]},
 ]
 DEFAULT_SETTINGS = {

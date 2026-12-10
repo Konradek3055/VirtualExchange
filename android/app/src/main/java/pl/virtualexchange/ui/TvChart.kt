@@ -142,6 +142,9 @@ private fun DrawScope.txt(
     drawText(r, topLeft = Offset(if (center) x - r.size.width / 2f else x, y))
 }
 
+/** Pozioma linia na wykresie: moje zlecenie albo średnia cena pozycji. */
+data class ChartMark(val price: Double, val label: String, val color: Color)
+
 /** Prostokątny tag na osi cen (ostatnia cena + odliczanie / cena crosshaira). */
 @OptIn(ExperimentalTextApi::class)
 private fun DrawScope.axisTag(
@@ -279,6 +282,7 @@ fun TvChart(
     onToolDone: () -> Unit,
     chartType: ChartType = ChartType.CANDLES,
     modifier: Modifier = Modifier,
+    marks: List<ChartMark> = emptyList(),
 ) {
     var visible by remember { mutableFloatStateOf(48f) }
     var shift by remember { mutableFloatStateOf(0f) }
@@ -637,6 +641,21 @@ fun TvChart(
                         seriesLine(series.macd.second, g.i0, g.i1, SIG_C, 2f, ::cx, ::my)
                     }
                     txt(measurer, "MACD 12,26,9  " + (series.macd.first.getOrNull(li)?.let { fmtNum(it, 4, false) } ?: "—"), 8.dp.toPx(), y0 + 3.dp.toPx(), MACD_C)
+                }
+
+                // Moje zlecenia i średnia cena pozycji (jak linie zleceń w TradingView): etykieta po lewej, cena na osi.
+                marks.forEach { mk ->
+                    if (mk.price < g.price(g.priceBottom) || mk.price > g.price(g.topPad)) return@forEach
+                    val my = g.y(mk.price)
+                    drawLine(mk.color.copy(alpha = 0.85f), Offset(0f, my), Offset(plotW, my), 1.2f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)))
+                    val style = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    val lay = measurer.measure(mk.label, style)
+                    val padX = 5.dp.toPx(); val padY = 2.dp.toPx()
+                    val top = (my - lay.size.height / 2f - padY).coerceIn(g.topPad, g.priceBottom - lay.size.height - 2 * padY)
+                    drawRoundRect(mk.color, Offset(4.dp.toPx(), top), Size(lay.size.width + 2 * padX, lay.size.height + 2 * padY), CornerRadius(3.dp.toPx()))
+                    drawText(lay, topLeft = Offset(4.dp.toPx() + padX, top + padY))
+                    axisTag(measurer, listOf(fmtPx(mk.price)), plotW, my, mk.color, null, Color.White, g.topPad, g.mainBottom)
                 }
 
                 // ostatnia cena: linia + tag z odliczaniem do zamknięcia świecy

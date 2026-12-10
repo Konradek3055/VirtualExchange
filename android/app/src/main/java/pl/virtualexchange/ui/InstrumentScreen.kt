@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.StarBorder
@@ -58,6 +59,11 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
     var rangeId by remember { mutableIntStateOf(0) }
     var tab by remember { mutableIntStateOf(0) }
     var fundamentals by remember(store.selected) { mutableStateOf<JSONObject?>(null) }
+    // Panel zlecenia pod wykresem (jak w TradingView): null = zamknięty, inaczej strona "buy"/"sell".
+    var ticket by remember { mutableStateOf<String?>(null) }
+    var pick by remember { mutableStateOf<PricePick?>(null) }
+    var pickId by remember { mutableIntStateOf(0) }
+    androidx.activity.compose.BackHandler(enabled = ticket != null) { ticket = null }
     val drawings = store.drawings[store.selected] ?: emptyList()
 
     LaunchedEffect(store.interval, store.selected) {
@@ -155,6 +161,7 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
                 onToolDone = { store.tool = DrawTool.NONE },
                 chartType = store.chartType,
                 modifier = Modifier.fillMaxWidth().height(chartHeight),
+                marks = chartMarks(store, symbol),
             )
             HorizontalDivider(color = Tv.Line, thickness = 6.dp)
 
@@ -162,7 +169,8 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
             TvTabs(tabs, tab, { tab = it }, Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
             HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
             when (tab) {
-                0 -> DepthBook(store)
+                // Z otwartym panelem zlecenia dotknięcie poziomu w księdze ustawia cenę limitu.
+                0 -> DepthBook(store) { p -> if (ticket != null) pick = PricePick(p, ++pickId) }
                 1 -> Column(Modifier.padding(vertical = 6.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                         Text("Cena (USD)", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
@@ -189,18 +197,38 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
             Spacer(Modifier.height(12.dp))
         }
 
-        // Stały pasek akcji
+        // Handel bez opuszczania wykresu: przyciski z najlepszymi cenami jak w TradingView, a po dotknięciu
+        // panel zlecenia pod wykresem (wykres zostaje widoczny i działa).
         Column(Modifier.fillMaxWidth().background(Tv.Bar)) {
             HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = { onTrade("buy") }, modifier = Modifier.weight(1f).height(42.dp), shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Tv.Up),
-                ) { Text("Kup", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
-                Button(
-                    onClick = { onTrade("sell") }, modifier = Modifier.weight(1f).height(42.dp), shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Tv.Down),
-                ) { Text("Sprzedaj", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
+            val side = ticket
+            if (side == null) {
+                val bid = store.bids.firstOrNull()?.price
+                val ask = store.asks.firstOrNull()?.price
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QuickButton("Sprzedaj", bid, Tv.Down, Modifier.weight(1f)) { ticket = "sell"; store.tradeSide = "sell" }
+                    val spread = if (bid != null && ask != null) (ask.toDoubleOrNull() ?: 0.0) - (bid.toDoubleOrNull() ?: 0.0) else null
+                    Text(spread?.let { fmtPx(it) } ?: "—", color = Tv.Muted, fontSize = 10.sp, fontFamily = Mono, maxLines = 1,
+                        textAlign = TextAlign.Center, modifier = Modifier.width(56.dp))
+                    QuickButton("Kup", ask, Tv.Up, Modifier.weight(1f)) { ticket = "buy"; store.tradeSide = "buy" }
+                }
+            } else {
+                val maxH = (LocalConfiguration.current.screenHeightDp * 0.52f).dp
+                Column(Modifier.fillMaxWidth().heightIn(max = maxH)) {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(I18n.tr("Zlecenie {}").replace("{}", "$symbol/USD"), color = Color.White, fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("Pełny formularz ›", color = Tv.Gold, fontSize = 12.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable { onTrade(side) }.padding(horizontal = 8.dp, vertical = 6.dp))
+                        IconButton(onClick = { ticket = null }) { Icon(Icons.Outlined.Close, "Zamknij", tint = Tv.Light) }
+                    }
+                    Text("Dotknij poziomu w księdze zleceń, aby wziąć jego cenę.", color = Tv.Muted, fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp))
+                    OrderForm(
+                        store, scope, side, { ticket = it; store.tradeSide = it }, pick,
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }
@@ -225,6 +253,35 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
         )
     }
     if (showPicker) InstrumentPicker(store, onDismiss = { showPicker = false })
+}
+
+/** Przycisk szybkiego handlu: strona i najlepsza cena po drugiej stronie księgi. */
+@Composable
+private fun QuickButton(label: String, price: String?, color: Color, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.height(46.dp).clip(RoundedCornerShape(6.dp)).background(color).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(price?.let { fmtPx(it) } ?: "—", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp, fontFamily = Mono, maxLines = 1)
+    }
+}
+
+/** Linie na wykresie: moje otwarte zlecenia limit i średnia cena zakupu pozycji. */
+@Composable
+private fun chartMarks(store: Store, symbol: String): List<ChartMark> {
+    val out = ArrayList<ChartMark>()
+    store.orders.filter {
+        it.optString("symbol") == symbol && (it.optString("status") == "OPEN" || it.optString("status") == "PARTIAL")
+    }.forEach { o ->
+        val p = o.optString("price").toDoubleOrNull() ?: return@forEach
+        val buy = o.optString("side") == "buy"
+        out += ChartMark(p, I18n.tr(if (buy) "Kup {}" else "Sprzedaj {}").replace("{}", fmtQty(o.optString("remaining"))), if (buy) Tv.Up else Tv.Down)
+    }
+    store.position(symbol)?.takeIf { it.avgCost > 0 && it.tradedQty > 0 }?.let { pos ->
+        out += ChartMark(pos.avgCost, I18n.tr("Śr. cena · {}").replace("{}", fmtQty(pos.tradedQty.toString())), Tv.Gold.copy(alpha = 0.9f))
+    }
+    return out
 }
 
 @Composable
@@ -253,7 +310,7 @@ private fun ToolIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 
 /** Księga w dwóch kolumnach (kupujący | sprzedający), jak w zakładce „Order Book” na Binance. */
 @Composable
-private fun DepthBook(store: Store) {
+private fun DepthBook(store: Store, onPick: (String) -> Unit = {}) {
     val bids = store.bids.take(12)
     val asks = store.asks.take(12)
     val maxQty = (bids + asks).maxOfOrNull { it.qty.toDoubleOrNull() ?: 0.0 }?.takeIf { it > 0 } ?: 1.0
@@ -265,7 +322,7 @@ private fun DepthBook(store: Store) {
         if (bids.isEmpty() && asks.isEmpty()) EmptyState("Pusta księga", "Nikt teraz nie składa ofert na ten instrument.")
         for (i in 0 until maxOf(bids.size, asks.size)) {
             Row(Modifier.fillMaxWidth().height(22.dp)) {
-                Box(Modifier.weight(1f).fillMaxHeight()) {
+                Box(Modifier.weight(1f).fillMaxHeight().clickable(enabled = bids.getOrNull(i) != null) { bids.getOrNull(i)?.let { onPick(it.price) } }) {
                     bids.getOrNull(i)?.let { l ->
                         val f = ((l.qty.toDoubleOrNull() ?: 0.0) / maxQty).toFloat().coerceIn(0.02f, 1f)
                         Box(Modifier.fillMaxHeight().fillMaxWidth(f).align(Alignment.CenterEnd).background(Tv.Up.copy(alpha = 0.13f)))
@@ -275,7 +332,7 @@ private fun DepthBook(store: Store) {
                         }
                     }
                 }
-                Box(Modifier.weight(1f).fillMaxHeight()) {
+                Box(Modifier.weight(1f).fillMaxHeight().clickable(enabled = asks.getOrNull(i) != null) { asks.getOrNull(i)?.let { onPick(it.price) } }) {
                     asks.getOrNull(i)?.let { l ->
                         val f = ((l.qty.toDoubleOrNull() ?: 0.0) / maxQty).toFloat().coerceIn(0.02f, 1f)
                         Box(Modifier.fillMaxHeight().fillMaxWidth(f).align(Alignment.CenterStart).background(Tv.Down.copy(alpha = 0.13f)))
