@@ -9,6 +9,6 @@ if not exist ".venv\Scripts\python.exe" (
     pause
     exit /b 1
 )
-".venv\Scripts\python.exe" -m pip install -q -r ..\tools\loadtest\requirements.txt
+".venv\Scripts\python.exe" -m pip install -q -r requirements.txt -r ..\tools\loadtest\requirements.txt
 ".venv\Scripts\python.exe" ..\tools\loadtest\run_all.py %*
 pause

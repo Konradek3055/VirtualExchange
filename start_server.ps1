@@ -5,7 +5,14 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
     Write-Host "[VirtualExchange] Tworzenie środowiska .venv..." -ForegroundColor Cyan
     python -m venv .venv
     & ".venv\Scripts\python.exe" -m pip install --upgrade pip
-    & ".venv\Scripts\pip.exe" install -r requirements.txt
+}
+# Zależności doinstalowywane także po aktualizacji repozytorium (gdy zmienił się requirements.txt).
+$reqHash = (Get-FileHash "requirements.txt" -Algorithm SHA256).Hash
+$reqStamp = ".venv\requirements.sha256"
+if (-not (Test-Path $reqStamp) -or (Get-Content $reqStamp -Raw).Trim() -ne $reqHash) {
+    Write-Host "[VirtualExchange] Instalacja zależności serwera..." -ForegroundColor Cyan
+    & ".venv\Scripts\python.exe" -m pip install -q -r requirements.txt
+    if ($LASTEXITCODE -eq 0) { Set-Content -Path $reqStamp -Value $reqHash -Encoding ASCII }
 }
 
 $env:VE_MARKET_BOTS_ENABLED = "1"
