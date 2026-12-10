@@ -10,12 +10,14 @@ from . import production
 from .economy import scheduler as economy_scheduler
 from . import market_bots
 from . import ai_lab
+from . import candles as candles_store
 from . import mining
 from . import social
 from fastapi import Request, Path
 from fastapi.responses import HTMLResponse, JSONResponse
 from .companies import (get_company_development, upgrade_company, fund_company, withdraw_company, manage_company_staff)
 import asyncio
+import threading
 import ipaddress
 import os
 import logging
@@ -44,11 +46,20 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(market_bots.run_loop(market_bots.bot_interval_seconds(), notify_many)))
     if os.environ.get("VE_PROFILE_DB") == "1":
         tasks.append(asyncio.create_task(_log_lock_stats()))
+    # Uzupełnianie historii świec w tle (paczkami) – serwer przyjmuje graczy od razu.
+    stop_backfill = threading.Event()
+    backfill = asyncio.create_task(asyncio.to_thread(candles_store.backfill_all, 0.02, stop_backfill))
     try:
         yield
     finally:
         for task in tasks:
             task.cancel()
+        # Wątek uzupełniania kończy bieżącą paczkę (cała albo nic) – czekamy na niego, zanim baza zostanie zamknięta.
+        stop_backfill.set()
+        try:
+            await asyncio.wait_for(asyncio.shield(backfill), 30)
+        except Exception:
+            log.warning("Uzupełnianie świec nie zakończyło się przy zamykaniu – wznowi się przy następnym starcie")
 
 async def _log_lock_stats(every: float = 60.0) -> None:
     """Co minutę w logu: ile transakcji zapisu, ile czekały na blokadę SQLite i jak długo najdłużej ją trzymały."""
@@ -174,9 +185,15 @@ def assets():
 
 @app.get("/stats")
 def stats():
-    """Statystyki aktywów z transakcji z ostatnich 24 godzin."""
+    """Statystyki aktywów z ostatnich 24 godzin (ze świec minutowych, dokładność do minuty)."""
     with connect() as db:
         symbols = [r["symbol"] for r in db.execute("SELECT symbol FROM assets")]
+        fast = candles_store.stats(symbols)
+        if fast is not None:
+            held = candles_store.holders(db)
+            for sym, item in fast.items():
+                item["holders"] = held.get(sym, 0)
+            return JSONResponse(fast)
         rows = db.execute("""
             SELECT symbol,price,quantity FROM trades
             WHERE created_at >= datetime('now','-1 day')
@@ -663,6 +680,10 @@ def candles(symbol:str,limit:int=100,interval:str="1m"):
         raise HTTPException(400,"interval must be one of 1m, 3m, 5m, 15m, 30m, 1h, 4h, 1d")
     sec=INTERVALS[interval]
     limit = max(1,min(limit,1000))
+    fast = candles_store.get(symbol.upper(), sec, limit)
+    if fast is not None:
+        return JSONResponse(fast)       # gotowe typy JSON – bez kosztownego jsonable_encoder dla 1000 świec
+    # Historia świec jeszcze się uzupełnia (pierwsze uruchomienie po aktualizacji) – stare liczenie z transakcji.
     with connect() as db:
         rows = db.execute(
             "SELECT price,quantity,created_at FROM trades WHERE symbol=? ORDER BY id DESC LIMIT ?",

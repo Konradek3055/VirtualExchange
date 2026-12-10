@@ -11,8 +11,20 @@ def db_path():
     """Ścieżka bazy; można nadpisać zmienną VE_DB_PATH (np. w testach)."""
     return Path(os.environ.get("VE_DB_PATH") or DEFAULT_DB_PATH)
 
+class _Connection(sqlite3.Connection):
+    """Połączenie, które po bloku `with connect() as db:` zatwierdza (albo wycofuje) zmiany jak zwykle i dodatkowo
+    się ZAMYKA. Standardowy kontekst sqlite3 tylko zatwierdza – połączenie czekało na odśmiecacz, a przy dużym
+    ruchu otwartych zostawały ich tysiące (wyczerpanie uchwytów plików i pamięci: „unable to open database file”)."""
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 def connect():
-    db = sqlite3.connect(db_path(), timeout=30)
+    db = sqlite3.connect(db_path(), timeout=30, factory=_Connection)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     db.execute("PRAGMA busy_timeout=30000")
@@ -124,6 +136,9 @@ def init_db():
         from .social import init_tables as init_social
         init_social(db)
         db.commit()
+    # Świece liczone przy zapisie transakcji: tabele, wyzwalacze i granica uzupełniania w jednej transakcji zapisu.
+    from .candles import init as init_candles
+    init_candles()
 
 # Pomiar czekania na blokadę zapisu (VE_PROFILE_DB=1): ile transakcji, łączny i najdłuższy czas czekania na
 # BEGIN IMMEDIATE oraz najdłuższe trzymanie blokady. Bez zmiennej – brak jakiegokolwiek narzutu.

@@ -39,6 +39,17 @@ def main() -> None:
     os.environ["VE_RATE_LIMIT_ENABLED"] = "0"
     from fastapi.testclient import TestClient
     from app.main import app
+    from app.db import init_db
+
+    # Stan jak po starcie serwera: migracje i (od etapu 1) uzupełniona historia świec.
+    t = time.perf_counter()
+    init_db()
+    try:
+        from app import candles
+        candles.backfill_all(pause=0)
+    except ImportError:
+        pass
+    print(f"Przygotowanie bazy: {time.perf_counter() - t:.1f} s")
 
     key = Path(a.keys).read_text(encoding="utf-8").split()[0]
     h = {"X-API-Key": key}

@@ -43,3 +43,36 @@ def test_seed_and_bench_run(tmp_path):
     bad = subprocess.run([sys.executable, str(ROOT / "tools/loadtest/seed.py"), "--db", str(tmp_path / "gra.sqlite3")],
                          capture_output=True, text=True, env=env, timeout=60)
     assert bad.returncode != 0
+
+
+def test_connections_close_after_with_block_and_do_not_leak(client):
+    import sqlite3
+    import pytest
+    with dbmod.connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS t_leak(x INTEGER)")
+        db.execute("INSERT INTO t_leak VALUES(1)")
+    with pytest.raises(sqlite3.ProgrammingError):
+        db.execute("SELECT 1")                       # zamknięte
+    with dbmod.connect() as db2:
+        assert db2.execute("SELECT COUNT(*) FROM t_leak").fetchone()[0] == 1   # zatwierdzone
+    proc = Path("/proc/self/fd")
+    if not proc.exists():
+        return
+    path = str(dbmod.db_path())
+
+    def handles():
+        n = 0
+        for fd in proc.iterdir():
+            try:
+                n += os.readlink(fd).startswith(path)
+            except OSError:
+                pass
+        return n
+
+    sym = client.get("/assets").json()[0]["symbol"]
+    for _ in range(5):
+        client.get("/stats"), client.get(f"/candles/{sym}?limit=50&interval=1m"), client.get(f"/orderbook/{sym}")
+    before = handles()
+    for _ in range(100):
+        client.get("/stats"), client.get(f"/candles/{sym}?limit=50&interval=1m"), client.get(f"/orderbook/{sym}")
+    assert handles() <= before + 4                   # 300 zapytań nie zostawia otwartych połączeń
