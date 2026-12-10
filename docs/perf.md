@@ -460,6 +460,10 @@ Dwie rzeczy z tego pomiaru, poprawione:
    przywraca stary sposób). Transakcja i jej atomowość bez zmian – blokadę między procesami pilnuje SQLite. Czas
    kroku trafia do statystyk blokad („gospodarka (osobny proces)”); krok > 2 s jest logowany. Test: krok
    w osobnym procesie przesuwa świat i zachowuje ilość pieniądza.
+   **Uwaga:** proces gospodarki nadal trzyma blokadę zapisu bazy przez cały krok (SQLite: jeden zapisujący naraz),
+   więc zlecenia i boty dalej czekają na koniec kroku. Zmiana skraca tylko czas tej blokady, bo krok nie walczy już
+   o GIL z obsługą graczy (u właściciela przy 100 graczach krok trwał 40–150 ms, przy 200 rozciągnął się do 14,8 s).
+   Gdyby krok sam urósł (np. dużo firm), trzeba go podzielić albo liczyć poza transakcją i zapisywać tylko wynik.
 2. **`/sparks` wolne pod obciążeniem (p95 1,3–2,5 s)**: po wygaśnięciu pamięci każde równoczesne zapytanie
    liczyło i składało odpowiedź od nowa. Teraz gotowa odpowiedź dla całej listy jest w pamięci, a po wygaśnięciu
    liczy ją jedno zapytanie (pozostałe czekają chwilę na wynik). Test: 8 równoczesnych zapytań = jedno liczenie.
