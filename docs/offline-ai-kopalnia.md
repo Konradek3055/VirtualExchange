@@ -28,11 +28,19 @@ Odświeżenie danych testu po zmianie wzorów na serwerze: `cd backend && python
 Zasada: offline to kopia logiki serwera, nie osobna gra – każda zmiana wzorów na serwerze wymaga zmiany
 w Kotlinie i odświeżenia przypadków testowych.
 
-## Następne zadania (zlecone 2026-12-10 wieczorem)
+## Stan zadań (2026-12-11)
 
-1. **Pełne 1:1 z serwerem, bez uproszczeń.** Najpierw kopalnia offline jak `mining.py` (serwery z części,
-   stany hurtowni z dostawami, import z czasem dostawy, zużycie i naprawy, temperatura), potem serwerownia na
-   wspólnym magazynie sprzętu z kopalnią (karty z ram, karty w drodze, `cards_in_rigs`) i rabat asystenta
-   w płacach firm offline. Usunąć z `AiLab.kt` listę uproszczeń i rozszerzyć `AiLabTest` o kroki symulacji.
-2. ~~Zapisy gry offline (sloty)~~ – już są (commit 5f2338d): 5 slotów, Ustawienia → tryb offline → „Zapis gry offline”.
-3. **Lepsze boty rynku** (serwer `market_bots.py` i offline) – po punktach 1–2.
+1. **Zrobione – offline 1:1 z serwerem.** Kopalnia offline ma sprzęt AI jak serwer (NX 4080, karty
+   profesjonalne, serwery z częściami, SXM tylko w HGX); serwerownia pracuje na wspólnym sprzęcie kopalni
+   (jak `in_datacenter`), karty z magazynu kopalni idą do serwerów, rabat asystenta obniża płace firm gracza.
+   Jedyna celowa różnica: offline sprzęt kupuje się od dostawców z gospodarki offline (Nerovia, Sileka; brak
+   towaru = import z dopłatą) zamiast z hurtowni serwera – tak działała kopalnia offline od początku.
+   Testy: `AiLabTest` (zgodność wzorów), `OfflineAiTest` (pełna gra, wspólny sprzęt, przeniesienie zapisu).
+2. **Zrobione – zapisy offline:** 5 slotów (już były); poprawione: zapis przy zejściu aplikacji w tło
+   i od razu po wyborze / wyczyszczeniu slotu.
+3. **Zrobione – mózg botów** (`backend/app/bot_brain.py` = `local/BotBrain.kt`, test zgodności 2304 przypadków):
+   średnia cena zakupu, zasady wyjścia każdej osobowości, limit udziału pozycji, powód decyzji w panelu.
+   Sygnały wejścia botów bez zmian (offline kształtują ceny rynku – ich zmiana wymaga osobnych pomiarów).
+
+Dalsze pomysły na boty (nie zaczęte): zlecenia z limitem dla cierpliwych osobowości, reakcja na wiadomości
+i wyniki firm na serwerze, boty kupujące sprzęt do kopalni i serwerowni.
