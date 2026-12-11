@@ -65,7 +65,16 @@ function Install-Cloudflared {
 function Get-Tunnel([string]$exe) {
     $raw = (& $exe tunnel list --output json --name $TunnelName | Out-String).Trim()
     if (-not $raw -or $raw -eq "null") { return $null }
-    return @($raw | ConvertFrom-Json | Where-Object { $_.name -eq $TunnelName -and -not $_.deleted_at })[0]
+    # Windows PowerShell 5.1 podaje tablicę z JSON jako jeden obiekt – rozwijamy ją ręcznie.
+    $items = @(ConvertFrom-Json $raw) | ForEach-Object { $_ }
+    foreach ($t in $items) {
+        # cloudflared wypisuje deleted_at "0001-01-01T00:00:00Z" dla tuneli, które NIE są usunięte
+        # (PowerShell 7 zamienia to na datę z rokiem 1).
+        $d = $t.deleted_at
+        $deleted = if ($d -is [datetime]) { $d.Year -gt 1 } else { $s = "$d"; [bool]$s -and -not $s.StartsWith("0001-") }
+        if ($t.name -eq $TunnelName -and -not $deleted) { return $t }
+    }
+    return $null
 }
 
 function Save-Config($data) {
