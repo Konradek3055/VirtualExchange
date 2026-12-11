@@ -1,0 +1,4018 @@
+{
+ "goods": [
+  {
+   "id": "ore",
+   "name": "Ruda żelaza",
+   "unit": "t",
+   "base_price": "4",
+   "consumer": false,
+   "importable": true,
+   "basket": 0.0
+  },
+  {
+   "id": "oil",
+   "name": "Ropa naftowa",
+   "unit": "baryłka",
+   "base_price": "6",
+   "consumer": false,
+   "importable": true,
+   "basket": 0.0
+  },
+  {
+   "id": "silicon",
+   "name": "Krzem",
+   "unit": "kg",
+   "base_price": "5",
+   "consumer": false,
+   "importable": true,
+   "basket": 0.0
+  },
+  {
+   "id": "grain",
+   "name": "Zboże",
+   "unit": "t",
+   "base_price": "2",
+   "consumer": false,
+   "importable": true,
+   "basket": 0.0
+  },
+  {
+   "id": "steel",
+   "name": "Stal",
+   "unit": "t",
+   "base_price": "18",
+   "consumer": false,
+   "importable": false,
+   "basket": 0.0
+  },
+  {
+   "id": "chips",
+   "name": "Chipy",
+   "unit": "szt.",
+   "base_price": "55",
+   "consumer": false,
+   "importable": false,
+   "basket": 0.0
+  },
+  {
+   "id": "litho",
+   "name": "Maszyny litograficzne",
+   "unit": "szt.",
+   "base_price": "90000",
+   "consumer": false,
+   "importable": false,
+   "basket": 0.0
+  },
+  {
+   "id": "wafers",
+   "name": "Wafle krzemowe 3 nm",
+   "unit": "szt.",
+   "base_price": "140",
+   "consumer": false,
+   "importable": false,
+   "basket": 0.0
+  },
+  {
+   "id": "fuel",
+   "name": "Paliwo",
+   "unit": "l×100",
+   "base_price": "14",
+   "consumer": true,
+   "importable": false,
+   "basket": 0.2
+  },
+  {
+   "id": "food",
+   "name": "Żywność",
+   "unit": "paczka",
+   "base_price": "7",
+   "consumer": true,
+   "importable": false,
+   "basket": 0.35
+  },
+  {
+   "id": "electronics",
+   "name": "Elektronika",
+   "unit": "szt.",
+   "base_price": "190",
+   "consumer": true,
+   "importable": false,
+   "basket": 0.22
+  },
+  {
+   "id": "machines",
+   "name": "Maszyny",
+   "unit": "szt.",
+   "base_price": "260",
+   "consumer": true,
+   "importable": false,
+   "basket": 0.15
+  },
+  {
+   "id": "gpu",
+   "name": "Akceleratory AI",
+   "unit": "szt.",
+   "base_price": "1800",
+   "consumer": true,
+   "importable": false,
+   "basket": 0.08
+  }
+ ],
+ "facilities": [
+  {
+   "id": "ore_mine",
+   "name": "Kopalnia rudy",
+   "icon": "⛏",
+   "tier": 0,
+   "build_cost": "4000",
+   "workers": 6,
+   "energy": 2.0,
+   "description": "Wydobywa rudę żelaza.",
+   "inputs": {},
+   "outputs": {
+    "ore": 10.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "oil_well",
+   "name": "Szyb naftowy",
+   "icon": "🛢",
+   "tier": 0,
+   "build_cost": "6000",
+   "workers": 5,
+   "energy": 3.0,
+   "description": "Wydobywa ropę.",
+   "inputs": {},
+   "outputs": {
+    "oil": 8.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "silicon_pit",
+   "name": "Odkrywka krzemu",
+   "icon": "◇",
+   "tier": 0,
+   "build_cost": "5000",
+   "workers": 4,
+   "energy": 2.0,
+   "description": "Pozyskuje krzem dla fabryk chipów.",
+   "inputs": {},
+   "outputs": {
+    "silicon": 6.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "farm",
+   "name": "Gospodarstwo rolne",
+   "icon": "🌾",
+   "tier": 0,
+   "build_cost": "2500",
+   "workers": 5,
+   "energy": 1.0,
+   "description": "Uprawia zboże.",
+   "inputs": {},
+   "outputs": {
+    "grain": 20.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "power_plant",
+   "name": "Elektrownia",
+   "icon": "⚡",
+   "tier": 1,
+   "build_cost": "9000",
+   "workers": 4,
+   "energy": 0.0,
+   "description": "Spala ropę i zasila połączone zakłady tańszą energią.",
+   "inputs": {
+    "oil": 4.0
+   },
+   "outputs": {},
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 30.0
+  },
+  {
+   "id": "smelter",
+   "name": "Huta stali",
+   "icon": "🔥",
+   "tier": 1,
+   "build_cost": "12000",
+   "workers": 8,
+   "energy": 6.0,
+   "description": "Przetapia rudę na stal.",
+   "inputs": {
+    "ore": 10.0
+   },
+   "outputs": {
+    "steel": 5.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "refinery",
+   "name": "Rafineria",
+   "icon": "⛽",
+   "tier": 1,
+   "build_cost": "11000",
+   "workers": 6,
+   "energy": 4.0,
+   "description": "Przerabia ropę na paliwo.",
+   "inputs": {
+    "oil": 8.0
+   },
+   "outputs": {
+    "fuel": 6.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "chip_fab",
+   "name": "Fabryka chipów",
+   "icon": "▦",
+   "tier": 1,
+   "build_cost": "30000",
+   "workers": 10,
+   "energy": 10.0,
+   "description": "Produkuje półprzewodniki.",
+   "inputs": {
+    "silicon": 6.0
+   },
+   "outputs": {
+    "chips": 2.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "food_plant",
+   "name": "Zakład spożywczy",
+   "icon": "🥫",
+   "tier": 1,
+   "build_cost": "6000",
+   "workers": 8,
+   "energy": 2.0,
+   "description": "Przetwarza zboże na żywność.",
+   "inputs": {
+    "grain": 20.0
+   },
+   "outputs": {
+    "food": 12.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "electronics_plant",
+   "name": "Montownia elektroniki",
+   "icon": "📱",
+   "tier": 2,
+   "build_cost": "40000",
+   "workers": 12,
+   "energy": 4.0,
+   "description": "Składa urządzenia z chipów i stali.",
+   "inputs": {
+    "chips": 2.0,
+    "steel": 1.0
+   },
+   "outputs": {
+    "electronics": 1.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "machine_works",
+   "name": "Fabryka maszyn",
+   "icon": "⚙",
+   "tier": 2,
+   "build_cost": "35000",
+   "workers": 14,
+   "energy": 5.0,
+   "description": "Buduje maszyny ze stali i chipów.",
+   "inputs": {
+    "steel": 4.0,
+    "chips": 1.0
+   },
+   "outputs": {
+    "machines": 1.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "litho_factory",
+   "name": "Fabryka litografów",
+   "icon": "🔬",
+   "tier": 2,
+   "build_cost": "120000",
+   "workers": 12,
+   "energy": 20.0,
+   "description": "Buduje maszyny litograficzne EUV. Bez nich odlewnie nie wytworzą wafli.",
+   "inputs": {
+    "steel": 2.0,
+    "chips": 1.0
+   },
+   "outputs": {
+    "litho": 0.004
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "foundry",
+   "name": "Odlewnia półprzewodników",
+   "icon": "🏭",
+   "tier": 2,
+   "build_cost": "150000",
+   "workers": 25,
+   "energy": 30.0,
+   "description": "Naświetla wafle 3 nm; zużywa krzem i powoli eksploatuje maszyny litograficzne.",
+   "inputs": {
+    "silicon": 12.0,
+    "litho": 0.004
+   },
+   "outputs": {
+    "wafers": 4.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "gpu_lab",
+   "name": "Montaż akceleratorów AI",
+   "icon": "🧠",
+   "tier": 2,
+   "build_cost": "60000",
+   "workers": 12,
+   "energy": 3.0,
+   "description": "Projektuje i składa akceleratory AI z wafli odlewni.",
+   "inputs": {
+    "wafers": 3.0
+   },
+   "outputs": {
+    "gpu": 1.5
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "store",
+   "name": "Sieć sklepów",
+   "icon": "🏪",
+   "tier": 3,
+   "build_cost": "3000",
+   "workers": 4,
+   "energy": 0.5,
+   "description": "Sprzedaje towary konsumpcyjne ludziom. Bez sklepu nie ma sprzedaży detalicznej.",
+   "inputs": {},
+   "outputs": {},
+   "store_capacity": 40.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "crypto_farm",
+   "name": "Koparka VXC",
+   "icon": "₿",
+   "tier": 3,
+   "build_cost": "15000",
+   "workers": 1,
+   "energy": 12.0,
+   "description": "Kopie VirtualCoin. Nagroda dzielona proporcjonalnie do mocy całej sieci; dużo prądu.",
+   "inputs": {},
+   "outputs": {},
+   "store_capacity": 0.0,
+   "hashrate": 100.0,
+   "makes_energy": 0.0
+  }
+ ],
+ "research": {
+  "food": {
+   "id": "food",
+   "name": "Spożywcza",
+   "icon": "🌾",
+   "nodes": [
+    {
+     "id": "base",
+     "name": "Gospodarstwo i sklep",
+     "icon": "🌱",
+     "max": 1,
+     "base_cost": 0.0,
+     "hours": 0.0,
+     "requires": [],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Pola uprawne i pierwsza sieć sklepów.",
+     "col": 0,
+     "row": 3,
+     "unlocks": [
+      "farm",
+      "store"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "agronomy",
+     "name": "Agronomia i nawożenie",
+     "icon": "🌾",
+     "max": 3,
+     "base_cost": 2000.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "raw",
+     "per_level": 0.06,
+     "description": "Lepsze odmiany, nawozy i płodozmian – wyższe plony.",
+     "col": 1,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "irrigation",
+     "name": "Nawadnianie",
+     "icon": "Water",
+     "max": 3,
+     "base_cost": 2200.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "raw",
+     "per_level": 0.05,
+     "description": "Deszczownie i zbiorniki – plony nie zależą od pogody.",
+     "col": 1,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "food",
+     "name": "Przetwórstwo żywności",
+     "icon": "🥫",
+     "max": 1,
+     "base_cost": 2500.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Linie produkcyjne i normy sanitarne – zboże staje się żywnością.",
+     "col": 1,
+     "row": 3,
+     "unlocks": [
+      "food_plant"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "cold",
+     "name": "Magazyny i chłodnie",
+     "icon": "❄",
+     "max": 3,
+     "base_cost": 2000.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "storage",
+     "per_level": 1.0,
+     "description": "Chłodnie wydłużają trwałość – mniej towaru się marnuje.",
+     "col": 1,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "seeds",
+     "name": "Selekcja nasion",
+     "icon": "Grass",
+     "max": 2,
+     "base_cost": 4000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "agronomy",
+       2
+      ]
+     ],
+     "effect": "raw",
+     "per_level": 0.08,
+     "description": "Własna hodowla odmian odpornych na suszę.",
+     "col": 2,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "energy",
+     "name": "Energetyka",
+     "icon": "⚡",
+     "max": 1,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "food",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Własna elektrownia: tańszy prąd dla połączonych zakładów.",
+     "col": 2,
+     "row": 2,
+     "unlocks": [
+      "power_plant"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "lines",
+     "name": "Linie produkcyjne",
+     "icon": "📈",
+     "max": 3,
+     "base_cost": 4000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "food",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.04,
+     "description": "Szybsze maszyny pakujące i krótsze przezbrojenia.",
+     "col": 2,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "brand",
+     "name": "Marka własna",
+     "icon": "🏷",
+     "max": 3,
+     "base_cost": 3500.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "food",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.08,
+     "description": "Rozpoznawalne opakowania – klienci wybierają Twoje produkty.",
+     "col": 2,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "packaging",
+     "name": "Opakowania próżniowe",
+     "icon": "Inventory",
+     "max": 2,
+     "base_cost": 3000.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "cold",
+       1
+      ]
+     ],
+     "effect": "penalty",
+     "per_level": 0.08,
+     "description": "Dłuższa trwałość – mniej zepsutych dostaw.",
+     "col": 2,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "greenhouse",
+     "name": "Szklarnie całoroczne",
+     "icon": "Park",
+     "max": 1,
+     "base_cost": 12000.0,
+     "hours": 18.0,
+     "requires": [
+      [
+       "seeds",
+       1
+      ],
+      [
+       "irrigation",
+       2
+      ]
+     ],
+     "effect": "raw",
+     "per_level": 0.12,
+     "description": "Warzywa i zboże przez cały rok, niezależnie od sezonu.",
+     "col": 3,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 8,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "refine",
+     "name": "Biopaliwa i rafinacja",
+     "icon": "⛽",
+     "max": 1,
+     "base_cost": 6000.0,
+     "hours": 10.0,
+     "requires": [
+      [
+       "energy",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Paliwo z ropy i odpadów rolnych.",
+     "col": 3,
+     "row": 1,
+     "unlocks": [
+      "refinery"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "haccp",
+     "name": "Normy HACCP",
+     "icon": "HealthAndSafety",
+     "max": 3,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "lines",
+       2
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.03,
+     "description": "Certyfikaty bezpieczeństwa żywności – mniej strat.",
+     "col": 3,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "automation",
+     "name": "Automatyzacja linii",
+     "icon": "🤖",
+     "max": 3,
+     "base_cost": 9000.0,
+     "hours": 14.0,
+     "requires": [
+      [
+       "lines",
+       3
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.05,
+     "description": "Roboty paletyzujące i sterowniki PLC.",
+     "col": 3,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "franchise",
+     "name": "Franczyza",
+     "icon": "🏪",
+     "max": 3,
+     "base_cost": 6000.0,
+     "hours": 10.0,
+     "requires": [
+      [
+       "brand",
+       2
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.1,
+     "description": "Sklepy partnerów pod Twoją marką.",
+     "col": 3,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "coldchain",
+     "name": "Łańcuch chłodniczy",
+     "icon": "🚚",
+     "max": 2,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "cold",
+       3
+      ]
+     ],
+     "effect": "penalty",
+     "per_level": 0.15,
+     "description": "Pewne dostawy w umowach – mniej kar.",
+     "col": 3,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "drones",
+     "name": "Rolnictwo precyzyjne",
+     "icon": "Satellite",
+     "max": 2,
+     "base_cost": 18000.0,
+     "hours": 24.0,
+     "requires": [
+      [
+       "greenhouse",
+       1
+      ]
+     ],
+     "effect": "raw",
+     "per_level": 0.1,
+     "description": "Drony, satelity i czujniki gleby dawkują nawóz co do metra.",
+     "col": 4,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 10,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "biogas",
+     "name": "Biogazownia",
+     "icon": "Recycling",
+     "max": 2,
+     "base_cost": 8000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "refine",
+       1
+      ]
+     ],
+     "effect": "energy",
+     "per_level": 0.08,
+     "description": "Prąd z odpadów rolnych i resztek z przetwórni.",
+     "col": 4,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "robotics",
+     "name": "Robotyka magazynowa",
+     "icon": "🦾",
+     "max": 3,
+     "base_cost": 20000.0,
+     "hours": 24.0,
+     "requires": [
+      [
+       "automation",
+       2
+      ],
+      [
+       "cold",
+       2
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.05,
+     "description": "Zautomatyzowane magazyny pracujące całą dobę.",
+     "col": 4,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "export",
+     "name": "Eksport żywności",
+     "icon": "Flight",
+     "max": 2,
+     "base_cost": 12000.0,
+     "hours": 18.0,
+     "requires": [
+      [
+       "franchise",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.08,
+     "description": "Kontrakty z sieciami za granicą.",
+     "col": 4,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "hub",
+     "name": "Hub logistyczny",
+     "icon": "Warehouse",
+     "max": 2,
+     "base_cost": 10000.0,
+     "hours": 14.0,
+     "requires": [
+      [
+       "coldchain",
+       1
+      ],
+      [
+       "packaging",
+       1
+      ]
+     ],
+     "effect": "storage",
+     "per_level": 1.0,
+     "description": "Centralny magazyn przy autostradzie.",
+     "col": 4,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "hyper",
+     "name": "Hipermarkety",
+     "icon": "Storefront",
+     "max": 2,
+     "base_cost": 30000.0,
+     "hours": 30.0,
+     "requires": [
+      [
+       "export",
+       1
+      ],
+      [
+       "hub",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.12,
+     "description": "Wielkopowierzchniowe sklepy z pełną ofertą.",
+     "col": 5,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 15,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "foodtech",
+     "name": "Laboratorium smaku",
+     "icon": "Science",
+     "max": 2,
+     "base_cost": 25000.0,
+     "hours": 30.0,
+     "requires": [
+      [
+       "haccp",
+       2
+      ],
+      [
+       "robotics",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.05,
+     "description": "Nowe receptury i dłuższa przydatność produktów.",
+     "col": 5,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "agroholding",
+     "name": "Agroholding",
+     "icon": "Agriculture",
+     "max": 1,
+     "base_cost": 60000.0,
+     "hours": 48.0,
+     "requires": [
+      [
+       "drones",
+       1
+      ],
+      [
+       "foodtech",
+       1
+      ],
+      [
+       "biogas",
+       1
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.12,
+     "description": "Od pola do półki w jednej grupie kapitałowej.",
+     "col": 6,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 25,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "empire",
+     "name": "Imperium spożywcze",
+     "icon": "EmojiEvents",
+     "max": 1,
+     "base_cost": 150000.0,
+     "hours": 72.0,
+     "requires": [
+      [
+       "agroholding",
+       1
+      ],
+      [
+       "hyper",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.1,
+     "description": "Szczyt drzewa: marka, którą zna każdy dom.",
+     "col": 7,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 40,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    }
+   ]
+  },
+  "industry": {
+   "id": "industry",
+   "name": "Przemysł",
+   "icon": "🏭",
+   "nodes": [
+    {
+     "id": "base",
+     "name": "Wydobycie surowców",
+     "icon": "⛏",
+     "max": 1,
+     "base_cost": 0.0,
+     "hours": 0.0,
+     "requires": [],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Kopalnie rudy, szyby naftowe i odkrywki krzemu.",
+     "col": 0,
+     "row": 3,
+     "unlocks": [
+      "ore_mine",
+      "oil_well",
+      "silicon_pit",
+      "store"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "heavy",
+     "name": "Ciężki sprzęt górniczy",
+     "icon": "🚜",
+     "max": 3,
+     "base_cost": 3000.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "raw",
+     "per_level": 0.06,
+     "description": "Większe koparki i taśmociągi.",
+     "col": 1,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "energy",
+     "name": "Energetyka",
+     "icon": "⚡",
+     "max": 1,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Turbina na ropę: tańszy prąd niż z sieci.",
+     "col": 1,
+     "row": 1,
+     "unlocks": [
+      "power_plant"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "metal",
+     "name": "Metalurgia",
+     "icon": "🔥",
+     "max": 1,
+     "base_cost": 4000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Wielki piec i walcownia – z rudy powstaje stal.",
+     "col": 1,
+     "row": 3,
+     "unlocks": [
+      "smelter"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "geology",
+     "name": "Geologia złóż",
+     "icon": "Landscape",
+     "max": 2,
+     "base_cost": 3500.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "raw",
+     "per_level": 0.05,
+     "description": "Odwierty badawcze – kopiesz tam, gdzie warto.",
+     "col": 1,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "storage",
+     "name": "Składowanie hurtowe",
+     "icon": "📦",
+     "max": 3,
+     "base_cost": 2000.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "storage",
+     "per_level": 1.0,
+     "description": "Place składowe i suwnice.",
+     "col": 1,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "deepmine",
+     "name": "Kopalnia głębinowa",
+     "icon": "Terrain",
+     "max": 2,
+     "base_cost": 8000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "heavy",
+       2
+      ],
+      [
+       "geology",
+       1
+      ]
+     ],
+     "effect": "raw",
+     "per_level": 0.08,
+     "description": "Szyby do bogatszych pokładów rudy.",
+     "col": 2,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "refine",
+     "name": "Rafinacja ropy",
+     "icon": "⛽",
+     "max": 1,
+     "base_cost": 6000.0,
+     "hours": 10.0,
+     "requires": [
+      [
+       "energy",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Destylacja frakcyjna – paliwo dla ludzi i transportu.",
+     "col": 2,
+     "row": 1,
+     "unlocks": [
+      "refinery"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "heat",
+     "name": "Odzysk ciepła",
+     "icon": "♨",
+     "max": 3,
+     "base_cost": 4000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "energy",
+       1
+      ]
+     ],
+     "effect": "energy",
+     "per_level": 0.05,
+     "description": "Wymienniki i kogeneracja.",
+     "col": 2,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "steelworks",
+     "name": "Ciągłe odlewanie stali",
+     "icon": "🏗",
+     "max": 3,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "metal",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.04,
+     "description": "Linia ciągła zamiast wsadów – większa wydajność huty.",
+     "col": 2,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "alloys",
+     "name": "Stopy specjalne",
+     "icon": "Diamond",
+     "max": 2,
+     "base_cost": 7000.0,
+     "hours": 10.0,
+     "requires": [
+      [
+       "metal",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.03,
+     "description": "Stal nierdzewna i narzędziowa – droższe zamówienia.",
+     "col": 2,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "rail",
+     "name": "Bocznica kolejowa",
+     "icon": "Train",
+     "max": 2,
+     "base_cost": 6000.0,
+     "hours": 10.0,
+     "requires": [
+      [
+       "storage",
+       1
+      ]
+     ],
+     "effect": "penalty",
+     "per_level": 0.1,
+     "description": "Pociągi zamiast ciężarówek – pewne dostawy rudy i stali.",
+     "col": 2,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "pipeline",
+     "name": "Rurociągi",
+     "icon": "GasMeter",
+     "max": 2,
+     "base_cost": 9000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "refine",
+       1
+      ]
+     ],
+     "effect": "energy",
+     "per_level": 0.05,
+     "description": "Ropa płynie prosto do rafinerii.",
+     "col": 3,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "crypto",
+     "name": "Kryptografia i koparki",
+     "icon": "₿",
+     "max": 1,
+     "base_cost": 9000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "energy",
+       1
+      ],
+      [
+       "heat",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Firmowa serwerownia kopiąca VirtualCoin.",
+     "col": 3,
+     "row": 2,
+     "unlocks": [
+      "crypto_farm"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "machines",
+     "name": "Budowa maszyn",
+     "icon": "⚙",
+     "max": 1,
+     "base_cost": 16000.0,
+     "hours": 20.0,
+     "requires": [
+      [
+       "metal",
+       1
+      ],
+      [
+       "steelworks",
+       2
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Obrabiarki CNC – maszyny dla przemysłu i ludzi.",
+     "col": 3,
+     "row": 3,
+     "unlocks": [
+      "machine_works"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "automation",
+     "name": "Automatyzacja",
+     "icon": "🤖",
+     "max": 3,
+     "base_cost": 9000.0,
+     "hours": 14.0,
+     "requires": [
+      [
+       "steelworks",
+       3
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.05,
+     "description": "Sterowniki PLC i roboty przy powtarzalnych czynnościach.",
+     "col": 3,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "safety",
+     "name": "BHP i ratownictwo",
+     "icon": "HealthAndSafety",
+     "max": 2,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "deepmine",
+       1
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.03,
+     "description": "Mniej wypadków – mniej przestojów i zwolnień.",
+     "col": 3,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "semis",
+     "name": "Elektronika przemysłowa",
+     "icon": "▦",
+     "max": 1,
+     "base_cost": 14000.0,
+     "hours": 16.0,
+     "requires": [
+      [
+       "machines",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Sterowniki i chipy do własnych maszyn.",
+     "col": 4,
+     "row": 3,
+     "unlocks": [
+      "chip_fab"
+     ],
+     "field": null,
+     "min_employees": 15,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "robotics",
+     "name": "Robotyka",
+     "icon": "🦾",
+     "max": 3,
+     "base_cost": 20000.0,
+     "hours": 24.0,
+     "requires": [
+      [
+       "automation",
+       2
+      ],
+      [
+       "machines",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.06,
+     "description": "Linie w pełni zrobotyzowane, praca na trzy zmiany.",
+     "col": 4,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "smartgrid",
+     "name": "Inteligentna sieć",
+     "icon": "ElectricalServices",
+     "max": 2,
+     "base_cost": 14000.0,
+     "hours": 18.0,
+     "requires": [
+      [
+       "crypto",
+       1
+      ],
+      [
+       "pipeline",
+       1
+      ]
+     ],
+     "effect": "energy",
+     "per_level": 0.07,
+     "description": "Zakłady pobierają prąd wtedy, gdy jest najtańszy.",
+     "col": 4,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "cnc5",
+     "name": "CNC 5-osiowe",
+     "icon": "PrecisionManufacturing",
+     "max": 2,
+     "base_cost": 22000.0,
+     "hours": 24.0,
+     "requires": [
+      [
+       "machines",
+       1
+      ],
+      [
+       "alloys",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.04,
+     "description": "Precyzyjne części dla lotnictwa i fabów.",
+     "col": 4,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "euv",
+     "name": "Litografia EUV",
+     "icon": "🔬",
+     "max": 1,
+     "base_cost": 60000.0,
+     "hours": 48.0,
+     "requires": [
+      [
+       "semis",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Najtrudniejsza maszyna świata: źródło światła 13,5 nm.",
+     "col": 5,
+     "row": 3,
+     "unlocks": [
+      "litho_factory"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 55.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "industry4",
+     "name": "Przemysł 4.0",
+     "icon": "Hub",
+     "max": 1,
+     "base_cost": 45000.0,
+     "hours": 48.0,
+     "requires": [
+      [
+       "robotics",
+       2
+      ],
+      [
+       "smartgrid",
+       1
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.08,
+     "description": "Cyfrowe bliźniaki zakładów i predykcyjne serwisy.",
+     "col": 5,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 25,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "steelgiant",
+     "name": "Koncern stalowy",
+     "icon": "Factory",
+     "max": 1,
+     "base_cost": 80000.0,
+     "hours": 60.0,
+     "requires": [
+      [
+       "cnc5",
+       1
+      ],
+      [
+       "rail",
+       2
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.1,
+     "description": "Huty, kopalnie i kolej w jednej grupie.",
+     "col": 5,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 30,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "titan",
+     "name": "Tytan przemysłu",
+     "icon": "EmojiEvents",
+     "max": 1,
+     "base_cost": 180000.0,
+     "hours": 72.0,
+     "requires": [
+      [
+       "euv",
+       1
+      ],
+      [
+       "industry4",
+       1
+      ],
+      [
+       "steelgiant",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.1,
+     "description": "Szczyt drzewa: od rudy po maszyny do chipów.",
+     "col": 6,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 45,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    }
+   ]
+  },
+  "technology": {
+   "id": "technology",
+   "name": "Technologie",
+   "icon": "💻",
+   "nodes": [
+    {
+     "id": "base",
+     "name": "Start-up technologiczny",
+     "icon": "💡",
+     "max": 1,
+     "base_cost": 0.0,
+     "hours": 0.0,
+     "requires": [],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Własne źródło krzemu i salon sprzedaży.",
+     "col": 0,
+     "row": 3,
+     "unlocks": [
+      "silicon_pit",
+      "store"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "energy",
+     "name": "Energetyka",
+     "icon": "⚡",
+     "max": 1,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Stabilne zasilanie dla fabryk.",
+     "col": 1,
+     "row": 1,
+     "unlocks": [
+      "power_plant"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "devs",
+     "name": "Zespół programistów",
+     "icon": "Terminal",
+     "max": 3,
+     "base_cost": 3000.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "speed",
+     "per_level": 0.06,
+     "description": "Własne oprogramowanie przyspiesza badania.",
+     "col": 1,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "semis",
+     "name": "Półprzewodniki",
+     "icon": "▦",
+     "max": 1,
+     "base_cost": 14000.0,
+     "hours": 16.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Clean room i fotolitografia starszej generacji.",
+     "col": 1,
+     "row": 3,
+     "unlocks": [
+      "chip_fab"
+     ],
+     "field": null,
+     "min_employees": 10,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "crypto",
+     "name": "Kryptografia",
+     "icon": "₿",
+     "max": 1,
+     "base_cost": 9000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Serwerownia kopiąca VirtualCoin.",
+     "col": 1,
+     "row": 5,
+     "unlocks": [
+      "crypto_farm"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "green",
+     "name": "Zielona energia",
+     "icon": "🌿",
+     "max": 3,
+     "base_cost": 4000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "energy",
+       1
+      ]
+     ],
+     "effect": "energy",
+     "per_level": 0.06,
+     "description": "Panele i umowy PPA – mniejsze zużycie prądu z sieci.",
+     "col": 2,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "cloud",
+     "name": "Chmura obliczeniowa",
+     "icon": "Cloud",
+     "max": 2,
+     "base_cost": 6000.0,
+     "hours": 10.0,
+     "requires": [
+      [
+       "devs",
+       2
+      ]
+     ],
+     "effect": "speed",
+     "per_level": 0.08,
+     "description": "Symulacje projektów na tysiącach serwerów.",
+     "col": 2,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "cleanroom",
+     "name": "Clean room klasy 1",
+     "icon": "🧪",
+     "max": 3,
+     "base_cost": 6000.0,
+     "hours": 10.0,
+     "requires": [
+      [
+       "semis",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.04,
+     "description": "Mniej zanieczyszczeń – wyższy uzysk dobrych chipów.",
+     "col": 2,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "electronics",
+     "name": "Elektronika użytkowa",
+     "icon": "📱",
+     "max": 1,
+     "base_cost": 18000.0,
+     "hours": 20.0,
+     "requires": [
+      [
+       "semis",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Montaż SMT: telefony i laptopy.",
+     "col": 2,
+     "row": 4,
+     "unlocks": [
+      "electronics_plant"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "security",
+     "name": "Cyberbezpieczeństwo",
+     "icon": "Security",
+     "max": 2,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "crypto",
+       1
+      ]
+     ],
+     "effect": "penalty",
+     "per_level": 0.1,
+     "description": "Szyfrowanie i audyty – nikt nie wykradnie projektów.",
+     "col": 2,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "solar",
+     "name": "Farma słoneczna",
+     "icon": "SolarPower",
+     "max": 2,
+     "base_cost": 10000.0,
+     "hours": 14.0,
+     "requires": [
+      [
+       "green",
+       2
+      ]
+     ],
+     "effect": "energy",
+     "per_level": 0.07,
+     "description": "Własne panele na dachach fabryk.",
+     "col": 3,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "fabauto",
+     "name": "Automatyzacja fabów",
+     "icon": "🤖",
+     "max": 3,
+     "base_cost": 12000.0,
+     "hours": 16.0,
+     "requires": [
+      [
+       "cleanroom",
+       2
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.05,
+     "description": "Roboty transportujące wafle między maszynami.",
+     "col": 3,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "machines",
+     "name": "Precyzyjne maszyny",
+     "icon": "⚙",
+     "max": 1,
+     "base_cost": 16000.0,
+     "hours": 20.0,
+     "requires": [
+      [
+       "cleanroom",
+       2
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Własne narzędzia produkcyjne.",
+     "col": 3,
+     "row": 3,
+     "unlocks": [
+      "machine_works"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "online",
+     "name": "Sprzedaż online",
+     "icon": "🛒",
+     "max": 3,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "electronics",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.08,
+     "description": "Sklep internetowy i premiery produktów.",
+     "col": 3,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "blockchain",
+     "name": "Blockchain dla firm",
+     "icon": "Token",
+     "max": 2,
+     "base_cost": 9000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "security",
+       1
+      ]
+     ],
+     "effect": "costs",
+     "per_level": 0.03,
+     "description": "Automatyczne rozliczenia i inteligentne kontrakty.",
+     "col": 3,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "euv",
+     "name": "Litografia EUV",
+     "icon": "🔬",
+     "max": 1,
+     "base_cost": 60000.0,
+     "hours": 48.0,
+     "requires": [
+      [
+       "machines",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Źródło światła 13,5 nm i optyka próżniowa.",
+     "col": 4,
+     "row": 3,
+     "unlocks": [
+      "litho_factory"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 55.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "ecosystem",
+     "name": "Ekosystem urządzeń",
+     "icon": "Devices",
+     "max": 2,
+     "base_cost": 20000.0,
+     "hours": 24.0,
+     "requires": [
+      [
+       "online",
+       2
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.1,
+     "description": "Telefon, laptop i zegarek, które działają razem.",
+     "col": 4,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "ml",
+     "name": "Uczenie maszynowe",
+     "icon": "Psychology",
+     "max": 2,
+     "base_cost": 15000.0,
+     "hours": 20.0,
+     "requires": [
+      [
+       "cloud",
+       1
+      ],
+      [
+       "fabauto",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.04,
+     "description": "Modele wykrywają wady wafli zanim trafią dalej.",
+     "col": 4,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "foundry",
+     "name": "Odlewnia 3 nm",
+     "icon": "🏭",
+     "max": 1,
+     "base_cost": 80000.0,
+     "hours": 48.0,
+     "requires": [
+      [
+       "euv",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Wafle krzemowe naświetlane maszynami EUV.",
+     "col": 5,
+     "row": 3,
+     "unlocks": [
+      "foundry"
+     ],
+     "field": null,
+     "min_employees": 25,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "chiplets",
+     "name": "Chiplety i pakowanie 3D",
+     "icon": "DeveloperBoard",
+     "max": 2,
+     "base_cost": 40000.0,
+     "hours": 36.0,
+     "requires": [
+      [
+       "ml",
+       1
+      ],
+      [
+       "euv",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.05,
+     "description": "Kilka mniejszych układów w jednej obudowie – wyższy uzysk.",
+     "col": 5,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "ai",
+     "name": "Akceleratory AI",
+     "icon": "🧠",
+     "max": 1,
+     "base_cost": 45000.0,
+     "hours": 36.0,
+     "requires": [
+      [
+       "foundry",
+       1
+      ],
+      [
+       "electronics",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Chipy do sieci neuronowych – najdroższy towar gospodarki.",
+     "col": 6,
+     "row": 3,
+     "unlocks": [
+      "gpu_lab"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "datacenter",
+     "name": "Centra danych AI",
+     "icon": "🖥",
+     "max": 2,
+     "base_cost": 60000.0,
+     "hours": 48.0,
+     "requires": [
+      [
+       "ai",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.06,
+     "description": "Własne superkomputery projektują lepsze chipy.",
+     "col": 7,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "platformai",
+     "name": "Platforma AI dla świata",
+     "icon": "Language",
+     "max": 1,
+     "base_cost": 90000.0,
+     "hours": 60.0,
+     "requires": [
+      [
+       "ai",
+       1
+      ],
+      [
+       "ecosystem",
+       2
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.15,
+     "description": "Każdy chce korzystać z Twoich modeli – rynek kocha takie spółki.",
+     "col": 7,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 30,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "singularity",
+     "name": "Lider technologiczny",
+     "icon": "EmojiEvents",
+     "max": 1,
+     "base_cost": 200000.0,
+     "hours": 72.0,
+     "requires": [
+      [
+       "datacenter",
+       1
+      ],
+      [
+       "platformai",
+       1
+      ],
+      [
+       "chiplets",
+       1
+      ]
+     ],
+     "effect": "speed",
+     "per_level": 0.3,
+     "description": "Szczyt drzewa: najszybsze badania w całej gospodarce.",
+     "col": 8,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 50,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    }
+   ]
+  },
+  "consumer": {
+   "id": "consumer",
+   "name": "Dobra konsumpcyjne",
+   "icon": "🛍",
+   "nodes": [
+    {
+     "id": "base",
+     "name": "Sieć sklepów",
+     "icon": "🏪",
+     "max": 1,
+     "base_cost": 0.0,
+     "hours": 0.0,
+     "requires": [],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Sklepy i własne pola na start.",
+     "col": 0,
+     "row": 3,
+     "unlocks": [
+      "store",
+      "farm"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "food",
+     "name": "Przetwórstwo żywności",
+     "icon": "🥫",
+     "max": 1,
+     "base_cost": 2500.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Produkty spożywcze pod własną marką.",
+     "col": 1,
+     "row": 1,
+     "unlocks": [
+      "food_plant"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "ads",
+     "name": "Reklama masowa",
+     "icon": "📺",
+     "max": 3,
+     "base_cost": 2500.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.08,
+     "description": "Telewizja, billboardy i influencerzy.",
+     "col": 1,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "logistics2",
+     "name": "Centrum dystrybucji",
+     "icon": "📦",
+     "max": 3,
+     "base_cost": 2000.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "storage",
+     "per_level": 1.0,
+     "description": "Duży magazyn centralny.",
+     "col": 1,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "design",
+     "name": "Studio wzornictwa",
+     "icon": "Brush",
+     "max": 2,
+     "base_cost": 3500.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "food",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.05,
+     "description": "Produkty, które ładnie wyglądają na półce.",
+     "col": 2,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "electronics",
+     "name": "Elektronika użytkowa",
+     "icon": "📱",
+     "max": 1,
+     "base_cost": 18000.0,
+     "hours": 20.0,
+     "requires": [
+      [
+       "ads",
+       2
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Montaż sprzętu z kupowanych chipów i stali.",
+     "col": 2,
+     "row": 2,
+     "unlocks": [
+      "electronics_plant"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "ecom",
+     "name": "E-commerce",
+     "icon": "🛒",
+     "max": 3,
+     "base_cost": 4000.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "ads",
+       2
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.08,
+     "description": "Sklep internetowy z dostawą w 24 h.",
+     "col": 2,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "influencers",
+     "name": "Influencerzy",
+     "icon": "Campaign",
+     "max": 2,
+     "base_cost": 3000.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "ads",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.05,
+     "description": "Recenzje i unboxingi w social mediach.",
+     "col": 2,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "energy",
+     "name": "Energetyka",
+     "icon": "⚡",
+     "max": 1,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "logistics2",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Tańszy prąd dla zakładów.",
+     "col": 2,
+     "row": 5,
+     "unlocks": [
+      "power_plant"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "automation",
+     "name": "Automatyzacja",
+     "icon": "🤖",
+     "max": 3,
+     "base_cost": 9000.0,
+     "hours": 14.0,
+     "requires": [
+      [
+       "electronics",
+       1
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.05,
+     "description": "Zrobotyzowane linie montażu.",
+     "col": 3,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "loyalty",
+     "name": "Program lojalnościowy",
+     "icon": "💳",
+     "max": 3,
+     "base_cost": 7000.0,
+     "hours": 10.0,
+     "requires": [
+      [
+       "ecom",
+       2
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.1,
+     "description": "Stali klienci wracają częściej.",
+     "col": 3,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "returns",
+     "name": "Łatwe zwroty",
+     "icon": "Autorenew",
+     "max": 2,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "ecom",
+       1
+      ],
+      [
+       "logistics2",
+       2
+      ]
+     ],
+     "effect": "penalty",
+     "per_level": 0.1,
+     "description": "Darmowe zwroty i szybka obsługa reklamacji.",
+     "col": 3,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "lastmile",
+     "name": "Dostawy ostatniej mili",
+     "icon": "LocalShipping",
+     "max": 2,
+     "base_cost": 8000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "energy",
+       1
+      ]
+     ],
+     "effect": "storage",
+     "per_level": 0.8,
+     "description": "Paczkomaty i własni kurierzy.",
+     "col": 3,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "machines",
+     "name": "Sprzęt AGD (maszyny)",
+     "icon": "⚙",
+     "max": 1,
+     "base_cost": 16000.0,
+     "hours": 20.0,
+     "requires": [
+      [
+       "automation",
+       2
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Pralki, lodówki i narzędzia.",
+     "col": 4,
+     "row": 1,
+     "unlocks": [
+      "machine_works"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "premium",
+     "name": "Linia premium",
+     "icon": "Diamond",
+     "max": 2,
+     "base_cost": 18000.0,
+     "hours": 24.0,
+     "requires": [
+      [
+       "design",
+       2
+      ],
+      [
+       "loyalty",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.1,
+     "description": "Droższe wersje produktów dla wymagających.",
+     "col": 4,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "omni",
+     "name": "Omnichannel",
+     "icon": "Hub",
+     "max": 2,
+     "base_cost": 15000.0,
+     "hours": 20.0,
+     "requires": [
+      [
+       "loyalty",
+       2
+      ],
+      [
+       "returns",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.08,
+     "description": "Sklep, aplikacja i kurier jako jeden system.",
+     "col": 4,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "smarthome",
+     "name": "Inteligentny dom",
+     "icon": "Wifi",
+     "max": 2,
+     "base_cost": 30000.0,
+     "hours": 30.0,
+     "requires": [
+      [
+       "machines",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.05,
+     "description": "AGD sterowane z telefonu – droższe i chętniej kupowane.",
+     "col": 5,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 15,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "megamall",
+     "name": "Galerie handlowe",
+     "icon": "Storefront",
+     "max": 2,
+     "base_cost": 35000.0,
+     "hours": 30.0,
+     "requires": [
+      [
+       "omni",
+       1
+      ],
+      [
+       "lastmile",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.12,
+     "description": "Własne centra handlowe w dużych miastach.",
+     "col": 5,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 15,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "lovebrand",
+     "name": "Ulubiona marka",
+     "icon": "Favorite",
+     "max": 1,
+     "base_cost": 60000.0,
+     "hours": 48.0,
+     "requires": [
+      [
+       "premium",
+       1
+      ],
+      [
+       "megamall",
+       1
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.12,
+     "description": "Klienci stoją w kolejkach na premiery.",
+     "col": 6,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 25,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "retailking",
+     "name": "Król handlu",
+     "icon": "EmojiEvents",
+     "max": 1,
+     "base_cost": 150000.0,
+     "hours": 72.0,
+     "requires": [
+      [
+       "lovebrand",
+       1
+      ],
+      [
+       "smarthome",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.15,
+     "description": "Szczyt drzewa: Twoje produkty są w każdym domu.",
+     "col": 7,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 40,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    }
+   ]
+  },
+  "services": {
+   "id": "services",
+   "name": "Usługi",
+   "icon": "🧾",
+   "nodes": [
+    {
+     "id": "base",
+     "name": "Punkty obsługi",
+     "icon": "🏪",
+     "max": 1,
+     "base_cost": 0.0,
+     "hours": 0.0,
+     "requires": [],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Lokale usługowe i sprzedaż.",
+     "col": 0,
+     "row": 3,
+     "unlocks": [
+      "store"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "crm",
+     "name": "CRM i obsługa klienta",
+     "icon": "☎",
+     "max": 3,
+     "base_cost": 2000.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.08,
+     "description": "Klienci wracają, gdy ktoś ich pamięta.",
+     "col": 1,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "training",
+     "name": "Szkolenia personelu",
+     "icon": "School",
+     "max": 2,
+     "base_cost": 2000.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.03,
+     "description": "Uśmiech i kompetencje przy każdej wizycie.",
+     "col": 1,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "ops",
+     "name": "Standardy operacyjne",
+     "icon": "📋",
+     "max": 3,
+     "base_cost": 2000.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "base",
+       1
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.04,
+     "description": "Procedury i szkolenia – sprawniejszy zespół.",
+     "col": 1,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "crypto",
+     "name": "Usługi IT i koparki",
+     "icon": "₿",
+     "max": 1,
+     "base_cost": 9000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "crm",
+       2
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Serwerownia, własna energia i kopanie VXC.",
+     "col": 2,
+     "row": 0,
+     "unlocks": [
+      "crypto_farm",
+      "power_plant"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "platform",
+     "name": "Platforma online",
+     "icon": "🌐",
+     "max": 3,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "crm",
+       2
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.1,
+     "description": "Aplikacja i rezerwacje online.",
+     "col": 2,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "callcenter",
+     "name": "Contact center 24/7",
+     "icon": "SupportAgent",
+     "max": 2,
+     "base_cost": 4000.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "training",
+       1
+      ]
+     ],
+     "effect": "penalty",
+     "per_level": 0.08,
+     "description": "Problemy klientów rozwiązane od ręki.",
+     "col": 2,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "outsourcing",
+     "name": "Outsourcing",
+     "icon": "Groups",
+     "max": 3,
+     "base_cost": 4000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "ops",
+       2
+      ]
+     ],
+     "effect": "costs",
+     "per_level": 0.04,
+     "description": "Część zadań taniej na zewnątrz.",
+     "col": 2,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "hosting",
+     "name": "Hosting i chmura",
+     "icon": "Dns",
+     "max": 2,
+     "base_cost": 8000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "crypto",
+       1
+      ]
+     ],
+     "effect": "energy",
+     "per_level": 0.06,
+     "description": "Serwery dla klientów i dla siebie, chłodzone powietrzem z zewnątrz.",
+     "col": 3,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "subscriptions",
+     "name": "Model subskrypcyjny",
+     "icon": "Autorenew",
+     "max": 2,
+     "base_cost": 7000.0,
+     "hours": 10.0,
+     "requires": [
+      [
+       "platform",
+       2
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.08,
+     "description": "Stały, przewidywalny przychód co miesiąc.",
+     "col": 3,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "food",
+     "name": "Catering i gastronomia",
+     "icon": "🍽",
+     "max": 1,
+     "base_cost": 6000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "platform",
+       2
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Własna kuchnia centralna i dostawy.",
+     "col": 3,
+     "row": 3,
+     "unlocks": [
+      "food_plant",
+      "farm"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "shared",
+     "name": "Centrum usług wspólnych",
+     "icon": "Apartment",
+     "max": 2,
+     "base_cost": 9000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "outsourcing",
+       2
+      ]
+     ],
+     "effect": "costs",
+     "per_level": 0.04,
+     "description": "Księgowość i kadry dla całej grupy w jednym miejscu.",
+     "col": 3,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "franchise",
+     "name": "Franczyza usług",
+     "icon": "🤝",
+     "max": 3,
+     "base_cost": 10000.0,
+     "hours": 14.0,
+     "requires": [
+      [
+       "platform",
+       3
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.12,
+     "description": "Partnerzy w innych miastach pod Twoją marką.",
+     "col": 4,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "delivery",
+     "name": "Flota dostawców",
+     "icon": "DeliveryDining",
+     "max": 2,
+     "base_cost": 10000.0,
+     "hours": 14.0,
+     "requires": [
+      [
+       "food",
+       1
+      ]
+     ],
+     "effect": "storage",
+     "per_level": 0.8,
+     "description": "Własni kurierzy na skuterach.",
+     "col": 4,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "fintech",
+     "name": "Płatności i fintech",
+     "icon": "Paid",
+     "max": 2,
+     "base_cost": 20000.0,
+     "hours": 24.0,
+     "requires": [
+      [
+       "hosting",
+       1
+      ],
+      [
+       "subscriptions",
+       1
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.06,
+     "description": "Własna bramka płatności i karta klienta.",
+     "col": 4,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 10,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "consulting",
+     "name": "Doradztwo dla firm",
+     "icon": "BusinessCenter",
+     "max": 2,
+     "base_cost": 15000.0,
+     "hours": 20.0,
+     "requires": [
+      [
+       "shared",
+       1
+      ],
+      [
+       "callcenter",
+       2
+      ]
+     ],
+     "effect": "costs",
+     "per_level": 0.03,
+     "description": "Sprzedajesz innym swoje procedury.",
+     "col": 4,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "superapp",
+     "name": "Superaplikacja",
+     "icon": "Apps",
+     "max": 1,
+     "base_cost": 60000.0,
+     "hours": 48.0,
+     "requires": [
+      [
+       "fintech",
+       1
+      ],
+      [
+       "franchise",
+       2
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.15,
+     "description": "Zakupy, jedzenie, płatności i rezerwacje w jednej aplikacji.",
+     "col": 5,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 25,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "servicegiant",
+     "name": "Gigant usług",
+     "icon": "EmojiEvents",
+     "max": 1,
+     "base_cost": 150000.0,
+     "hours": 72.0,
+     "requires": [
+      [
+       "superapp",
+       1
+      ],
+      [
+       "consulting",
+       1
+      ],
+      [
+       "delivery",
+       1
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.15,
+     "description": "Szczyt drzewa: obsługujesz pół kraju.",
+     "col": 6,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 40,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    }
+   ]
+  },
+  "management": {
+   "id": "management",
+   "name": "Zarządzanie",
+   "icon": "🏢",
+   "nodes": [
+    {
+     "id": "office",
+     "name": "Biuro i zarząd",
+     "icon": "🏢",
+     "max": 10,
+     "base_cost": 0.0,
+     "hours": 1.0,
+     "requires": [],
+     "effect": "office",
+     "per_level": 0.0,
+     "description": "Siedziba firmy. Każdy poziom to więcej klientów i otwiera dalsze działy.",
+     "col": 0,
+     "row": 3,
+     "unlocks": [],
+     "field": "office_level",
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "marketing",
+     "name": "Marketing",
+     "icon": "📣",
+     "max": 10,
+     "base_cost": 0.0,
+     "hours": 1.5,
+     "requires": [
+      [
+       "office",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.02,
+     "description": "Kampanie i marka: więcej klientów i sprzedaży w sklepach.",
+     "col": 1,
+     "row": 0,
+     "unlocks": [],
+     "field": "marketing_level",
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "research",
+     "name": "Dział R&D",
+     "icon": "🔬",
+     "max": 10,
+     "base_cost": 0.0,
+     "hours": 2.0,
+     "requires": [
+      [
+       "office",
+       2
+      ]
+     ],
+     "effect": "speed",
+     "per_level": 0.1,
+     "description": "Inżynierowie i laboratoria – szybsze badania w obu drzewach.",
+     "col": 1,
+     "row": 2,
+     "unlocks": [],
+     "field": "research_level",
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "production",
+     "name": "Produkcja",
+     "icon": "⚙",
+     "max": 10,
+     "base_cost": 0.0,
+     "hours": 1.5,
+     "requires": [
+      [
+       "office",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.015,
+     "description": "Organizacja zmian i normy pracy w zakładach.",
+     "col": 1,
+     "row": 4,
+     "unlocks": [],
+     "field": "production_level",
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "logistics",
+     "name": "Logistyka",
+     "icon": "🚚",
+     "max": 10,
+     "base_cost": 0.0,
+     "hours": 1.5,
+     "requires": [
+      [
+       "office",
+       2
+      ]
+     ],
+     "effect": "storage",
+     "per_level": 0.1,
+     "description": "Transport i magazyny: większe zapasy, sprawniejsze dostawy.",
+     "col": 1,
+     "row": 6,
+     "unlocks": [],
+     "field": "logistics_level",
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "ecommerce",
+     "name": "E-commerce",
+     "icon": "🛒",
+     "max": 3,
+     "base_cost": 3000.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "marketing",
+       3
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.06,
+     "description": "Sklep internetowy i kurierzy.",
+     "col": 2,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "pr",
+     "name": "PR i media",
+     "icon": "Campaign",
+     "max": 2,
+     "base_cost": 2500.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "marketing",
+       2
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.03,
+     "description": "Rzecznik, wywiady i dobra prasa – rynek ufa firmie.",
+     "col": 2,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "quality",
+     "name": "Kontrola jakości",
+     "icon": "✅",
+     "max": 3,
+     "base_cost": 3500.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "research",
+       3
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.02,
+     "description": "Mniej braków i reklamacji – więcej dobrych sztuk z tej samej linii.",
+     "col": 2,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "patents",
+     "name": "Biuro patentowe",
+     "icon": "Gavel",
+     "max": 3,
+     "base_cost": 4000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "research",
+       2
+      ]
+     ],
+     "effect": "speed",
+     "per_level": 0.08,
+     "description": "Własne patenty i licencje przyspieszają kolejne badania.",
+     "col": 2,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "lean",
+     "name": "Lean management",
+     "icon": "Speed",
+     "max": 3,
+     "base_cost": 3000.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "production",
+       3
+      ]
+     ],
+     "effect": "costs",
+     "per_level": 0.03,
+     "description": "Kaizen, 5S i krótsze przestoje – niższe koszty płac.",
+     "col": 2,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "fleet",
+     "name": "Flota firmowa",
+     "icon": "LocalShipping",
+     "max": 2,
+     "base_cost": 4500.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "logistics",
+       2
+      ]
+     ],
+     "effect": "penalty",
+     "per_level": 0.06,
+     "description": "Własne ciężarówki – dostawy na czas.",
+     "col": 2,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "legal",
+     "name": "Prawnicy i umowy",
+     "icon": "⚖",
+     "max": 3,
+     "base_cost": 2500.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "logistics",
+       3
+      ]
+     ],
+     "effect": "penalty",
+     "per_level": 0.12,
+     "description": "Lepsze klauzule i planowanie – niższe kary za braki w dostawach.",
+     "col": 2,
+     "row": 6,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "data",
+     "name": "Analityka danych",
+     "icon": "QueryStats",
+     "max": 3,
+     "base_cost": 5000.0,
+     "hours": 8.0,
+     "requires": [
+      [
+       "ecommerce",
+       2
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.05,
+     "description": "Wiesz, kto kupuje i kiedy – lepsze promocje.",
+     "col": 3,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "hr",
+     "name": "Kadry i szkolenia",
+     "icon": "👥",
+     "max": 3,
+     "base_cost": 2500.0,
+     "hours": 5.0,
+     "requires": [
+      [
+       "office",
+       3
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.03,
+     "description": "Szkolenia i lepsza organizacja – ta sama praca mniejszym zespołem.",
+     "col": 3,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "innovation",
+     "name": "Laboratorium innowacji",
+     "icon": "Science",
+     "max": 2,
+     "base_cost": 9000.0,
+     "hours": 14.0,
+     "requires": [
+      [
+       "patents",
+       2
+      ],
+      [
+       "quality",
+       1
+      ]
+     ],
+     "effect": "speed",
+     "per_level": 0.12,
+     "description": "Zespół, który testuje szalone pomysły zanim zrobi to konkurencja.",
+     "col": 3,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "finance",
+     "name": "Finanse i controlling",
+     "icon": "💼",
+     "max": 5,
+     "base_cost": 3000.0,
+     "hours": 6.0,
+     "requires": [
+      [
+       "office",
+       3
+      ]
+     ],
+     "effect": "costs",
+     "per_level": 0.03,
+     "description": "Budżety i kontrola kosztów płac.",
+     "col": 3,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "procurement",
+     "name": "Zakupy centralne",
+     "icon": "Inventory",
+     "max": 3,
+     "base_cost": 4000.0,
+     "hours": 7.0,
+     "requires": [
+      [
+       "fleet",
+       1
+      ]
+     ],
+     "effect": "costs",
+     "per_level": 0.02,
+     "description": "Jedna umowa ramowa zamiast stu faktur.",
+     "col": 3,
+     "row": 5,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "brandhouse",
+     "name": "Dom marki",
+     "icon": "WorkspacePremium",
+     "max": 2,
+     "base_cost": 12000.0,
+     "hours": 18.0,
+     "requires": [
+      [
+       "data",
+       2
+      ],
+      [
+       "pr",
+       1
+      ]
+     ],
+     "effect": "retail",
+     "per_level": 0.08,
+     "description": "Spójna marka we wszystkich kanałach sprzedaży.",
+     "col": 4,
+     "row": 0,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "academy",
+     "name": "Akademia firmowa",
+     "icon": "School",
+     "max": 3,
+     "base_cost": 7000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "hr",
+       2
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.03,
+     "description": "Własne szkolenia i ścieżki awansu.",
+     "col": 4,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "culture",
+     "name": "Kultura organizacyjna",
+     "icon": "🤝",
+     "max": 3,
+     "base_cost": 8000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "hr",
+       3
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.04,
+     "description": "Niska rotacja i doświadczeni ludzie.",
+     "col": 4,
+     "row": 2,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "investor",
+     "name": "Relacje inwestorskie",
+     "icon": "📊",
+     "max": 3,
+     "base_cost": 9000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "finance",
+       3
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.08,
+     "description": "Raporty i konferencje wynikowe – rynek wycenia firmę wyżej.",
+     "col": 4,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "audit",
+     "name": "Audyt i compliance",
+     "icon": "Policy",
+     "max": 2,
+     "base_cost": 8000.0,
+     "hours": 12.0,
+     "requires": [
+      [
+       "legal",
+       2
+      ],
+      [
+       "finance",
+       1
+      ]
+     ],
+     "effect": "penalty",
+     "per_level": 0.1,
+     "description": "Porządek w papierach – mniej sporów i kar.",
+     "col": 4,
+     "row": 6,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "aioffice",
+     "name": "Biuro z AI",
+     "icon": "SmartToy",
+     "max": 2,
+     "base_cost": 25000.0,
+     "hours": 30.0,
+     "requires": [
+      [
+       "academy",
+       2
+      ],
+      [
+       "innovation",
+       1
+      ]
+     ],
+     "effect": "workers",
+     "per_level": 0.05,
+     "description": "Asystenci AI przejmują rutynę w każdym dziale.",
+     "col": 5,
+     "row": 1,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 12,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "esg",
+     "name": "Raport ESG",
+     "icon": "Eco",
+     "max": 2,
+     "base_cost": 15000.0,
+     "hours": 20.0,
+     "requires": [
+      [
+       "investor",
+       1
+      ],
+      [
+       "culture",
+       1
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.05,
+     "description": "Fundusze chętniej kupują akcje odpowiedzialnych firm.",
+     "col": 5,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "diversify",
+     "name": "Dywersyfikacja",
+     "icon": "🌐",
+     "max": 1,
+     "base_cost": 40000.0,
+     "hours": 36.0,
+     "requires": [
+      [
+       "finance",
+       5
+      ],
+      [
+       "office",
+       8
+      ]
+     ],
+     "effect": "diversify",
+     "per_level": 0.0,
+     "description": "Holding z oddziałami w innych branżach: wolno budować podstawowe zakłady spoza profilu.",
+     "col": 5,
+     "row": 4,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "ipo",
+     "name": "Gotowość do IPO",
+     "icon": "AccountBalance",
+     "max": 1,
+     "base_cost": 30000.0,
+     "hours": 36.0,
+     "requires": [
+      [
+       "investor",
+       3
+      ],
+      [
+       "audit",
+       1
+      ]
+     ],
+     "effect": "valuation",
+     "per_level": 0.1,
+     "description": "Zbadane sprawozdania, rada nadzorcza i banki gotowe do emisji.",
+     "col": 5,
+     "row": 6,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 15,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "global",
+     "name": "Korporacja międzynarodowa",
+     "icon": "Public",
+     "max": 1,
+     "base_cost": 120000.0,
+     "hours": 72.0,
+     "requires": [
+      [
+       "diversify",
+       1
+      ],
+      [
+       "esg",
+       1
+      ],
+      [
+       "aioffice",
+       1
+      ]
+     ],
+     "effect": "output",
+     "per_level": 0.08,
+     "description": "Oddziały na kilku kontynentach – szczyt drzewa zarządzania.",
+     "col": 6,
+     "row": 3,
+     "unlocks": [],
+     "field": null,
+     "min_employees": 30,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    }
+   ]
+  }
+ },
+ "sector_names": {
+  "food": "Spożywcza",
+  "industry": "Przemysł",
+  "technology": "Technologie",
+  "consumer": "Dobra konsumpcyjne",
+  "services": "Usługi"
+ },
+ "constants": {
+  "grid_price": "2.20",
+  "import_premium": "1.35",
+  "wage": "2.40",
+  "max_level": 5
+ }
+}

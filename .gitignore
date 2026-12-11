@@ -9,3 +9,13 @@ local.properties
 .pytest_cache/
 *.sqlite3
 backend/*.bak
+
+# Testy wydajności (tools/loadtest): bazy i klucze graczy testowych
+data/loadtest*
+*loadtest_keys*.txt
+/backups/
+backend/przed-przywroceniem/
+/tunnel.json
+backend/logs/
+tools/loadtest/wyniki/
+strings.json

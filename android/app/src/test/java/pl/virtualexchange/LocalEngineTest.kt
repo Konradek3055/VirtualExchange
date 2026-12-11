@@ -30,6 +30,33 @@ class LocalEngineTest {
         e.checkInvariants()
     }
 
+    @Test fun marketOrderStopsAtPriceProtectionAndReportsAverage() {
+        val (e, s, b) = engine()
+        for (p in listOf("10", "10.5", "12")) e.placeOrder(s, "BTCX", "sell", "limit", bd("2"), bd(p))
+        val r = e.placeOrder(b, "BTCX", "buy", "market", bd("6"), null)
+        assertEquals("CANCELLED", r.order.status)
+        assertEquals("price_protection", r.reason)
+        assertEquals(0, r.filled.compareTo(bd("4")))
+        assertEquals(0, r.avgPrice!!.compareTo(bd("10.25")))
+        assertEquals(2, e.tradesOf(b).size)                       // dwie transakcje: po 10 i po 10,5
+        assertTrue(e.tradesOf(b).all { it.buyerId == b })
+        e.checkInvariants()
+    }
+
+    @Test fun costBasisSurvivesTradeHistoryAndSnapshot() {
+        val (e, s, b) = engine()
+        e.placeOrder(s, "BTCX", "sell", "limit", bd("5"), bd("100")); e.placeOrder(b, "BTCX", "buy", "limit", bd("5"), bd("100"))
+        e.placeOrder(s, "BTCX", "buy", "limit", bd("4"), bd("110")); e.placeOrder(b, "BTCX", "sell", "limit", bd("4"), bd("110"))
+        e.placeOrder(s, "BTCX", "sell", "limit", bd("1"), bd("130")); e.placeOrder(b, "BTCX", "buy", "limit", bd("1"), bd("130"))
+        val basis = e.basisOf(b)["BTCX"]!!
+        assertEquals(0, basis.qty.compareTo(bd("2")))
+        assertEquals(0, basis.avg()!!.compareTo(bd("115")))
+        assertEquals(0, basis.realized.compareTo(bd("40")))
+        // Po zapisie i odczycie koszt jest ten sam, nawet gdyby transakcji już nie było.
+        val copy = LocalEngine().apply { restore(e.snapshot()) }
+        assertEquals(0, copy.basisOf(b)["BTCX"]!!.avg()!!.compareTo(bd("115")))
+    }
+
     @Test fun timePriorityAtSamePrice() {
         val (e, s, b) = engine()
         val first = e.placeOrder(s, "BTCX", "sell", "limit", bd("1"), bd("100")).order.id
@@ -85,6 +112,19 @@ class LocalEngineTest {
         val strategies = (0 until overview.length()).map { overview.getJSONObject(it).getString("strategy") }.toSet()
         assertTrue(strategies.size >= 4)
         assertTrue((0 until overview.length()).all { overview.getJSONObject(it).has("reason") })
+    }
+
+    @Test fun offlineBotsManagePositionsWithBrainAndKeepLedger() {
+        val market = OfflineMarket(29)
+        val before = market.economyTotal()
+        repeat(400) { market.step() }
+        val decisions = (0 until market.botOverview().length()).map { market.botOverview().getJSONObject(it).getString("last_decision") }
+        assertTrue("boty podejmują decyzje z powodem: $decisions", decisions.any { it.isNotBlank() })
+        market.engine.checkInvariants()
+        // Koszt pozycji przeżywa zapis gry.
+        val restored = OfflineMarket(restoredState = market.snapshot())
+        assertEquals(market.snapshot().getJSONObject("botCost").toString(), restored.snapshot().getJSONObject("botCost").toString())
+        assertTrue(market.economyTotal() > before.multiply(java.math.BigDecimal("0.5")))
     }
 
     @Test fun legacyOfflineSaveAddsFourthBotWithoutResettingWallets() {
@@ -230,9 +270,9 @@ class LocalEngineTest {
             wallClock = { 1_700_000_000_000L },
             consumerSpendRatePerHour = BigDecimal.ZERO,
         )
-        val before = market.clockMs
+        val before = market.gameClockMs
         market.step()
-        assertEquals(before + OfflineMarket.GAME_STEP_MS, market.clockMs)
+        assertEquals(before + OfflineMarket.GAME_STEP_MS, market.gameClockMs)
     }
 
     @Test fun newCompanyDoesNotReceiveArtificialTenDollarQuote() {

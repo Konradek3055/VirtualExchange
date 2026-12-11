@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,16 +35,16 @@ import java.util.Locale
 
 @Composable
 fun TvCompanyTab(store: Store, scope: CoroutineScope) {
-    var name by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var startupCapital by remember { mutableStateOf("5000") }
-    var sector by remember { mutableStateOf("technology") }
-    var legalForm by remember { mutableStateOf("sp_zoo") }
-    var creating by remember { mutableStateOf(false) }
+    val foundingOptions = rememberFoundingOptions()
+    var formOpen by remember { mutableStateOf<Boolean?>(null) }
     var privateCompanies by remember { mutableStateOf(listOf<JSONObject>()) }
     var developments by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
+    var devErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var privateError by remember { mutableStateOf("") }
     var busyCompany by remember { mutableStateOf("") }
     var busyPrivateAction by remember { mutableStateOf("") }
+    var productionKey by remember { mutableStateOf<String?>(null) }
+    var productionTab by remember { mutableIntStateOf(0) }
     val companies = store.assets.filter { !it.isNull("creator_id") }
     val mine = companies.filter { it.optInt("creator_id", -1) == store.userId }
     val privateLimitReached = mine.size + privateCompanies.size >= 5
@@ -62,10 +64,10 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                     store.message = "$success Saldo nie odświeżyło się — odśwież ekran."
                 }
 
-                if (Api.offline) {
-                    try {
-                        privateCompanies = Api.getArray("companies/private", auth = true).objects()
-                    } catch (_: Exception) { }
+                try {
+                    privateCompanies = Api.getArray("companies/private", auth = true).objects()
+                } catch (refreshError: Exception) {
+                    store.message = "$success Lista firm nie odświeżyła się — odśwież ekran."
                 }
             } catch (error: Exception) {
                 store.message = error.message ?: "Nie udało się wykonać operacji spółki."
@@ -77,25 +79,36 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
 
     LaunchedEffect(store.assets, store.userId) {
         val loaded = mutableMapOf<String, JSONObject>()
+        val errors = mutableMapOf<String, String>()
         for (asset in mine) {
             val ticker = asset.optString("symbol")
             try { loaded[ticker] = Api.getObject("companies/" + ticker + "/development", auth = true) }
-            catch (_: Exception) { }
+            catch (e: Exception) {
+                // Zostaw ostatnie dane (z nimi wejście do produkcji i badań) i powiedz, że się nie odświeżyły.
+                developments[ticker]?.let { loaded[ticker] = it }
+                errors[ticker] = "Nie udało się odświeżyć danych spółki: ${e.message ?: "błąd"}"
+            }
         }
         developments = loaded
-        if (Api.offline) {
-            try { privateCompanies = Api.getArray("companies/private", auth = true).objects() }
-            catch (_: Exception) { /* Zachowaj ostatnią listę, jeśli chwilowo nie ma odpowiedzi. */ }
+        devErrors = errors
+        if (Api.loggedIn) {
+            try { privateCompanies = Api.getArray("companies/private", auth = true).objects(); privateError = "" }
+            catch (e: Exception) { privateError = "Lista Twoich firm się nie odświeżyła: ${e.message ?: "błąd"}" }
         }
     }
     LaunchedEffect(store.userId, Api.offline) {
-        if (Api.offline) {
+        if (Api.loggedIn) {
             while (true) {
                 delay(10_000)
-                try { privateCompanies = Api.getArray("companies/private", auth = true).objects() }
-                catch (_: Exception) { }
+                try { privateCompanies = Api.getArray("companies/private", auth = true).objects(); privateError = "" }
+                catch (e: Exception) { privateError = "Lista Twoich firm się nie odświeżyła: ${e.message ?: "błąd"}" }
             }
         }
+    }
+
+    productionKey?.let { key ->
+        ProductionScreen(store, key, productionTab) { productionKey = null; productionTab = 0 }
+        return
     }
 
     LazyColumn(Modifier.fillMaxSize().background(Tv.Bg),
@@ -103,9 +116,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Column {
-                Text("EKOSYSTEM BIZNESOWY", color = Tv.Blue, fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                Text("Spółki", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Firmy i spółki", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 Text("Zakładaj własne firmy, emituj akcje i obserwuj ich pozycję na giełdzie.",
                     color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
@@ -113,109 +124,41 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
         item {
             TvCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    CompanyMetric("TWOJE FIRMY", (mine.size + privateCompanies.size).toString())
-                    CompanyMetric("LIMIT", "5")
-                    CompanyMetric("SPOŁECZNOŚĆ", companies.size.toString())
+                    CompanyMetric("Twoje firmy", (mine.size + privateCompanies.size).toString())
+                    CompanyMetric("Limit", "5")
+                    CompanyMetric("Społeczność", companies.size.toString())
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Tv.Line)
-                Text("Model spółki", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text("Zakładasz markę z unikalnym tickerem i stałą podażą akcji. Cała emisja trafia początkowo do Ciebie. Nie ustawiasz ceny ręcznie — wyznacza ją pierwsza dopasowana transakcja. Później akcje mogą kupować i sprzedawać inni uczestnicy.",
-                    color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+                Text("Rejestracja → działalność → wyniki → IPO. Na giełdę trafia dopiero firma z historią i zyskiem.",
+                    color = Tv.Muted, fontSize = 12.sp)
             }
         }
-        if (Api.offline) {
+        if (privateError.isNotBlank()) item { Text(privateError, color = Tv.Down, fontSize = 12.sp) }
+        if (Api.loggedIn) {
         item {
             TvCard {
-                Text("REJESTRACJA PRYWATNEJ FIRMY", color = Tv.Blue, fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
-                Text("Najpierw zbuduj przedsiębiorstwo", color = Color.White, fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-                Text(
-                    "Firma nie trafia od razu na giełdę. Najpierw przechodzi rejestrację, rozpoczyna działalność, zdobywa klientów i buduje wyniki. Dopiero później może złożyć wniosek o IPO.",
-                    color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp),
-                )
-                Spacer(Modifier.height(9.dp))
-                TvInput("Nazwa firmy", name, { name = it }, placeholder = "np. Nova Robotics")
-                Spacer(Modifier.height(8.dp))
-                TvInput("Opis działalności", description, { description = it }, placeholder = "Czym będzie zajmować się firma?")
-                Spacer(Modifier.height(8.dp))
-                TvInput("Kapitał startowy USD", startupCapital,
-                    { startupCapital = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.replace(',', '.') },
-                    keyboard = KeyboardType.Decimal, placeholder = "5000")
-                Text("FORMA PRAWNA", color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 5.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    OutlinedButton(onClick = { legalForm = "jdg" }, modifier = Modifier.weight(1f)) {
-                        Text(if (legalForm == "jdg") "✓ JDG" else "JDG", fontSize = 10.sp)
-                    }
-                    OutlinedButton(onClick = { legalForm = "sp_zoo" }, modifier = Modifier.weight(1f)) {
-                        Text(if (legalForm == "sp_zoo") "✓ SP. Z O.O." else "SP. Z O.O.", fontSize = 10.sp)
-                    }
+                // Formularz zwinięty, gdy gracz ma już firmy – lista firm jest wtedy ważniejsza niż zakładanie kolejnej.
+                val open = formOpen ?: (privateCompanies.isEmpty() && mine.isEmpty())
+                Row(Modifier.fillMaxWidth().clickable { formOpen = !open }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Załóż nową firmę", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(if (open) "▲" else "▼", color = Tv.Gold, fontSize = 14.sp)
                 }
-                Text("BRANŻA", color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 5.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("technology" to "TECH", "industry" to "PRZEMYSŁ", "consumer" to "HANDEL",
-                        "food" to "ŻYWNOŚĆ", "services" to "USŁUGI").forEach { (key, label) ->
-                        OutlinedButton(
-                            onClick = { sector = key },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 7.dp),
-                        ) {
-                            Text(if (sector == key) "✓ $label" else label, fontSize = 8.sp)
-                        }
+                if (open) {
+                Spacer(Modifier.height(6.dp))
+                FoundingWizard(store, scope, foundingOptions, privateLimitReached) {
+                    scope.launch {
+                        try { privateCompanies = Api.getArray("companies/private", auth = true).objects() }
+                        catch (_: Exception) { store.message = "Wniosek złożony. Lista nie odświeżyła się — otwórz ponownie zakładkę Firmy." }
                     }
-                }
-                Text(
-                    if (legalForm == "sp_zoo") "Minimalny kapitał: 5 000 USD • rejestracja: 400 USD"
-                    else "Minimalny kapitał: 1 500 USD • rejestracja: 150 USD",
-                    color = Tv.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp),
-                )
-                Button(
-                    onClick = {
-                        creating = true
-                        scope.launch {
-                            try {
-                                Api.post("companies/private", JSONObject()
-                                    .put("name", name.trim())
-                                    .put("description", description.trim())
-                                    .put("capital", startupCapital.trim())
-                                    .put("sector", sector)
-                                    .put("legal_form", legalForm))
-                                store.message = "Firma została zarejestrowana. Trwa przygotowanie do rozpoczęcia działalności."
-                                name = ""
-                                description = ""
-                                startupCapital = if (legalForm == "sp_zoo") "5000" else "1500"
-                                try {
-                                    privateCompanies = Api.getArray("companies/private", auth = true).objects()
-                                } catch (_: Exception) {
-                                    store.message = "Firma utworzona. Lista nie odświeżyła się — otwórz ponownie zakładkę Spółki."
-                                }
-                            } catch (error: Exception) {
-                                store.message = error.message ?: "Nie udało się zarejestrować firmy."
-                            } finally {
-                                creating = false
-                            }
-                        }
-                    },
-                    enabled = !creating && !privateLimitReached && name.trim().length in 3..60 &&
-                        (startupCapital.toBigDecimalOrNull()?.let {
-                            it >= if (legalForm == "sp_zoo") java.math.BigDecimal("5000") else java.math.BigDecimal("1500")
-                        } ?: false),
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue),
-                    shape = RoundedCornerShape(11.dp),
-                ) {
-                    Text(if (creating) "REJESTRACJA..." else if (privateLimitReached) "LIMIT WYKORZYSTANY" else "ZAREJESTRUJ FIRMĘ",
-                        color = Color(0xFF07131E), fontWeight = FontWeight.Bold)
                 }
                 if (store.message.isNotBlank()) Text(store.message, color = Tv.Muted, fontSize = 11.sp,
                     modifier = Modifier.padding(top = 8.dp))
                 if (store.accountError.isNotBlank()) Text("Konto: " + store.accountError, color = Tv.Down,
                     fontSize = 10.sp, modifier = Modifier.padding(top = 5.dp))
+                }
             }
         }
-        item { Text("TWOJE FIRMY PRYWATNE", color = Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        item { Text("Twoje firmy prywatne", color = Tv.Muted, fontSize = 12.sp) }
         if (privateCompanies.isEmpty()) {
             item {
                 TvCard {
@@ -255,6 +198,12 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                         }
                     },
                 )
+                FormalitiesCard(business, foundingOptions, busyCompany == businessId) { op, body, ok ->
+                    runCompanyAction(businessId, op, body, ok)
+                }
+                if (business.optString("stage") == "OPERATING" || business.optString("stage") == "IPO_REVIEW") {
+                    ProductionEntry { productionKey = businessId }
+                }
                 if (business.optString("stage") == "OPERATING") {
                     CompanyDevelopmentCard(
                         state = business,
@@ -264,6 +213,8 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                         onWithdraw = {},
                         onStaff = { action, count -> runCompanyAction(businessId, "staff", JSONObject().put("action", action).put("count", count), "Zaktualizowano zatrudnienie.") },
                         allowDividends = false,
+                        researchKey = businessId,
+                        onOpenTree = { productionTab = 1; productionKey = businessId },
                     )
                 }
             }
@@ -271,13 +222,13 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
         } else {
             item {
                 TvCard {
-                    Text("CYKL PRYWATNA FIRMA → IPO", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Text("Ten proces jest na razie dostępny w trybie offline. W trybie online nadal możesz przeglądać notowane spółki; serwer wymaga osobnej migracji, zanim obsłuży prywatne firmy i IPO.",
+                    Text("Zaloguj się, żeby założyć firmę", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Firmy, zakłady, badania i IPO działają na serwerze – zaloguj się w Ustawieniach.",
                         color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
                 }
             }
         }
-        item { Text("TWOJE SPÓŁKI NOTOWANE", color = Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+        item { Text("Twoje spółki notowane", color = Tv.Muted, fontSize = 12.sp) }
         if (mine.isEmpty()) {
             item {
                 TvCard {
@@ -290,6 +241,10 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
             items(mine, key = { it.optString("symbol") }) { asset ->
                 val ticker = asset.optString("symbol")
                 CompanyListingCard(asset, store, true)
+                devErrors[ticker]?.let { Text(it, color = Tv.Down, fontSize = 11.sp) }
+                // Produkcję mają firmy zbudowane od zera (offline zawsze; online – te, które przeszły IPO z firmy prywatnej).
+                val hasProduction = Api.offline || developments[ticker]?.has("business_id") == true
+                if (hasProduction) ProductionEntry { productionKey = ticker }
                 developments[ticker]?.let { development ->
                     CompanyDevelopmentCard(
                         development,
@@ -298,13 +253,15 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                         onFund = { amount -> runCompanyAction(ticker, "capital", JSONObject().put("amount", amount), "Zasilono kasę spółki " + ticker + ".") },
                         onWithdraw = { amount -> runCompanyAction(ticker, "dividend", JSONObject().put("amount", amount), "Wypłacono środki ze spółki " + ticker + ".") },
                         onStaff = { action, count -> runCompanyAction(ticker, "staff", JSONObject().put("action", action).put("count", count), "Zaktualizowano zatrudnienie w " + ticker + ".") },
+                        researchKey = if (hasProduction) ticker else null,
+                        onOpenTree = { productionTab = 1; productionKey = ticker },
                     )
                 }
             }
         }
         item {
-            Text("SPÓŁKI SPOŁECZNOŚCI", color = Tv.Muted, fontSize = 10.sp,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+            Text("Spółki społeczności", color = Tv.Muted, fontSize = 12.sp,
+                 modifier = Modifier.padding(top = 4.dp))
         }
         if (companies.isEmpty()) {
             item { Text("Na razie nie ma spółek utworzonych przez graczy.", color = Tv.Muted, fontSize = 12.sp) }
@@ -333,6 +290,8 @@ private fun PrivateBusinessCard(
         "OPERATING" -> "DZIAŁA PRYWATNIE"
         "IPO_REVIEW" -> "PRZEGLĄD IPO"
         "CONVERTING" -> "PRZEKSZTAŁCENIE"
+        "PUBLIC" -> if (state.optBoolean("ownerless")) "GIEŁDA · BEZ WŁAŚCICIELA" else "NA GIEŁDZIE"
+        "LIQUIDATED" -> "ZLIKWIDOWANA"
         else -> stage
     }
     val cash = state.optString("cash", "0").toDoubleOrNull() ?: 0.0
@@ -343,32 +302,37 @@ private fun PrivateBusinessCard(
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(state.optString("name"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("$legal • ${state.optString("sector").uppercase(Locale.ROOT)}",
+                Text("$legal • ${sectorLabel(state.optString("sector"))}",
                     color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
-            Text(stageLabel, color = if (stage == "IPO_REVIEW") Tv.Blue else Tv.Up,
+            Text(stageLabel, color = when (stage) { "IPO_REVIEW" -> Tv.Blue; "LIQUIDATED" -> Tv.Down; else -> Tv.Up },
                 fontSize = 9.sp, fontWeight = FontWeight.Bold)
         }
         Text(state.optString("description"), color = Tv.Muted, fontSize = 11.sp,
             modifier = Modifier.padding(top = 5.dp))
+        if (state.optString("ipo_status") == "REJECTED")
+            Text("IPO odrzucone. " + state.optString("ipo_reject_reason", "Spróbuj ponownie, gdy firma spełni progi."),
+                color = Tv.Down, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         HorizontalDivider(Modifier.padding(vertical = 9.dp), color = Tv.Line)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("KASA FIRMY", fmtUsd(cash))
-            CompanyStat("PRACOWNICY", state.optInt("employees").toString())
-            CompanyStat("REPUTACJA", "${state.optDouble("reputation", 50.0).toInt()}/100")
+            CompanyStat("Kasa firmy", fmtUsd(cash))
+            CompanyStat("Pracownicy", state.optInt("employees").toString())
+            CompanyStat("Reputacja", "${state.optDouble("reputation", 50.0).toInt()}/100")
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            CompanyStat("PRZYCHODY", fmtUsd(revenue))
-            CompanyStat("KOSZTY", fmtUsd(expenses))
-            CompanyStat("DZIAŁALNOŚĆ", "${state.optInt("operating_hours")} h")
+            CompanyStat("Przychody", fmtUsd(revenue))
+            CompanyStat("Koszty", fmtUsd(expenses))
+            CompanyStat("Działalność", "${state.optInt("operating_hours")} h")
         }
         when (stage) {
             "REGISTERING" -> Text(
-                "Trwa rejestracja i przygotowanie operacyjne. Pozostało około ${state.optInt("registration_hours_left")} godzin gry.",
-                color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
+                if (state.optInt("registration_hours_left") < 0) "Rejestracja wstrzymana: sąd wezwał do uzupełnienia wniosku – popraw opis w Formalnościach."
+                else "Trwa rejestracja (formalności poniżej). Pozostało około ${state.optInt("registration_hours_left")} godzin gry.",
+                color = if (state.optInt("registration_hours_left") < 0) Tv.Gold else Tv.Muted, fontSize = 11.sp,
+                modifier = Modifier.padding(top = 9.dp))
             "CONVERTING" -> Text(
                 "Trwa przekształcenie w spółkę z o.o. Pozostało około ${state.optInt("registration_hours_left")} godzin gry.",
                 color = Tv.Blue, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
@@ -380,8 +344,8 @@ private fun PrivateBusinessCard(
                     Text("Prowadzisz działalność jako JDG. Aby ubiegać się o IPO, przekształć firmę w spółkę z o.o. Koszt procedury: 1 200 USD.",
                         color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
                     Button(onClick = onConvert, modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue)) {
-                        Text("PRZEKSZTAŁĆ W SP. Z O.O.", color = Color(0xFF07131E), fontWeight = FontWeight.Bold)
+                        colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold)) {
+                        Text("Przekształć w sp. z o.o.", color = Color(0xFF181A20), fontWeight = FontWeight.SemiBold)
                     }
                 } else if (state.optBoolean("ipo_eligible")) {
                     Text("Firma spełnia warunki rozpoczęcia procesu IPO.", color = Tv.Up,
@@ -396,14 +360,22 @@ private fun PrivateBusinessCard(
                         enabled = ticker.matches(Regex("[A-Z][A-Z0-9]{1,9}")) &&
                             (supply.toBigDecimalOrNull()?.signum() ?: 0) > 0,
                         modifier = Modifier.fillMaxWidth().padding(top = 7.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue),
+                        colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold),
                     ) {
-                        Text("ZŁÓŻ WNIOSEK O IPO", color = Color(0xFF07131E), fontWeight = FontWeight.Bold)
+                        Text("Złóż wniosek o IPO", color = Color(0xFF181A20), fontWeight = FontWeight.SemiBold)
                     }
                 } else {
-                    val remaining = (72 - state.optInt("operating_hours")).coerceAtLeast(0)
-                    Text("Firma musi jeszcze prowadzić działalność i zbudować wyniki. Minimalna historia do IPO: 72 godziny gry; pozostało co najmniej $remaining h.",
-                        color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
+                    // Konkretne braki z liczbami (serwer i gra offline liczą je tak samo); starszy serwer – tylko blokady.
+                    val missing = (state.optJSONArray("ipo_missing") ?: state.optJSONArray("ipo_blockers"))
+                        ?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+                    if (missing.isNotEmpty()) {
+                        Text("Przed IPO brakuje:", color = Tv.Gold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 9.dp))
+                        missing.forEach { Text("• $it", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp)) }
+                    } else {
+                        Text("Firma spełnia warunki IPO – wniosek będzie można złożyć po odświeżeniu.",
+                            color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
+                    }
                 }
             }
         }
@@ -419,6 +391,8 @@ private fun CompanyDevelopmentCard(
     onWithdraw: (String) -> Unit,
     onStaff: (String, Int) -> Unit,
     allowDividends: Boolean = true,
+    researchKey: String? = null,
+    onOpenTree: () -> Unit = {},
 ) {
     val next = state.optJSONObject("next_costs")
     val maxLevel = state.optInt("max_level", 10)
@@ -437,12 +411,12 @@ private fun CompanyDevelopmentCard(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Column {
-                Text("CENTRUM ZARZĄDZANIA", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Centrum zarządzania", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text("Poziom ${state.optInt("company_level", 1)}", color = Color.White,
                     fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("INDEKS ROZWOJU", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text("Indeks rozwoju", color = Tv.Muted, fontSize = 12.sp)
                 Text(state.optInt("development_index", 100).toString(), color = Tv.Up,
                     fontSize = 19.sp, fontWeight = FontWeight.Bold)
             }
@@ -451,9 +425,9 @@ private fun CompanyDevelopmentCard(
         Text(if (allowDividends) "KASA SPÓŁKI" else "KASA FIRMY", color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Text(fmtUsd(cash) + " USD", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("PRZYCHÓD / H", fmtUsd(revenue))
-            CompanyStat("KOSZTY / H", fmtUsd(expenses))
-            CompanyStat("WYNIK / H", fmtUsd(profit))
+            CompanyStat("Przychód / h", fmtUsd(revenue))
+            CompanyStat("Koszty / h", fmtUsd(expenses))
+            CompanyStat("Wynik / h", fmtUsd(profit))
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(9.dp)).background(Tv.Bg).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -461,11 +435,11 @@ private fun CompanyDevelopmentCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text("SZACOWANA WYCENA", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text("Szacowana wycena", color = Tv.Muted, fontSize = 12.sp)
                 Text(fmtUsd(estValuation) + " USD", color = Tv.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("MARŻA OPERACYJNA", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                Text("Marża operacyjna", color = Tv.Muted, fontSize = 12.sp)
                 Text(
                     fmtPct(marginPct),
                     color = if (marginPct >= 0) Tv.Up else Tv.Down,
@@ -473,22 +447,22 @@ private fun CompanyDevelopmentCard(
                 )
             }
         }
-        Text("WYNIKI OD STARTU", color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold,
+        Text("Wyniki od startu", color = Tv.Muted, fontSize = 12.sp,
             modifier = Modifier.padding(top = 9.dp, bottom = 4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("PRZYCHÓD", fmtUsd(state.optString("revenue_total", "0").toDoubleOrNull() ?: 0.0))
-            CompanyStat("KOSZTY", fmtUsd(state.optString("expense_total", "0").toDoubleOrNull() ?: 0.0))
-            if (allowDividends) CompanyStat("DYWIDENDY", fmtUsd(state.optString("dividends_total", "0").toDoubleOrNull() ?: 0.0))
-            else CompanyStat("KAPITAŁ", fmtUsd(state.optString("invested", "0").toDoubleOrNull() ?: 0.0))
+            CompanyStat("Przychód", fmtUsd(state.optString("revenue_total", "0").toDoubleOrNull() ?: 0.0))
+            CompanyStat("Koszty", fmtUsd(state.optString("expense_total", "0").toDoubleOrNull() ?: 0.0))
+            if (allowDividends) CompanyStat("Dywidendy", fmtUsd(state.optString("dividends_total", "0").toDoubleOrNull() ?: 0.0))
+            else CompanyStat("Kapitał", fmtUsd(state.optString("invested", "0").toDoubleOrNull() ?: 0.0))
         }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Tv.Line)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("PRACOWNICY", employees.toString())
-            CompanyStat("KLIENCI", state.optInt("customers").toString())
-            CompanyStat("REPUTACJA", "${state.optDouble("reputation", 50.0).toInt()} / 100")
-            CompanyStat("JAKOŚĆ", "${state.optInt("product_quality", 40)} / 100")
+            CompanyStat("Pracownicy", employees.toString())
+            CompanyStat("Klienci", state.optInt("customers").toString())
+            CompanyStat("Reputacja", "${state.optDouble("reputation", 50.0).toInt()} / 100")
+            CompanyStat("Jakość", "${state.optInt("product_quality", 40)} / 100")
         }
-        Text("FINANSE I KADRY", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+        Text("Finanse i kadry", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = 13.dp, bottom = 5.dp))
         OutlinedTextField(
             value = amount, onValueChange = { amount = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.replace(',', '.') },
@@ -502,30 +476,33 @@ private fun CompanyDevelopmentCard(
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onFund(amount) }, enabled = !busy && (amount.toDoubleOrNull() ?: 0.0) > 0.0,
-                modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue)) {
-                Text("WPŁAĆ KAPITAŁ", color = Color(0xFF07131E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold)) {
+                Text("Wpłać kapitał", color = Color(0xFF181A20), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             if (allowDividends) {
                 OutlinedButton(onClick = { onWithdraw(amount) }, enabled = !busy && (amount.toDoubleOrNull() ?: 0.0) > 0.0,
                     modifier = Modifier.weight(1f)) {
-                    Text("WYPŁAĆ DYWIDENDĘ", fontSize = 10.sp)
+                    Text("Wypłać dywidendę", fontSize = 13.sp)
                 }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { onStaff("fire", 1) }, enabled = !busy && employees > 1,
-                modifier = Modifier.weight(1f)) { Text("ZWOLNIJ −1", fontSize = 10.sp) }
+                modifier = Modifier.weight(1f)) { Text("Zwolnij −1", fontSize = 13.sp) }
             Button(onClick = { onStaff("hire", 1) }, enabled = !busy && employees < state.optInt("max_employees", 200),
-                modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Tv.Blue)) {
-                Text("ZATRUDNIJ +1", color = Color(0xFF07131E), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold)) {
+                Text("Zatrudnij +1", color = Color(0xFF181A20), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+        if (researchKey != null) {
+            ResearchSummary(researchKey, onOpenTree)
+        } else {
         Row(
             Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 3.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("GRAF UPGRADÓW FIRMY", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text("Graf upgradów firmy", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 if (showAllBranches) "TYLKO WYBRANY" else "POKAŻ WSZYSTKIE",
                 color = Tv.Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
@@ -573,6 +550,7 @@ private fun CompanyDevelopmentCard(
                 next?.optLong(key, 500L) ?: 500L, maxLevel, busy, cash,
                 upgradesObj?.optJSONObject(key), onUpgrade,
             )
+        }
         }
         Text(if (allowDividends)
             "Firma działa w symulacji godzinowej. Rozwój wpływa na produktywność, popyt, jakość produktu i koszty. Dywidenda trafia proporcjonalnie do aktualnych akcjonariuszy, a kurs wynika z dopasowanych zleceń."
@@ -786,7 +764,7 @@ private fun CompanyBranch(
 private fun CompanyMetric(label: String, value: String) {
     Column {
         Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Tv.Muted, fontSize = 11.sp)
     }
 }
 
@@ -817,9 +795,9 @@ private fun CompanyListingCard(asset: JSONObject, store: Store, own: Boolean) {
         }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Tv.Line)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            CompanyStat("KAPITALIZACJA", if (marketCap > 0.0) fmtUsd(marketCap) else "—")
-            CompanyStat("POSIADACZE", stat?.optInt("holders")?.toString() ?: "0")
-            CompanyStat("WOLUMEN 24H", stat?.optString("volume_usd")?.toDoubleOrNull()?.let { fmtUsd(it) } ?: "0")
+            CompanyStat("Kapitalizacja", if (marketCap > 0.0) fmtUsd(marketCap) else "—")
+            CompanyStat("Posiadacze", stat?.optInt("holders")?.toString() ?: "0")
+            CompanyStat("Wolumen 24h", stat?.optString("volume_usd")?.toDoubleOrNull()?.let { fmtUsd(it) } ?: "0")
         }
         if (own) Text("Twoje akcje: " + fmtQty(held.toString()) + " / " + fmtQty(supply.toString()),
             color = Tv.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 9.dp))
@@ -830,6 +808,31 @@ private fun CompanyListingCard(asset: JSONObject, store: Store, own: Boolean) {
 private fun CompanyStat(label: String, value: String) {
     Column {
         Text(value, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Text(label, color = Tv.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Tv.Muted, fontSize = 11.sp)
     }
+}
+
+/** Wejście do grafu produkcji firmy. */
+@Composable
+private fun ProductionEntry(onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF1A2333)).border(1.dp, Tv.Blue.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpen).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        VeGlyph("🏭", Tv.Blue, 40.dp)
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text("Produkcja i łańcuch dostaw", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text("Buduj zakłady, łącz je, kupuj surowce i sprzedawaj w sklepach. Kopanie VXC.",
+                color = Tv.Muted, fontSize = 11.sp)
+        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Tv.Blue)
+    }
+}
+
+/** Branża po polsku (I18n tłumaczy dalej): „food” → „Żywność”. */
+internal fun sectorLabel(id: String): String = when (id) {
+    "technology" -> "Technologia"; "industry" -> "Przemysł"; "consumer" -> "Handel"; "food" -> "Żywność"; "services" -> "Usługi"
+    else -> id.uppercase(java.util.Locale.ROOT)
 }

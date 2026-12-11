@@ -1,0 +1,2329 @@
+{
+ "note": "Prawo firm w grze (uproszczone, stan na 2026). Kwoty w USD gry: progi przeliczone do skali gry (ok. 0,37 × wartości w USD), stawki procentowe jak w rzeczywistości. Wspólne dla serwera (app/founding.py) i gry offline (local/FoundingData.kt – wygenerowany: python tools/gen_founding_data.py).",
+ "seats": [
+  {
+   "id": "metropolia",
+   "label": "Metropolia",
+   "wage": "1.25",
+   "rent": "1.6",
+   "demand": "1.2",
+   "note": "Najwięcej klientów, ale najdroższe płace i lokale."
+  },
+  {
+   "id": "miasto",
+   "label": "Duże miasto",
+   "wage": "1",
+   "rent": "1",
+   "demand": "1",
+   "note": "Wariant zrównoważony."
+  },
+  {
+   "id": "male_miasto",
+   "label": "Małe miasto",
+   "wage": "0.85",
+   "rent": "0.6",
+   "demand": "0.85",
+   "note": "Tanio, ale mniej klientów."
+  }
+ ],
+ "premises": [
+  {
+   "id": "dom",
+   "label": "Mieszkanie (home office)",
+   "rent": "0",
+   "max_employees": 3,
+   "demand": "0.9",
+   "forms": [
+    "jdg"
+   ],
+   "sectors": [
+    "services",
+    "technology"
+   ],
+   "note": "Bez czynszu. Tylko działalność jednoosobowa w usługach i technologii, do 3 osób."
+  },
+  {
+   "id": "coworking",
+   "label": "Coworking",
+   "rent": "0.8",
+   "max_employees": 8,
+   "demand": "1",
+   "forms": [
+    "jdg",
+    "sp_zoo"
+   ],
+   "sectors": [
+    "services",
+    "technology",
+    "consumer"
+   ],
+   "note": "Tanie biurko na start, do 8 osób."
+  },
+  {
+   "id": "biuro",
+   "label": "Biuro",
+   "rent": "2",
+   "max_employees": 40,
+   "demand": "1",
+   "forms": [
+    "jdg",
+    "sp_zoo"
+   ],
+   "sectors": [
+    "technology",
+    "industry",
+    "consumer",
+    "food",
+    "services"
+   ],
+   "note": "Do 40 osób."
+  },
+  {
+   "id": "lokal",
+   "label": "Lokal z witryną",
+   "rent": "3",
+   "max_employees": 25,
+   "demand": "1.15",
+   "forms": [
+    "jdg",
+    "sp_zoo"
+   ],
+   "sectors": [
+    "consumer",
+    "food",
+    "services"
+   ],
+   "note": "Klienci z ulicy: +15% popytu. Do 25 osób."
+  },
+  {
+   "id": "hala",
+   "label": "Hala produkcyjna",
+   "rent": "5",
+   "max_employees": 200,
+   "demand": "1",
+   "forms": [
+    "jdg",
+    "sp_zoo"
+   ],
+   "sectors": [
+    "industry",
+    "food",
+    "technology",
+    "consumer"
+   ],
+   "note": "Duże zakłady, do 200 osób."
+  }
+ ],
+ "countries": [
+  {
+   "id": "pl",
+   "label": "Polska",
+   "flag": "🇵🇱",
+   "region": "Europa",
+   "wage": "1",
+   "rent": "1",
+   "demand": "1",
+   "note": "Średnie koszty i rynek. Spółka przez S24 w kilka godzin, wiele form opodatkowania JDG.",
+   "cities": {
+    "metropolia": "Warszawa",
+    "miasto": "Poznań",
+    "male_miasto": "Nowy Sącz"
+   },
+   "zone": {
+    "id": "sse",
+    "label": "Specjalna strefa ekonomiczna",
+    "wage": "0.95",
+    "rent": "0.8",
+    "demand": "0.9",
+    "relief": "0.5",
+    "sectors": [
+     "industry",
+     "technology"
+    ],
+    "note": "Tylko przemysł i technologia. Ulga 50% w podatku dochodowym (nie dotyczy ryczałtu)."
+   },
+   "forms": {
+    "jdg": {
+     "label": "Jednoosobowa działalność (JDG)",
+     "min_capital": "1500",
+     "tax": "liniowy",
+     "note": "Szybki start, bez kapitału zakładowego w KRS. Właściciel płaci ZUS. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "ceidg",
+       "label": "Wpis do CEIDG (NIP, REGON)",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "zus",
+       "label": "Zgłoszenie do ZUS",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "ceidg"
+       ]
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe i wpłata kapitału",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "ceidg"
+       ]
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "Spółka z o.o.",
+     "min_capital": "5000",
+     "tax": "cit",
+     "note": "Rejestracja w KRS, bez ZUS właściciela, CIT. Wypłata zysku to dywidenda z podatkiem 19%. Droga do IPO.",
+     "steps": [
+      {
+       "id": "umowa",
+       "label": "Umowa spółki",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki i wpłata kapitału zakładowego",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "umowa"
+       ]
+      },
+      {
+       "id": "krs",
+       "label": "Wniosek o wpis do KRS",
+       "hours": 4,
+       "fee": "0",
+       "after": [
+        "bank"
+       ],
+       "court_check": true
+      }
+     ]
+    }
+   },
+   "contracts": [
+    {
+     "id": "s24",
+     "label": "Umowa przez S24 (wzorzec online)",
+     "court_check": true,
+     "note": "Tanio i szybko, ale sąd sam sprawdza wniosek – za krótki opis działalności to wezwanie do uzupełnienia.",
+     "steps": {
+      "umowa": {
+       "label": "Umowa przez S24 (wzorzec online)",
+       "hours": 1,
+       "fee": "50"
+      },
+      "krs": {
+       "hours": 4,
+       "fee": "250"
+      }
+     }
+    },
+    {
+     "id": "notariusz",
+     "label": "Umowa u notariusza",
+     "court_check": false,
+     "note": "Drożej i dłużej, ale notariusz przygotowuje dokumenty – bez wezwań z sądu.",
+     "steps": {
+      "umowa": {
+       "label": "Umowa u notariusza",
+       "hours": 3,
+       "fee": "600"
+      },
+      "krs": {
+       "hours": 8,
+       "fee": "350"
+      }
+     }
+    }
+   ],
+   "ubo": {
+    "id": "crbr",
+    "label": "Zgłoszenie beneficjenta (CRBR)",
+    "after": "krs",
+    "deadline": 48,
+    "fine": "500",
+    "register": "CRBR"
+   },
+   "taxes": [
+    {
+     "id": "skala",
+     "label": "Skala podatkowa",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "12000",
+       "0.12"
+      ],
+      [
+       null,
+       "0.32"
+      ]
+     ],
+     "note": "12% dochodu, powyżej 12 000 USD dochodu w roku 32%. Straty odliczasz."
+    },
+    {
+     "id": "liniowy",
+     "label": "Podatek liniowy",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "flat",
+     "rate": "0.19",
+     "note": "19% dochodu bez progów. Straty odliczasz."
+    },
+    {
+     "id": "ryczalt",
+     "label": "Ryczałt od przychodu",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "revenue",
+     "rates": {
+      "technology": "0.12",
+      "services": "0.085",
+      "industry": "0.055",
+      "consumer": "0.03",
+      "food": "0.03"
+     },
+     "note": "Procent od przychodu bez odliczania kosztów: technologia 12%, usługi 8,5%, przemysł 5,5%, handel i żywność 3%."
+    },
+    {
+     "id": "cit",
+     "label": "CIT",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "small_revenue",
+     "rate": "0.19",
+     "small_rate": "0.09",
+     "limit": "100000",
+     "note": "9% dochodu, gdy przychód w roku do 100 000 USD, potem 19%. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "ZUS",
+    "kind": "stages",
+    "health": "0.35",
+    "stages": [
+     [
+      144,
+      "0"
+     ],
+     [
+      720,
+      "0.55"
+     ],
+     [
+      null,
+      "1.40"
+     ]
+    ],
+    "note": "Składka zdrowotna zawsze, społeczne: ulga na start (144 h), potem preferencyjne (do 720 h), potem pełne."
+   },
+   "dividend_tax": "0.19",
+   "dividend_label": "dywidenda z podatkiem 19%"
+  },
+  {
+   "id": "de",
+   "label": "Niemcy",
+   "flag": "🇩🇪",
+   "region": "Europa",
+   "wage": "1.6",
+   "rent": "1.4",
+   "demand": "1.45",
+   "note": "Bogaty rynek i wysokie płace. GmbH tylko przez notariusza, wysoki kapitał zakładowy, ok. 30% podatku w spółce.",
+   "cities": {
+    "metropolia": "Monachium",
+    "miasto": "Lipsk",
+    "male_miasto": "Görlitz"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Einzelunternehmen (firma jednoosobowa)",
+     "min_capital": "1500",
+     "tax": "einkommensteuer",
+     "note": "Zgłoszenie w gminie i urzędzie skarbowym. Właściciel sam opłaca ubezpieczenie zdrowotne. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "gewerbe",
+       "label": "Gewerbeanmeldung (zgłoszenie działalności w gminie)",
+       "hours": 1,
+       "fee": "30",
+       "after": []
+      },
+      {
+       "id": "finanzamt",
+       "label": "Numer podatkowy z Finanzamtu",
+       "hours": 4,
+       "fee": "0",
+       "after": [
+        "gewerbe"
+       ]
+      },
+      {
+       "id": "kv",
+       "label": "Ubezpieczenie zdrowotne (Krankenkasse)",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "GmbH (spółka z o.o.)",
+     "min_capital": "10000",
+     "tax": "gmbh",
+     "note": "Umowa tylko u notariusza, wpis do Handelsregister, ok. 30% podatku od zysku. Dywidenda 26,375%. Droga do IPO.",
+     "steps": [
+      {
+       "id": "notar",
+       "label": "Umowa spółki u notariusza (obowiązkowo)",
+       "hours": 3,
+       "fee": "500",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki i wpłata kapitału zakładowego",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "notar"
+       ]
+      },
+      {
+       "id": "hr",
+       "label": "Wpis do Handelsregister",
+       "hours": 6,
+       "fee": "150",
+       "after": [
+        "bank"
+       ]
+      },
+      {
+       "id": "gewerbe",
+       "label": "Gewerbeanmeldung (zgłoszenie działalności w gminie)",
+       "hours": 1,
+       "fee": "30",
+       "after": [
+        "hr"
+       ]
+      },
+      {
+       "id": "finanzamt",
+       "label": "Numer podatkowy z Finanzamtu",
+       "hours": 4,
+       "fee": "0",
+       "after": [
+        "hr"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": {
+    "id": "transparenz",
+    "label": "Zgłoszenie do Transparenzregister",
+    "after": "hr",
+    "deadline": 48,
+    "fine": "500",
+    "register": "Transparenzregister"
+   },
+   "taxes": [
+    {
+     "id": "einkommensteuer",
+     "label": "Einkommensteuer (podatek dochodowy)",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "5000",
+       "0"
+      ],
+      [
+       "25000",
+       "0.24"
+      ],
+      [
+       "100000",
+       "0.42"
+      ],
+      [
+       null,
+       "0.45"
+      ]
+     ],
+     "note": "Kwota wolna, potem ok. 24%, od 25 000 USD dochodu w roku 42%, od 100 000 USD 45% (uproszczone progi). Straty odliczasz."
+    },
+    {
+     "id": "gmbh",
+     "label": "Körperschaftsteuer + Gewerbesteuer",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "flat",
+     "rate": "0.30",
+     "note": "15% podatku od osób prawnych z dopłatą solidarnościową i podatek od działalności gminy – razem ok. 30%. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "Krankenversicherung",
+    "kind": "flat",
+    "rate": "0.75",
+    "note": "Samozatrudniony sam płaci ubezpieczenie zdrowotne (stała kwota); emerytalne dobrowolne."
+   },
+   "dividend_tax": "0.26375",
+   "dividend_label": "dywidenda z podatkiem 26,375% (Abgeltungsteuer z dopłatą)"
+  },
+  {
+   "id": "uk",
+   "label": "Wielka Brytania",
+   "flag": "🇬🇧",
+   "region": "Europa",
+   "wage": "1.5",
+   "rent": "1.6",
+   "demand": "1.4",
+   "note": "Spółka w Companies House w godzinę za 50 USD, bez kapitału minimalnego. Drogie lokale.",
+   "cities": {
+    "metropolia": "Londyn",
+    "miasto": "Birmingham",
+    "male_miasto": "Exeter"
+   },
+   "zone": {
+    "id": "freeport",
+    "label": "Freeport (wolny port)",
+    "wage": "0.92",
+    "rent": "0.85",
+    "demand": "0.9",
+    "relief": "0",
+    "sectors": [
+     "industry",
+     "technology",
+     "consumer"
+    ],
+    "note": "Ulgi w składkach pracodawcy (niższe płace) i tańsze grunty; bez ulgi w podatku dochodowym."
+   },
+   "forms": {
+    "jdg": {
+     "label": "Sole trader",
+     "min_capital": "1500",
+     "tax": "income_tax",
+     "note": "Rejestracja w HMRC. Właściciel płaci National Insurance od zysku. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "hmrc",
+       "label": "Rejestracja w HMRC (Self Assessment)",
+       "hours": 2,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "Private limited company (Ltd)",
+     "min_capital": "1500",
+     "tax": "corporation_tax",
+     "note": "Rejestracja w Companies House razem z rejestrem osób kontrolujących (PSC). Corporation Tax 19–25%. Droga do IPO.",
+     "steps": [
+      {
+       "id": "ch",
+       "label": "Rejestracja w Companies House (z rejestrem PSC)",
+       "hours": 1,
+       "fee": "50",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "ch"
+       ]
+      },
+      {
+       "id": "ct",
+       "label": "Rejestracja do Corporation Tax w HMRC",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "ch"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "income_tax",
+     "label": "Income Tax",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "6000",
+       "0"
+      ],
+      [
+       "24000",
+       "0.20"
+      ],
+      [
+       "60000",
+       "0.40"
+      ],
+      [
+       null,
+       "0.45"
+      ]
+     ],
+     "note": "Kwota wolna, potem 20%, od 24 000 USD dochodu w roku 40%, od 60 000 USD 45%. Straty odliczasz."
+    },
+    {
+     "id": "corporation_tax",
+     "label": "Corporation Tax",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "24000",
+       "0.19"
+      ],
+      [
+       null,
+       "0.25"
+      ]
+     ],
+     "note": "19% zysku do 24 000 USD w roku, powyżej 25% (uproszczona ulga dla małych zysków). Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "National Insurance (Class 4)",
+    "kind": "profit_bands",
+    "brackets": [
+     [
+      "6000",
+      "0"
+     ],
+     [
+      "24000",
+      "0.06"
+     ],
+     [
+      null,
+      "0.02"
+     ]
+    ],
+    "note": "6% zysku między 6 000 a 24 000 USD w roku, powyżej 2%. Płatne przy rozliczeniu."
+   },
+   "dividend_tax": "0.1075",
+   "dividend_label": "dywidenda z podatkiem 10,75% (stawka podstawowa)"
+  },
+  {
+   "id": "us",
+   "label": "Stany Zjednoczone",
+   "flag": "🇺🇸",
+   "region": "Ameryka Północna",
+   "wage": "1.7",
+   "rent": "1.3",
+   "demand": "1.5",
+   "note": "Największy rynek i najwyższe płace. Spółka w Delaware, 21% podatku federalnego, beneficjentów nie zgłasza się (zwolnienie od 2025).",
+   "cities": {
+    "metropolia": "Nowy Jork",
+    "miasto": "Austin",
+    "male_miasto": "Boise"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Sole proprietorship",
+     "min_capital": "1500",
+     "tax": "us_income",
+     "note": "Nazwa handlowa i numer EIN. Właściciel płaci self-employment tax 15,3% od zysku. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "dba",
+       "label": "Rejestracja nazwy handlowej (DBA)",
+       "hours": 2,
+       "fee": "50",
+       "after": []
+      },
+      {
+       "id": "ein",
+       "label": "Numer EIN z IRS",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "ein"
+       ]
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "C corporation (Inc.)",
+     "min_capital": "1500",
+     "tax": "us_corporate",
+     "note": "Rejestracja w Delaware z agentem rejestrowym, numer EIN. Ok. 25% podatku (federalny + stanowy). Droga do IPO.",
+     "steps": [
+      {
+       "id": "inc",
+       "label": "Certificate of Incorporation (Delaware) i agent rejestrowy",
+       "hours": 2,
+       "fee": "150",
+       "after": []
+      },
+      {
+       "id": "ein",
+       "label": "Numer EIN z IRS",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "inc"
+       ]
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "ein"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "us_income",
+     "label": "Federal income tax",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "6000",
+       "0"
+      ],
+      [
+       "24000",
+       "0.12"
+      ],
+      [
+       "44000",
+       "0.22"
+      ],
+      [
+       "80000",
+       "0.24"
+      ],
+      [
+       null,
+       "0.35"
+      ]
+     ],
+     "note": "Odliczenie standardowe, potem 12%, 22%, 24% i 35% (uproszczone progi). Straty odliczasz."
+    },
+    {
+     "id": "us_corporate",
+     "label": "Corporate income tax",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "flat",
+     "rate": "0.25",
+     "note": "21% federalny i ok. 4% stanowy – razem 25% zysku. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "Self-employment tax",
+    "kind": "profit",
+    "rate": "0.153",
+    "note": "15,3% zysku (Social Security i Medicare). Płatne przy rozliczeniu."
+   },
+   "dividend_tax": "0.15",
+   "dividend_label": "dywidenda z podatkiem 15%"
+  },
+  {
+   "id": "ee",
+   "label": "Estonia",
+   "flag": "🇪🇪",
+   "region": "Europa",
+   "wage": "1.1",
+   "rent": "0.9",
+   "demand": "0.85",
+   "note": "Mały rynek. Wszystko online w godzinę, a spółka nie płaci podatku od zysku, dopóki go nie wypłaci.",
+   "cities": {
+    "metropolia": "Tallinn",
+    "miasto": "Tartu",
+    "male_miasto": "Pärnu"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "FIE (przedsiębiorca indywidualny)",
+     "min_capital": "1500",
+     "tax": "fie_income",
+     "note": "Wpis online. Podatek 22% i podatek socjalny 33% od zysku albo konto przedsiębiorcy. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "fie",
+       "label": "Wpis FIE do rejestru (e-Business)",
+       "hours": 1,
+       "fee": "15",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "fie"
+       ]
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "OÜ (spółka z o.o.)",
+     "min_capital": "1500",
+     "tax": "ee_distributed",
+     "note": "Rejestracja online z danymi beneficjenta. 0% od zatrzymanego zysku, 22% dopiero przy wypłacie. Droga do IPO.",
+     "steps": [
+      {
+       "id": "oy",
+       "label": "Rejestracja OÜ online (z danymi beneficjenta)",
+       "hours": 2,
+       "fee": "265",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "oy"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "fie_income",
+     "label": "Podatek dochodowy FIE",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "flat",
+     "rate": "0.22",
+     "note": "22% dochodu; do tego podatek socjalny 33% zysku. Straty odliczasz."
+    },
+    {
+     "id": "ettevotluskonto",
+     "label": "Konto przedsiębiorcy (ettevõtluskonto)",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "revenue",
+     "rate": "0.20",
+     "no_insurance": true,
+     "note": "20% od każdego wpływu bez odliczania kosztów, ale bez podatku socjalnego."
+    },
+    {
+     "id": "ee_distributed",
+     "label": "Podatek od wypłaconego zysku",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "distributed",
+     "note": "0% od zysku zostawionego w spółce. Podatek 22% płacisz dopiero przy wypłacie dla właściciela."
+    }
+   ],
+   "insurance": {
+    "label": "Sotsiaalmaks (podatek socjalny)",
+    "kind": "profit",
+    "rate": "0.33",
+    "note": "33% zysku działalności. Płatne przy rozliczeniu."
+   },
+   "dividend_tax": "0.22",
+   "dividend_label": "wypłata z podatkiem 22%"
+  },
+  {
+   "id": "cz",
+   "label": "Czechy",
+   "flag": "🇨🇿",
+   "region": "Europa",
+   "wage": "0.9",
+   "rent": "0.8",
+   "demand": "0.85",
+   "note": "Tanio i blisko. Spółka s.r.o. przez notariusza w jeden dzień, podatek 21%, dywidenda 15%.",
+   "cities": {
+    "metropolia": "Praga",
+    "miasto": "Brno",
+    "male_miasto": "Ołomuniec"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "OSVČ (osoba samozatrudniona)",
+     "min_capital": "1500",
+     "tax": "dan_15",
+     "note": "Licencja handlowa (živnost) i rejestracja w urzędzie. Stałe zaliczki na ubezpieczenia. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "zivnost",
+       "label": "Živnostenský list (licencja handlowa)",
+       "hours": 1,
+       "fee": "40",
+       "after": []
+      },
+      {
+       "id": "fu",
+       "label": "Rejestracja w urzędzie skarbowym",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "zivnost"
+       ]
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "s.r.o. (spółka z o.o.)",
+     "min_capital": "1500",
+     "tax": "cz_cit",
+     "note": "Akt notarialny, notariusz sam wpisuje spółkę do rejestru handlowego. Podatek 21%, dywidenda 15%. Droga do IPO.",
+     "steps": [
+      {
+       "id": "notar",
+       "label": "Akt założycielski u notariusza",
+       "hours": 2,
+       "fee": "300",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki i wpłata kapitału",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "notar"
+       ]
+      },
+      {
+       "id": "rejstrik",
+       "label": "Wpis do rejestru handlowego (przez notariusza)",
+       "hours": 3,
+       "fee": "0",
+       "after": [
+        "bank"
+       ]
+      },
+      {
+       "id": "zivnost",
+       "label": "Živnostenský list (licencja handlowa)",
+       "hours": 1,
+       "fee": "40",
+       "after": [
+        "rejstrik"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": {
+    "id": "esm",
+    "label": "Zgłoszenie do evidence skutečných majitelů",
+    "after": "rejstrik",
+    "deadline": 48,
+    "fine": "500",
+    "register": "evidence skutečných majitelů"
+   },
+   "taxes": [
+    {
+     "id": "dan_15",
+     "label": "Daň z příjmů (15% / 23%)",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "27700",
+       "0.15"
+      ],
+      [
+       null,
+       "0.23"
+      ]
+     ],
+     "note": "15% dochodu, powyżej ok. 27 700 USD w roku 23%. Straty odliczasz."
+    },
+    {
+     "id": "pausal_60",
+     "label": "Ryczałtowe koszty 60% (výdajový paušál)",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "revenue",
+     "rate": "0.06",
+     "note": "60% przychodu liczy się jako koszty – podatek wychodzi 6% przychodu, bez odliczania prawdziwych kosztów."
+    },
+    {
+     "id": "cz_cit",
+     "label": "Daň z příjmů právnických osob",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "flat",
+     "rate": "0.21",
+     "note": "21% zysku. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "Zaliczki na ubezpieczenia (sociální + zdravotní)",
+    "kind": "flat",
+    "rate": "0.95",
+    "note": "Stałe miesięczne zaliczki na ubezpieczenie społeczne i zdrowotne."
+   },
+   "dividend_tax": "0.15",
+   "dividend_label": "dywidenda z podatkiem 15%"
+  },
+  {
+   "id": "fr",
+   "label": "Francja",
+   "flag": "🇫🇷",
+   "region": "Europa",
+   "wage": "1.45",
+   "rent": "1.3",
+   "demand": "1.35",
+   "note": "Duży rynek. Wszystko przez guichet unique, mikroprzedsiębiorca płaci procent od obrotu, dywidenda 31,4% (flat tax).",
+   "cities": {
+    "metropolia": "Paryż",
+    "miasto": "Lyon",
+    "male_miasto": "Annecy"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Micro-entreprise (mikroprzedsiębiorca)",
+     "min_capital": "1500",
+     "tax": "micro",
+     "note": "Rejestracja online w guichet unique. Składki i podatek jako procent obrotu albo zwykłe zasady. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "guichet",
+       "label": "Rejestracja w guichet unique (INPI)",
+       "hours": 2,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "SAS (spółka akcyjna uproszczona)",
+     "min_capital": "1500",
+     "tax": "fr_is",
+     "note": "Statut, wpłata kapitału, ogłoszenie w dzienniku urzędowym i wpis z Kbis; beneficjenci zgłaszani w tym samym wniosku. Droga do IPO.",
+     "steps": [
+      {
+       "id": "bank",
+       "label": "Wpłata kapitału na konto (dépôt)",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "annonce",
+       "label": "Ogłoszenie o założeniu (annonce légale)",
+       "hours": 1,
+       "fee": "150",
+       "after": [
+        "bank"
+       ]
+      },
+      {
+       "id": "guichet",
+       "label": "Wniosek w guichet unique i Kbis (z RBE)",
+       "hours": 4,
+       "fee": "40",
+       "after": [
+        "annonce"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "micro",
+     "label": "Régime micro (procent od obrotu)",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "revenue",
+     "rates": {
+      "technology": "0.26",
+      "services": "0.26",
+      "industry": "0.137",
+      "consumer": "0.137",
+      "food": "0.137"
+     },
+     "no_insurance": true,
+     "note": "Składki i podatek razem jako procent obrotu: usługi i technologia ok. 26%, handel, żywność i produkcja ok. 13,7%."
+    },
+    {
+     "id": "ir_reel",
+     "label": "Impôt sur le revenu (zasady ogólne)",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "4700",
+       "0"
+      ],
+      [
+       "11900",
+       "0.11"
+      ],
+      [
+       "34100",
+       "0.30"
+      ],
+      [
+       "73400",
+       "0.41"
+      ],
+      [
+       null,
+       "0.45"
+      ]
+     ],
+     "note": "Kwota wolna, potem 11%, 30%, 41% i 45% (uproszczone progi); do tego składki ok. 40% zysku. Straty odliczasz."
+    },
+    {
+     "id": "fr_is",
+     "label": "Impôt sur les sociétés",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "17300",
+       "0.15"
+      ],
+      [
+       null,
+       "0.25"
+      ]
+     ],
+     "note": "15% zysku do ok. 17 300 USD w roku, powyżej 25%. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "Cotisations TNS (składki samozatrudnionego)",
+    "kind": "profit",
+    "rate": "0.40",
+    "note": "Ok. 40% zysku przy zasadach ogólnych (w mikro składki są już w procencie od obrotu)."
+   },
+   "dividend_tax": "0.314",
+   "dividend_label": "dywidenda z podatkiem 31,4% (flat tax od 2026)"
+  },
+  {
+   "id": "nl",
+   "label": "Holandia",
+   "flag": "🇳🇱",
+   "region": "Europa",
+   "wage": "1.55",
+   "rent": "1.45",
+   "demand": "1.4",
+   "note": "Bogaty rynek, szybki notariusz i KVK. BV płaci 19% do 200 tys. EUR zysku, wypłata w box 2 – 24,5%.",
+   "cities": {
+    "metropolia": "Amsterdam",
+    "miasto": "Utrecht",
+    "male_miasto": "Deventer"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Eenmanszaak (firma jednoosobowa)",
+     "min_capital": "1500",
+     "tax": "nl_box1",
+     "note": "Wpis do KVK, podatek dochodowy box 1 (35,75–49,5%). Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "kvk",
+       "label": "Wpis do Izby Handlowej (KVK)",
+       "hours": 1,
+       "fee": "85",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "BV (spółka z o.o.)",
+     "min_capital": "1500",
+     "tax": "nl_vpb",
+     "note": "Akt notarialny i wpis do KVK razem z rejestrem UBO. Podatek 19% / 25,8%. Droga do IPO.",
+     "steps": [
+      {
+       "id": "notaris",
+       "label": "Akt założycielski u notariusza",
+       "hours": 3,
+       "fee": "500",
+       "after": []
+      },
+      {
+       "id": "kvk",
+       "label": "Wpis do KVK (z rejestrem UBO)",
+       "hours": 1,
+       "fee": "85",
+       "after": [
+        "notaris"
+       ]
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "notaris"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "nl_box1",
+     "label": "Inkomstenbelasting box 1",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "500",
+       "0"
+      ],
+      [
+       "15800",
+       "0.3575"
+      ],
+      [
+       "31900",
+       "0.3756"
+      ],
+      [
+       null,
+       "0.495"
+      ]
+     ],
+     "note": "35,75% do ok. 15 800 USD dochodu w roku, 37,56% do 31 900 USD, powyżej 49,5% (z drobną ulgą dla przedsiębiorców). Straty odliczasz."
+    },
+    {
+     "id": "nl_vpb",
+     "label": "Vennootschapsbelasting",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "81400",
+       "0.19"
+      ],
+      [
+       null,
+       "0.258"
+      ]
+     ],
+     "note": "19% zysku do ok. 81 400 USD w roku (200 tys. EUR), powyżej 25,8%. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "Składka zdrowotna Zvw",
+    "kind": "profit",
+    "rate": "0.05",
+    "note": "Ok. 5% zysku na ubezpieczenie zdrowotne. Płatne przy rozliczeniu."
+   },
+   "dividend_tax": "0.245",
+   "dividend_label": "wypłata z podatkiem 24,5% (box 2)"
+  },
+  {
+   "id": "ie",
+   "label": "Irlandia",
+   "flag": "🇮🇪",
+   "region": "Europa",
+   "wage": "1.5",
+   "rent": "1.6",
+   "demand": "1.35",
+   "note": "Podatek spółek 12,5% od działalności handlowej. Rejestracja online w CRO, beneficjentów zgłasza się osobno do RBO.",
+   "cities": {
+    "metropolia": "Dublin",
+    "miasto": "Cork",
+    "male_miasto": "Galway"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Sole trader",
+     "min_capital": "1500",
+     "tax": "ie_income",
+     "note": "Rejestracja w Revenue. Podatek 20% / 40%, do tego PRSI i USC od zysku. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "revenue",
+       "label": "Rejestracja w Revenue (TR1)",
+       "hours": 2,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "Private company limited by shares (Ltd)",
+     "min_capital": "1500",
+     "tax": "ie_ct",
+     "note": "Rejestracja w CRO, potem w Revenue; beneficjenci do RBO. Podatek 12,5%. Droga do IPO.",
+     "steps": [
+      {
+       "id": "cro",
+       "label": "Rejestracja w Companies Registration Office (CORE)",
+       "hours": 2,
+       "fee": "55",
+       "after": []
+      },
+      {
+       "id": "revenue",
+       "label": "Rejestracja podatkowa w Revenue (TR2)",
+       "hours": 3,
+       "fee": "0",
+       "after": [
+        "cro"
+       ]
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "cro"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": {
+    "id": "rbo",
+    "label": "Zgłoszenie do Register of Beneficial Ownership (RBO)",
+    "after": "cro",
+    "deadline": 48,
+    "fine": "500",
+    "register": "RBO"
+   },
+   "taxes": [
+    {
+     "id": "ie_income",
+     "label": "Income Tax",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "8100",
+       "0"
+      ],
+      [
+       "17900",
+       "0.20"
+      ],
+      [
+       null,
+       "0.40"
+      ]
+     ],
+     "note": "Ulgi podatkowe, potem 20%, od ok. 17 900 USD dochodu w roku 40%. Straty odliczasz."
+    },
+    {
+     "id": "ie_ct",
+     "label": "Corporation Tax (12,5%)",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "flat",
+     "rate": "0.125",
+     "note": "12,5% zysku z działalności handlowej. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "PRSI i USC",
+    "kind": "profit_bands",
+    "brackets": [
+     [
+      "4900",
+      "0.0485"
+     ],
+     [
+      "11700",
+      "0.0635"
+     ],
+     [
+      "28500",
+      "0.0735"
+     ],
+     [
+      "40700",
+      "0.1235"
+     ],
+     [
+      null,
+      "0.1535"
+     ]
+    ],
+    "note": "PRSI 4,35% od całego zysku i USC 0,5–11% według progów. Płatne przy rozliczeniu."
+   },
+   "dividend_tax": "0.25",
+   "dividend_label": "dywidenda z potrąceniem 25% (DWT)"
+  },
+  {
+   "id": "ch",
+   "label": "Szwajcaria",
+   "flag": "🇨🇭",
+   "region": "Europa",
+   "wage": "2.2",
+   "rent": "1.9",
+   "demand": "1.8",
+   "note": "Najbogatsi klienci i najwyższe koszty. GmbH z kapitałem 20 tys. CHF przez notariusza, podatek ok. 12–21% zależnie od kantonu.",
+   "cities": {
+    "metropolia": "Zurych",
+    "miasto": "Lozanna",
+    "male_miasto": "Chur"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Einzelunternehmen (firma jednoosobowa)",
+     "min_capital": "1500",
+     "tax": "ch_income",
+     "note": "Rejestracja w kasie AHV, przy większych obrotach w Handelsregister. Składki ok. 10% zysku. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "ahv",
+       "label": "Zgłoszenie do kasy AHV (samozatrudniony)",
+       "hours": 2,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "GmbH (spółka z o.o.)",
+     "min_capital": "9000",
+     "tax": "ch_profit",
+     "note": "Akt notarialny, wpłata kapitału zakładowego i wpis do Handelsregister. Podatek zależny od kantonu – w grze 15%. Droga do IPO.",
+     "steps": [
+      {
+       "id": "bank",
+       "label": "Wpłata kapitału zakładowego (konto kapitałowe)",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "notar",
+       "label": "Akt założycielski u notariusza",
+       "hours": 3,
+       "fee": "800",
+       "after": [
+        "bank"
+       ]
+      },
+      {
+       "id": "hr",
+       "label": "Wpis do Handelsregister",
+       "hours": 6,
+       "fee": "600",
+       "after": [
+        "notar"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "ch_income",
+     "label": "Einkommenssteuer (federalny, kantonalny i gminny)",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "6000",
+       "0"
+      ],
+      [
+       "30000",
+       "0.15"
+      ],
+      [
+       "80000",
+       "0.25"
+      ],
+      [
+       null,
+       "0.35"
+      ]
+     ],
+     "note": "Kwota wolna, potem ok. 15%, 25% i 35% (bardzo uproszczone – zależy od kantonu). Straty odliczasz."
+    },
+    {
+     "id": "ch_profit",
+     "label": "Gewinnsteuer",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "flat",
+     "rate": "0.15",
+     "note": "Ok. 12–21% zysku zależnie od kantonu – w grze 15%. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "AHV/IV/EO",
+    "kind": "profit",
+    "rate": "0.10",
+    "note": "Ok. 10% zysku na emeryturę, rentę i zasiłki. Płatne przy rozliczeniu."
+   },
+   "dividend_tax": "0.20",
+   "dividend_label": "dywidenda – w grze 20% (35% potrącenia, które rezydent odzyskuje, i częściowe opodatkowanie)"
+  },
+  {
+   "id": "ca",
+   "label": "Kanada",
+   "flag": "🇨🇦",
+   "region": "Ameryka Północna",
+   "wage": "1.4",
+   "rent": "1.2",
+   "demand": "1.35",
+   "note": "Mała spółka płaci w Ontario 11,2% (od lipca 2026). Rejestracja federalna online, samozatrudniony płaci CPP 11,9%.",
+   "cities": {
+    "metropolia": "Toronto",
+    "miasto": "Ottawa",
+    "male_miasto": "Kingston"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Sole proprietorship",
+     "min_capital": "1500",
+     "tax": "ca_income",
+     "note": "Rejestracja nazwy w prowincji i numer firmy w CRA. CPP 11,9% od zysku. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "name",
+       "label": "Rejestracja nazwy w Ontario",
+       "hours": 1,
+       "fee": "45",
+       "after": []
+      },
+      {
+       "id": "bn",
+       "label": "Business Number z CRA",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "bn"
+       ]
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "Corporation (Inc.)",
+     "min_capital": "1500",
+     "tax": "ca_ccpc",
+     "note": "Inkorporacja federalna online, rejestracja w Ontario i numer w CRA. 11,2% do 500 tys. CAD zysku, potem 26,5%. Droga do IPO.",
+     "steps": [
+      {
+       "id": "inc",
+       "label": "Inkorporacja w Corporations Canada",
+       "hours": 2,
+       "fee": "150",
+       "after": []
+      },
+      {
+       "id": "ontario",
+       "label": "Rejestracja w Ontario",
+       "hours": 1,
+       "fee": "45",
+       "after": [
+        "inc"
+       ]
+      },
+      {
+       "id": "bn",
+       "label": "Business Number z CRA",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "inc"
+       ]
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "bn"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "ca_income",
+     "label": "Income tax (federalny + Ontario)",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "4300",
+       "0"
+      ],
+      [
+       "15700",
+       "0.19"
+      ],
+      [
+       "31600",
+       "0.30"
+      ],
+      [
+       "48900",
+       "0.43"
+      ],
+      [
+       null,
+       "0.5353"
+      ]
+     ],
+     "note": "Kwota wolna, potem ok. 19%, 30%, 43% i 53,5% (uproszczone progi). Straty odliczasz."
+    },
+    {
+     "id": "ca_ccpc",
+     "label": "Corporate tax (CCPC, Ontario)",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "135000",
+       "0.112"
+      ],
+      [
+       null,
+       "0.265"
+      ]
+     ],
+     "note": "11,2% zysku do ok. 135 000 USD w roku (500 tys. CAD), powyżej 26,5%. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "CPP (samozatrudniony)",
+    "kind": "profit",
+    "rate": "0.119",
+    "note": "11,9% zysku (obie części składki emerytalnej). Płatne przy rozliczeniu."
+   },
+   "dividend_tax": "0.25",
+   "dividend_label": "dywidenda – w grze 25% (zależnie od prowincji i dochodu)"
+  },
+  {
+   "id": "jp",
+   "label": "Japonia",
+   "flag": "🇯🇵",
+   "region": "Azja i Pacyfik",
+   "wage": "1.2",
+   "rent": "1.3",
+   "demand": "1.3",
+   "note": "Ogromny rynek. Kabushiki kaisha z notarialnym statutem, łączny podatek ok. 22% od małego zysku i ok. 34% powyżej.",
+   "cities": {
+    "metropolia": "Tokio",
+    "miasto": "Osaka",
+    "male_miasto": "Kanazawa"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Kojin jigyō (działalność indywidualna)",
+     "min_capital": "1500",
+     "tax": "jp_income",
+     "note": "Zgłoszenie otwarcia działalności w urzędzie skarbowym. Krajowa emerytura i ubezpieczenie zdrowotne. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "kaigyo",
+       "label": "Zgłoszenie otwarcia działalności (kaigyō todoke)",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 2,
+       "fee": "0",
+       "after": []
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "Kabushiki kaisha (KK)",
+     "min_capital": "1500",
+     "tax": "jp_corp",
+     "note": "Statut poświadczony przez notariusza, wpłata kapitału, rejestracja w Biurze Spraw Prawnych i zgłoszenie podatkowe. Droga do IPO.",
+     "steps": [
+      {
+       "id": "teikan",
+       "label": "Notarialne poświadczenie statutu",
+       "hours": 2,
+       "fee": "330",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Wpłata kapitału",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "teikan"
+       ]
+      },
+      {
+       "id": "houmu",
+       "label": "Rejestracja w Biurze Spraw Prawnych",
+       "hours": 6,
+       "fee": "1000",
+       "after": [
+        "bank"
+       ]
+      },
+      {
+       "id": "zeimu",
+       "label": "Zgłoszenie w urzędzie skarbowym",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "houmu"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "jp_income",
+     "label": "Podatek dochodowy i mieszkańca",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "1200",
+       "0"
+      ],
+      [
+       "4800",
+       "0.15"
+      ],
+      [
+       "8100",
+       "0.20"
+      ],
+      [
+       "17000",
+       "0.30"
+      ],
+      [
+       "22200",
+       "0.33"
+      ],
+      [
+       "44400",
+       "0.43"
+      ],
+      [
+       "98700",
+       "0.50"
+      ],
+      [
+       null,
+       "0.55"
+      ]
+     ],
+     "note": "Od 15% do 55% razem z podatkiem lokalnym 10% (uproszczone progi). Straty odliczasz."
+    },
+    {
+     "id": "jp_corp",
+     "label": "Podatki spółki (krajowy i lokalne)",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "19700",
+       "0.224"
+      ],
+      [
+       null,
+       "0.34"
+      ]
+     ],
+     "note": "Ok. 22,4% od zysku do ok. 19 700 USD w roku (8 mln JPY), powyżej ok. 34%. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "Kokumin nenkin i kokumin kenkō hoken",
+    "kind": "flat",
+    "rate": "0.70",
+    "note": "Krajowa emerytura i ubezpieczenie zdrowotne – w grze stała kwota."
+   },
+   "dividend_tax": "0.20315",
+   "dividend_label": "dywidenda z podatkiem 20,315%"
+  },
+  {
+   "id": "sg",
+   "label": "Singapur",
+   "flag": "🇸🇬",
+   "region": "Azja i Pacyfik",
+   "wage": "1.5",
+   "rent": "2.0",
+   "demand": "1.35",
+   "note": "Rejestracja online w godzinę, 17% podatku z dużymi ulgami dla małych zysków i bez podatku od dywidend. Bardzo drogie lokale.",
+   "cities": {
+    "metropolia": "Downtown Core",
+    "miasto": "Jurong East",
+    "male_miasto": "Woodlands"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Sole proprietorship",
+     "min_capital": "1500",
+     "tax": "sg_income",
+     "note": "Rejestracja w ACRA przez BizFile+. Podatek 0–22% i MediSave od zysku. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "acra",
+       "label": "Rejestracja w ACRA (BizFile+)",
+       "hours": 1,
+       "fee": "90",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "Private limited (Pte. Ltd.)",
+     "min_capital": "1500",
+     "tax": "sg_cit",
+     "note": "Rejestracja w ACRA w godzinę razem z rejestrem osób kontrolujących. 17% z ulgami, dywidendy bez podatku. Droga do IPO.",
+     "steps": [
+      {
+       "id": "acra",
+       "label": "Inkorporacja w ACRA (BizFile+)",
+       "hours": 1,
+       "fee": "240",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "acra"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "sg_income",
+     "label": "Personal income tax",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "5600",
+       "0"
+      ],
+      [
+       "8400",
+       "0.02"
+      ],
+      [
+       "11200",
+       "0.035"
+      ],
+      [
+       "22400",
+       "0.07"
+      ],
+      [
+       "33600",
+       "0.115"
+      ],
+      [
+       "44800",
+       "0.15"
+      ],
+      [
+       "56000",
+       "0.18"
+      ],
+      [
+       null,
+       "0.22"
+      ]
+     ],
+     "note": "Kwota wolna, potem od 2% do 22% (uproszczone progi). Straty odliczasz."
+    },
+    {
+     "id": "sg_cit",
+     "label": "Corporate income tax (17% z ulgą)",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "2800",
+       "0.0425"
+      ],
+      [
+       "56000",
+       "0.085"
+      ],
+      [
+       null,
+       "0.17"
+      ]
+     ],
+     "note": "Ulga częściowa: ok. 4,25% od pierwszych ok. 2 800 USD, 8,5% do 56 000 USD, potem 17% (bez jednorazowego rabatu na 2026). Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "MediSave (samozatrudniony)",
+    "kind": "profit",
+    "rate": "0.09",
+    "note": "Ok. 9% zysku na konto zdrowotne (zależnie od wieku). Płatne przy rozliczeniu."
+   },
+   "dividend_tax": "0",
+   "dividend_label": "dywidenda bez podatku (system jednostopniowy)"
+  },
+  {
+   "id": "ae",
+   "label": "Zjednoczone Emiraty Arabskie",
+   "flag": "🇦🇪",
+   "region": "Bliski Wschód",
+   "wage": "1.1",
+   "rent": "1.4",
+   "demand": "1.3",
+   "note": "Bez podatku dochodowego od osób i dywidend; 9% od zysku powyżej 375 tys. AED, a małe firmy do 3 mln AED przychodu nic (ulga do 2029). Drogie licencje.",
+   "cities": {
+    "metropolia": "Dubaj",
+    "miasto": "Abu Zabi",
+    "male_miasto": "Ras al-Chajma"
+   },
+   "zone": {
+    "id": "freezone",
+    "label": "Strefa wolna (free zone)",
+    "wage": "1",
+    "rent": "1.2",
+    "demand": "0.85",
+    "relief": "1",
+    "sectors": [
+     "technology",
+     "services",
+     "industry",
+     "consumer"
+    ],
+    "note": "Kwalifikowana firma ze strefy płaci 0% od kwalifikowanego dochodu; mniej klientów z rynku lokalnego."
+   },
+   "forms": {
+    "jdg": {
+     "label": "Sole establishment",
+     "min_capital": "1500",
+     "tax": "ae_ct",
+     "note": "Licencja handlowa na właściciela. Podatek jak w spółce dopiero od większych przychodów, bez składek. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "name",
+       "label": "Rezerwacja nazwy handlowej",
+       "hours": 1,
+       "fee": "150",
+       "after": []
+      },
+      {
+       "id": "license",
+       "label": "Licencja handlowa (DED)",
+       "hours": 4,
+       "fee": "1000",
+       "after": [
+        "name"
+       ]
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 3,
+       "fee": "0",
+       "after": [
+        "license"
+       ]
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "LLC (spółka z o.o.)",
+     "min_capital": "1500",
+     "tax": "ae_ct",
+     "note": "Rezerwacja nazwy, umowa spółki, licencja handlowa z rejestrem beneficjentów i konto. Droga do IPO.",
+     "steps": [
+      {
+       "id": "name",
+       "label": "Rezerwacja nazwy handlowej",
+       "hours": 1,
+       "fee": "150",
+       "after": []
+      },
+      {
+       "id": "moa",
+       "label": "Umowa spółki (MOA)",
+       "hours": 2,
+       "fee": "300",
+       "after": [
+        "name"
+       ]
+      },
+      {
+       "id": "license",
+       "label": "Licencja handlowa (z rejestrem beneficjentów)",
+       "hours": 4,
+       "fee": "1000",
+       "after": [
+        "moa"
+       ]
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki",
+       "hours": 3,
+       "fee": "0",
+       "after": [
+        "license"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "ae_ct",
+     "label": "Corporate Tax (9%)",
+     "forms": [
+      "jdg",
+      "sp_zoo"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "37800",
+       "0"
+      ],
+      [
+       null,
+       "0.09"
+      ]
+     ],
+     "zero_below_revenue": "302000",
+     "note": "0% od zysku do ok. 37 800 USD w roku (375 tys. AED), powyżej 9%. Przy przychodzie do ok. 302 000 USD w roku (3 mln AED) – ulga dla małych firm i 0%."
+    }
+   ],
+   "insurance": {
+    "label": "Brak składek właściciela",
+    "kind": "none",
+    "note": "Właściciel nie płaci składek od działalności."
+   },
+   "dividend_tax": "0",
+   "dividend_label": "wypłata bez podatku"
+  },
+  {
+   "id": "au",
+   "label": "Australia",
+   "flag": "🇦🇺",
+   "region": "Azja i Pacyfik",
+   "wage": "1.55",
+   "rent": "1.35",
+   "demand": "1.4",
+   "note": "Mała spółka (base rate entity) płaci 25%. Od lipca 2026 niższy pierwszy próg podatku osobistego (15%).",
+   "cities": {
+    "metropolia": "Sydney",
+    "miasto": "Adelajda",
+    "male_miasto": "Hobart"
+   },
+   "zone": null,
+   "forms": {
+    "jdg": {
+     "label": "Sole trader",
+     "min_capital": "1500",
+     "tax": "au_income",
+     "note": "Numer ABN i rejestracja nazwy. Podatek 0–45% i Medicare 2%. Bez IPO – najpierw przekształcenie.",
+     "steps": [
+      {
+       "id": "abn",
+       "label": "Numer ABN",
+       "hours": 1,
+       "fee": "0",
+       "after": []
+      },
+      {
+       "id": "name",
+       "label": "Rejestracja nazwy firmy (ASIC)",
+       "hours": 1,
+       "fee": "30",
+       "after": []
+      },
+      {
+       "id": "bank",
+       "label": "Konto firmowe",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "abn"
+       ]
+      }
+     ]
+    },
+    "sp_zoo": {
+     "label": "Proprietary company (Pty Ltd)",
+     "min_capital": "1500",
+     "tax": "au_company",
+     "note": "Rejestracja w ASIC, ABN i TFN. Podatek 25% dla małych firm. Droga do IPO.",
+     "steps": [
+      {
+       "id": "asic",
+       "label": "Rejestracja spółki w ASIC",
+       "hours": 2,
+       "fee": "400",
+       "after": []
+      },
+      {
+       "id": "abn",
+       "label": "ABN i TFN",
+       "hours": 1,
+       "fee": "0",
+       "after": [
+        "asic"
+       ]
+      },
+      {
+       "id": "bank",
+       "label": "Konto spółki",
+       "hours": 2,
+       "fee": "0",
+       "after": [
+        "abn"
+       ]
+      }
+     ]
+    }
+   },
+   "contracts": [],
+   "ubo": null,
+   "taxes": [
+    {
+     "id": "au_income",
+     "label": "Individual income tax (2026–27)",
+     "forms": [
+      "jdg"
+     ],
+     "kind": "progressive",
+     "brackets": [
+      [
+       "4400",
+       "0"
+      ],
+      [
+       "11000",
+       "0.15"
+      ],
+      [
+       "33000",
+       "0.30"
+      ],
+      [
+       "46400",
+       "0.37"
+      ],
+      [
+       null,
+       "0.45"
+      ]
+     ],
+     "note": "Kwota wolna, potem 15%, 30%, 37% i 45% (progi 2026–27 w skali gry). Straty odliczasz."
+    },
+    {
+     "id": "au_company",
+     "label": "Company tax (base rate entity)",
+     "forms": [
+      "sp_zoo"
+     ],
+     "kind": "flat",
+     "rate": "0.25",
+     "note": "25% zysku dla firm z obrotem do 50 mln AUD. Straty odliczasz."
+    }
+   ],
+   "insurance": {
+    "label": "Medicare levy",
+    "kind": "profit",
+    "rate": "0.02",
+    "note": "2% zysku. Płatne przy rozliczeniu."
+   },
+   "dividend_tax": "0.10",
+   "dividend_label": "dywidenda – w grze 10% (kredyt podatkowy franking pokrywa resztę)"
+  }
+ ]
+}

@@ -1,0 +1,23 @@
+# VirtualExchange – HTTPS przed serwerem gry. Caddy sam pobiera i odnawia certyfikat Let's Encrypt.
+# install.sh wstawia tu domenę ({{DOMAIN}}) i zapisuje plik jako /etc/caddy/Caddyfile.
+{{GLOBAL}}
+{{DOMAIN}} {
+	encode zstd gzip
+
+	# Zapytania gry są małe; większe ciało to błąd albo próba zapchania serwera.
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# WebSockety (/ws) przechodzą tą samą drogą. Bez aktywnego sprawdzania zdrowia: przy jednym
+	# serwerze jedna wolna odpowiedź /health odcinałaby na chwilę wszystkich graczy.
+	reverse_proxy 127.0.0.1:8000
+
+	# Celowo bez dziennika dostępu: Caddy zapisuje w nim nagłówki zapytań, a X-API-Key to pełne
+	# uprawnienia konta. Błędy Caddy i tak trafiają do journalctl -u caddy.
+}

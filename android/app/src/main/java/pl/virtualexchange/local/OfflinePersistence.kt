@@ -8,11 +8,19 @@ import java.io.File
 /** Atomowy zapis snapshotu rynku offline. */
 object OfflinePersistence {
     private const val FILE_NAME = "virtualexchange-offline-v1.json"
+    const val SLOTS = 5
+
+    /** Slot 1 to dotychczasowy plik (stare zapisy działają dalej), kolejne sloty – osobne pliki. */
+    fun fileName(slot: Int) = if (slot <= 1) FILE_NAME else "virtualexchange-offline-v1-slot$slot.json"
+
+    /** Czas ostatniego zapisu slotu (ms) albo null, gdy slot jest pusty. */
+    fun savedAt(context: Context, slot: Int): Long? =
+        File(context.filesDir, fileName(slot)).takeIf { it.exists() }?.lastModified()
 
     @Synchronized
-    fun load(context: Context): JSONObject? {
-        val path = File(context.filesDir, FILE_NAME)
-        val backupPath = File(context.filesDir, "$FILE_NAME.bak")
+    fun load(context: Context, slot: Int = 1): JSONObject? {
+        val path = File(context.filesDir, fileName(slot))
+        val backupPath = File(context.filesDir, "${fileName(slot)}.bak")
         if (!path.exists() && !backupPath.exists()) return null
 
         val file = AtomicFile(path)
@@ -29,8 +37,8 @@ object OfflinePersistence {
     }
 
     @Synchronized
-    fun save(context: Context, snapshot: JSONObject) {
-        val file = AtomicFile(File(context.filesDir, FILE_NAME))
+    fun save(context: Context, snapshot: JSONObject, slot: Int = 1) {
+        val file = AtomicFile(File(context.filesDir, fileName(slot)))
         var stream: java.io.FileOutputStream? = null
 
         try {
@@ -45,7 +53,7 @@ object OfflinePersistence {
     }
 
     @Synchronized
-    fun clear(context: Context) {
-        AtomicFile(File(context.filesDir, FILE_NAME)).delete()
+    fun clear(context: Context, slot: Int = 1) {
+        AtomicFile(File(context.filesDir, fileName(slot))).delete()
     }
 }

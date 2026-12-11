@@ -14,6 +14,7 @@ import time
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from typing import Iterable
 
+from . import bot_brain
 from .db import connect, transaction
 from .engine import D, get_balance, place_order, cancel_order, set_balance
 from .schemas import OrderIn
@@ -37,15 +38,31 @@ STARTER_REF_PRICES: dict[str, Decimal] = {
     "DIS": D("105"),
     "NFLX": D("900"),
     "ORCL": D("170"),
+    "VXC": D("40"),
+    "KRN": D("0.85"),
 }
+
+CRYPTO = ("BTC", "ETH", "VXC", "KRN")
+CRYPTO_VOL = {"BTC": 0.030, "ETH": 0.038, "VXC": 0.060, "KRN": 0.060}
 
 MAKER_NAMES = ("MM-Alfa", "MM-Beta")
 TRADER_PROFILES = (
     ("Kuba", "Inwestor wartościowy", "Porównuje kurs z wartością odniesienia i długim trendem"),
     ("Ola", "Momentum / trend", "Szuka potwierdzenia krótkiego i średniego momentum"),
-    ("Wieloryb", "Kontrarianin", "Reaguje przeciwnie do mocnych ruchów ceny"),
-    ("Marek", "Fundusz / przepływ zleceń", "Ocenia trend, przewagę kupujących i płynność księgi"),
+    ("Wieloryb", "Wieloryb krypto", "Duże zlecenia na skrajnych nastrojach: kupuje strach, sprzedaje chciwość"),
+    ("Marek", "Kwant / przepływ zleceń", "Gra na przewagę w księdze i powrót do średniej"),
 )
+
+# Ostatnie transakcje botów i bazowa wartość portfela (do wyniku), trzymane w pamięci serwera.
+_recent_bot_trades: dict[int, list[dict]] = {}
+_base_equity: dict[int, float] = {}
+# Średnia cena zakupu pozycji botów (mózg: realizacja zysku / ucięcie straty) i ostatnia decyzja z powodem.
+# Po restarcie serwera koszt nieznanej pozycji = bieżący kurs (wynik od zera), więc nic się nie psuje.
+_avg_cost: dict[tuple[int, str], float] = {}
+_tracked: dict[tuple[int, str], float] = {}          # ilość, przy której bot ostatnio liczył średnią
+BOT_ORDER_TTL = 600                                    # s – zlecenia z limitem botów żyją najwyżej 10 minut
+_last_expiry = 0.0
+_last_decision: dict[int, str] = {}
 
 _rnd = random.Random()
 
@@ -218,12 +235,20 @@ def _requote(maker_id: int, symbol: str) -> None:
                 pass
 
 
+def _reference(symbol: str, last: float, prices: list[float]) -> float:
+    """Wartość odniesienia inwestora: połowa ceny startowej, połowa średniej z ostatnich transakcji (dawniej na
+    zawsze cena startowa – po latach gry bot uznawał każdy kurs za „za drogi” albo „za tani”)."""
+    start = float(STARTER_REF_PRICES.get(symbol, D(str(last))))
+    mean = sum(prices) / len(prices) if prices else last
+    return 0.5 * start + 0.5 * mean
+
+
 def _signal_for(profile_idx: int, symbol: str) -> dict:
     with connect() as db:
         row = db.execute("SELECT last_price FROM assets WHERE symbol=?", (symbol,)).fetchone()
     last = float(row["last_price"]) if row and float(row["last_price"]) > 0 else float(STARTER_REF_PRICES.get(symbol, D("10")))
-    ref = float(STARTER_REF_PRICES.get(symbol, D(str(last))))
     prices = _recent_prices(symbol, 64)
+    ref = _reference(symbol, last, prices)
 
     def trend(window: int) -> float:
         if len(prices) < 2:
@@ -252,7 +277,59 @@ def _signal_for(profile_idx: int, symbol: str) -> dict:
         "long_trend": long_t,
         "value_gap": gap,
         "book_imbalance": imbalance,
+        "ref": ref,
     }
+
+
+def crypto_sentiment() -> dict:
+    """Indeks nastrojów krypto 0–100: odchylenie ostatniej ceny od średniej z ostatnich ~200 transakcji."""
+    import math
+    coins = []
+    score = 0.0
+    for sym in CRYPTO:
+        prices = _recent_prices(sym, 200)
+        if len(prices) < 10:
+            continue
+        avg = sum(math.log(p) for p in prices) / len(prices)
+        dev = math.log(prices[-1]) - avg
+        score += dev / (CRYPTO_VOL[sym] * 0.5)
+        coins.append({"symbol": sym, "vs_avg": math.exp(dev) - 1.0})
+    value = 50.0 + 50.0 * math.tanh(score / len(coins)) if coins else 50.0
+    if value < 20: label = "Skrajny strach"
+    elif value < 40: label = "Strach"
+    elif value < 60: label = "Neutralnie"
+    elif value < 80: label = "Chciwość"
+    else: label = "Skrajna chciwość"
+    return {"value": value, "label": label, "coins": coins}
+
+
+def _remember(trader_id: int, symbol: str, side: str, usd: float) -> None:
+    rows = _recent_bot_trades.setdefault(trader_id, [])
+    rows.insert(0, {"symbol": symbol, "side": side, "usd": usd, "at": int(time.time() * 1000)})
+    del rows[6:]
+
+
+def _equity(trader_id: int) -> tuple[float, float, list[dict]]:
+    with connect() as db:
+        rows = db.execute(
+            "SELECT b.symbol AS symbol, b.available, b.locked, a.last_price FROM balances b "
+            "LEFT JOIN assets a ON a.symbol=b.symbol WHERE b.account_id=?", (trader_id,)
+        ).fetchall()
+    total = 0.0
+    cash = 0.0
+    holdings = []
+    for r in rows:
+        qty = float(D(r["available"] or "0") + D(r["locked"] or "0"))
+        if r["symbol"] == "USD":
+            cash = float(D(r["available"] or "0"))
+            total += qty
+            continue
+        value = qty * float(D(r["last_price"] or "0"))
+        total += value
+        if value > 0:
+            holdings.append({"symbol": r["symbol"], "usd": value})
+    holdings.sort(key=lambda h: h["usd"], reverse=True)
+    return total, cash, holdings[:3]
 
 
 def _trader_action(traders: list[int], universe: list[str], forced_symbol: str | None = None, always_act: bool = False) -> str | None:
@@ -279,6 +356,18 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
         symbol, sig = chosen
 
     val = sig["value"]
+    whale = False
+    if symbol in CRYPTO and not always_act:
+        mood = crypto_sentiment()["value"]
+        if profile_idx == 2:
+            # Wieloryb: kupuje skrajny strach, sprzedaje skrajną chciwość, dużymi zleceniami.
+            if mood < 28:
+                val, whale = 0.02, True
+            elif mood > 74:
+                val, whale = -0.02, True
+        else:
+            # Tłum na krypto: FOMO przy chciwości, panika przy strachu.
+            val += (mood - 50.0) / 50.0 * 0.002
     if abs(val) < 0.0008:
         if not always_act and _rnd.random() > 0.20:
             return None
@@ -293,10 +382,29 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
         if price <= 0:
             price = STARTER_REF_PRICES.get(symbol, D("10"))
         usd_av, _ = get_balance(db, trader_id, "USD")
-        sym_av, _ = get_balance(db, trader_id, symbol)
+        sym_av, sym_locked = get_balance(db, trader_id, symbol)
 
-    risk = D("0.04") if profile_idx == 3 else D("0.015")
-    notional_f = max(250.0, min(40000.0 if profile_idx == 3 else 12000.0, 300.0 + abs(val) * 100000.0))
+    # Mózg: najpierw istniejąca pozycja (zysk, strata, za duży udział), potem limit dokupowania.
+    held = float(sym_av + sym_locked)
+    equity = _equity(trader_id)[0]
+    weight = held * float(price) / equity if equity > 0 else 0.0
+    key = (trader_id, symbol)
+    # Zlecenia z limitem wykonują się później – uzgadniamy zapamiętaną pozycję z saldem.
+    avg, _tracked[key] = bot_brain.reconcile(_avg_cost.get(key, 0.0), _tracked.get(key, 0.0), held, float(price))
+    _avg_cost[key] = avg
+    mood = crypto_sentiment()["value"] if symbol in CRYPTO else None
+    managed = bot_brain.manage(profile_idx, float(price), avg, held, weight, sig.get("ref", 0.0), sig["short_trend"], mood)
+    if managed is not None and sym_av > 0:
+        qty = (sym_av * D(str(managed["fraction"]))).quantize(D("0.0001"), rounding=ROUND_DOWN)
+        if qty > 0:
+            return _execute(trader_id, symbol, "sell", qty, price, held, avg, managed["text"])
+    if side == "buy" and not bot_brain.allow_buy(profile_idx, weight):
+        _last_decision[trader_id] = f"{symbol}: pozycja to już {weight * 100:.0f}% portfela – nie dokupuję"
+        return None
+
+    risk = D("0.04") if profile_idx == 3 or whale else D("0.015")
+    cap = 80000.0 if whale else (40000.0 if profile_idx == 3 else 12000.0)
+    notional_f = max(250.0, min(cap, 300.0 + abs(val) * (300000.0 if whale else 100000.0)))
     notional = D(str(round(notional_f, 2)))
 
     if side == "buy":
@@ -309,13 +417,59 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
         )
     if qty <= 0:
         return None
+    why = (f"{'Kupuję' if side == 'buy' else 'Sprzedaję'} {symbol}: sygnał {val * 100:+.2f}% "
+           f"(trend {sig['short_trend'] * 100:+.1f}%, wycena {sig['value_gap'] * 100:+.1f}%)")
+    limit = None
+    if profile_idx in bot_brain.PATIENT and not whale and not always_act:     # rozruch historii potrzebuje obrotu
+        # Cierpliwi: zlecenie z limitem tuż przy kursie (głębsza księga, mniejszy wpływ na cenę).
+        off = bot_brain.limit_offset(abs(val) / 0.02)
+        limit = _px(price * D(str(1 - off if side == "buy" else 1 + off)))
+        why = f"{why}; zlecenie z limitem {limit}"
+    return _execute(trader_id, symbol, side, qty, price, held, avg, why, limit)
+
+
+def _execute(trader_id: int, symbol: str, side: str, qty: D, price: D, held: float, avg: float, why: str,
+             limit: D | None = None) -> str | None:
     try:
-        res = place_order(trader_id, OrderIn(symbol=symbol, side=side, order_type="market", quantity=str(qty)))
-        if res.get("trades"):
-            return symbol
+        if limit is not None:
+            _cancel_bot_orders(trader_id, symbol)        # najwyżej jedno zlecenie bota na instrument
+            res = place_order(trader_id, OrderIn(symbol=symbol, side=side, order_type="limit", quantity=str(qty), price=str(limit)))
+        else:
+            res = place_order(trader_id, OrderIn(symbol=symbol, side=side, order_type="market", quantity=str(qty)))
+        trades = res.get("trades") or []
+        key = (trader_id, symbol)
+        if trades:
+            filled = sum(float(t["quantity"]) for t in trades)
+            fill_px = sum(float(t["quantity"]) * float(t["price"]) for t in trades) / filled if filled > 0 else float(price)
+            _avg_cost[key] = bot_brain.update_cost(avg, held, side, filled, fill_px)
+            _tracked[key] = held + filled if side == "buy" else max(0.0, held - filled)
+            _remember(trader_id, symbol, side, filled * fill_px)
+        if trades or (limit is not None and res.get("status") in ("OPEN", "PARTIAL")):
+            _last_decision[trader_id] = why
+            return symbol                                  # zmieniła się księga albo był obrót
     except Exception:
         pass
     return None
+
+
+def _cancel_bot_orders(trader_id: int, symbol: str | None = None, older_than: int | None = None) -> int:
+    """Anuluje otwarte zlecenia bota (na instrumencie albo starsze niż older_than sekund). Zwraca ich liczbę."""
+    sql = "SELECT id FROM orders WHERE account_id=? AND status IN ('OPEN','PARTIAL')"
+    args: list = [trader_id]
+    if symbol is not None:
+        sql += " AND symbol=?"; args.append(symbol)
+    if older_than is not None:
+        sql += " AND created_at < datetime('now', ?)"; args.append(f"-{int(older_than)} seconds")
+    with connect() as db:
+        ids = [r["id"] for r in db.execute(sql, args).fetchall()]
+    n = 0
+    for oid in ids:
+        try:
+            cancel_order(trader_id, oid)
+            n += 1
+        except Exception:
+            pass
+    return n
 
 
 def seed_bots_and_history() -> None:
@@ -362,6 +516,12 @@ def step_once() -> list[str]:
         return []
 
     touched: list[str] = []
+    global _last_expiry
+    if time.monotonic() - _last_expiry > 30:
+        # Zlecenia z limitem botów żyją najwyżej BOT_ORDER_TTL – stare nie zalegają w księdze (także po restarcie).
+        _last_expiry = time.monotonic()
+        for t in traders:
+            _cancel_bot_orders(t, older_than=BOT_ORDER_TTL)
     if _rnd.random() < 0.72:
         sym = _rnd.choice(universe)
         _requote(_rnd.choice(makers), sym)
@@ -389,7 +549,13 @@ def bot_overview() -> list[dict]:
                 best_sym = s
                 best_sig = sg
         val = best_sig["value"]
+        if idx == 2:
+            val = max(-0.25, min(0.25, (50.0 - crypto_sentiment()["value"]) / 250.0))
+            best_sym = "BTC"
         decision = "KUPUJ" if val > 0.001 else ("SPRZEDAJ" if val < -0.001 else "OBSERWUJ")
+        trader_id = traders[idx] if idx < len(traders) else None
+        equity, cash, top = _equity(trader_id) if trader_id is not None else (0.0, 0.0, [])
+        base = _base_equity.setdefault(trader_id, equity) if trader_id is not None else equity
         out.append({
             "name": name,
             "strategy": strategy,
@@ -402,6 +568,13 @@ def bot_overview() -> list[dict]:
             "value_gap": best_sig["value_gap"],
             "book_imbalance": best_sig["book_imbalance"],
             "reason": reason,
+            "equity": equity,
+            "cash": cash,
+            "pnl": equity - base,
+            "pnl_pct": (equity / base - 1.0) * 100.0 if base > 0 else 0.0,
+            "top": top,
+            "recent": _recent_bot_trades.get(trader_id, []) if trader_id is not None else [],
+            "last_decision": _last_decision.get(trader_id, "") if trader_id is not None else "",
         })
     return out
 
@@ -410,6 +583,9 @@ async def run_loop(interval: float, on_symbols: callable) -> None:
     while True:
         await asyncio.sleep(interval)
         try:
+            from .social import setting
+            if setting("bots_paused") == "1":
+                continue
             touched = await asyncio.to_thread(step_once)
             if touched:
                 await on_symbols(touched)

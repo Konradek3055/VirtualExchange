@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VirtualExchange – panel administratora</title>
+<style>
+  :root { --bg:#0b0e11; --card:#161a1e; --chip:#1e2329; --line:#2b3139; --muted:#848e9c; --up:#0ecb81; --down:#f6465d; --gold:#f0b90b; --text:#eaecef; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:12px; padding:16px 24px; border-bottom:1px solid var(--line); }
+  .logo { width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg,#ffd54a,#f0b90b); color:#14171c; font-weight:800; display:grid; place-items:center; }
+  h1 { font-size:18px; margin:0; } h2 { font-size:15px; margin:0 0 12px; }
+  main { padding:20px 24px; display:grid; gap:16px; grid-template-columns: repeat(auto-fit,minmax(360px,1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .wide { grid-column: 1 / -1; }
+  .stats { display:grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap:10px; }
+  .stat { background:var(--chip); border-radius:10px; padding:10px 12px; }
+  .stat b { display:block; font-size:20px; font-variant-numeric: tabular-nums; } .stat span { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); } th { color:var(--muted); font-weight:500; }
+  td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  input, select, textarea { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
+  textarea { width:100%; min-height:60px; }
+  button { background:var(--chip); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; font:inherit; }
+  button.gold { background:var(--gold); color:#14171c; border:none; font-weight:600; }
+  button.red { color:var(--down); } button:hover { filter:brightness(1.2); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+  .muted { color:var(--muted); font-size:12px; } .tag { font-size:11px; padding:2px 6px; border-radius:6px; background:var(--chip); }
+  .admin { color:var(--gold); } .banned { color:var(--down); }
+  #login { max-width:360px; margin:80px auto; }
+  #toast { position:fixed; bottom:20px; right:20px; background:var(--chip); border:1px solid var(--line); padding:10px 14px; border-radius:10px; display:none; }
+  .chat { max-height:320px; overflow:auto; font-size:13px; } .chat div { padding:4px 0; border-bottom:1px solid var(--line); }
+</style>
+</head>
+<body>
+<header><div class="logo">V</div><h1>VirtualExchange · panel administratora</h1><span class="muted" id="who"></span><span style="flex:1"></span><button id="logout" style="display:none">Wyloguj</button></header>
+
+<div id="login" class="card">
+  <h2>Logowanie administratora</h2>
+  <div class="row"><input id="u" placeholder="Nazwa gracza" style="flex:1"></div>
+  <div class="row"><input id="p" type="password" placeholder="Hasło" style="flex:1"></div>
+  <div class="row"><button class="gold" id="go">Zaloguj</button></div>
+  <p class="muted">Panel działa dla właściciela i administratorów. Właściciela wskazuje się tylko na serwerze: kodem z konsoli, sekretem VE_OWNER_SETUP_SECRET albo poleceniem <code>python -m app.manage role &lt;nazwa&gt; owner</code>. Role nadaje wyłącznie właściciel.</p>
+</div>
+
+<main id="app" style="display:none">
+  <section class="card wide"><h2>Serwer</h2><div class="stats" id="stats"></div></section>
+
+  <section class="card wide"><h2>Gracze</h2>
+    <table><thead><tr><th>#</th><th>Gracz</th><th>Rola</th><th class="num">Wartość</th><th class="num">USD</th><th>Ostatnio</th><th>Akcje</th></tr></thead><tbody id="players"></tbody></table>
+  </section>
+
+  <section class="card"><h2>Ogłoszenie dla wszystkich</h2>
+    <textarea id="bc" placeholder="Treść trafi do powiadomień i na czat"></textarea>
+    <div class="row" style="margin-top:8px"><button class="gold" id="sendbc">Wyślij</button></div>
+  </section>
+
+  <section class="card"><h2>Ustawienia serwera</h2><div id="settings"></div>
+    <div class="row"><button class="gold" id="savesettings">Zapisz ustawienia</button></div>
+  </section>
+
+  <section class="card"><h2>Rynek i kopalnia</h2>
+    <div class="row"><select id="asset"></select><input id="price" placeholder="nowa cena" style="width:120px"><button id="setprice">Ustaw cenę</button></div>
+    <div class="row"><input id="hours" value="1" style="width:70px"> godz. gry <button id="step">Przewiń kopalnię</button></div>
+    <p class="muted" id="scale"></p>
+  </section>
+
+  <section class="card"><h2>Czat (ogólny)</h2><div class="chat" id="chat"></div></section>
+
+  <section class="card wide"><h2>Dziennik administratora</h2><table><tbody id="log"></tbody></table></section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+// Klucz trzymamy tylko w pamięci karty: odświeżenie strony = ponowne logowanie.
+let key = "";
+let myRole = "";
+const fmt = (v) => Number(v).toLocaleString("pl-PL", { maximumFractionDigits: 2 });
+const ago = (t) => { if (!t) return "—"; const s = Date.now() / 1000 - t; if (s < 60) return "teraz"; if (s < 3600) return Math.floor(s / 60) + " min"; if (s < 86400) return Math.floor(s / 3600) + " h"; return Math.floor(s / 86400) + " d"; };
+function toast(t) { const el = $("toast"); el.textContent = t; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", 3000); }
+async function api(method, path, body) {
+  const r = await fetch("/" + path, { method, headers: { "Content-Type": "application/json", "X-API-Key": key }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || ("Błąd " + r.status));
+  return j;
+}
+async function load() {
+  const d = await api("GET", "admin/overview");
+  $("login").style.display = "none"; $("app").style.display = "grid"; $("logout").style.display = "inline-block";
+  const s = d.stats;
+  $("stats").innerHTML = [["Gracze", s.players], ["Online (15 min)", s.online_15min], ["Transakcje", s.trades], ["Transakcje 24 h", s.trades_24h],
+    ["Otwarte zlecenia", s.open_orders], ["Aktywa", s.assets], ["Górnicy", s.miners], ["Wiadomości", s.chat_messages], ["USD w obiegu", fmt(s.usd_total)],
+    ["Firmy (działa)", `${s.companies} (${s.companies_operating})`], ["Kasa firm", fmt(s.companies_cash)], ["Moc koparek firm", s.company_farm_hash + " MH/s"]]
+    .map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("") +
+    (s.economy_error ? `<div class="stat"><b class="banned">!</b><span>${s.economy_error.replace(/</g, "&lt;")}</span></div>` : "");
+  $("players").innerHTML = d.players.map((p, i) => `<tr>
+      <td>${i + 1}</td><td class="${p.banned ? "banned" : ""}">${p.username}${p.has_password ? "" : ' <span class="tag">bez hasła</span>'}</td>
+      <td class="${p.role === "admin" || p.role === "owner" ? "admin" : ""}">${p.role}</td><td class="num">${fmt(p.equity)}</td><td class="num">${fmt(p.usd)}</td><td>${ago(p.last_seen)}</td>
+      <td><div class="row" style="margin:0">
+        <button onclick="grant(${p.id})">USD ±</button>
+        <button onclick="act(${p.id},'mute',{minutes:60})">Wycisz 1 h</button>
+        <button onclick="act(${p.id},'mute',{minutes:0})">Odcisz</button>
+        <button class="red" onclick="act(${p.id},'ban',{banned:${!p.banned}})">${p.banned ? "Odblokuj" : "Zablokuj"}</button>
+        ${myRole === "owner" && p.role !== "owner" ? `<select onchange="act(${p.id},'role',{role:this.value})"><option value="">rola…</option><option value="player">gracz</option><option value="developer">developer</option><option value="admin">admin</option></select>` : ""}
+        ${myRole === "owner" && p.role !== "owner" ? `<button onclick="resetpw(${p.id})">Wymuś reset hasła</button><button class="red" onclick="delacc(${p.id},'${p.username}')">Usuń konto</button>` : ""}</div></td></tr>`).join("");
+  $("settings").innerHTML = Object.entries(d.settings).map(([k, v]) => `<div class="row"><label style="width:170px" class="muted">${k}</label><input data-k="${k}" value="${String(v).replace(/"/g, "&quot;")}" style="flex:1"></div>`).join("");
+  $("asset").innerHTML = d.assets.map((a) => `<option value="${a.symbol}">${a.symbol} · ${a.last_price}</option>`).join("");
+  $("scale").textContent = "Czas kopalni: " + d.mining_time_scale + "× (minuta = " + (d.mining_time_scale / 60).toFixed(1) + " h gry)";
+  $("log").innerHTML = d.log.map((l) => `<tr><td>${new Date(l.created_at * 1000).toLocaleString("pl-PL")}</td><td>${l.admin}</td><td>${l.action}</td><td>${String(l.details).replace(/</g, "&lt;")}</td></tr>`).join("");
+  const chat = await api("GET", "chat?channel=global");
+  $("chat").innerHTML = chat.slice().reverse().map((m) => `<div><b class="${m.role === "admin" ? "admin" : ""}">${m.username}</b>: ${m.text.replace(/</g, "&lt;")} <button class="red" onclick="delmsg(${m.id})">usuń</button></div>`).join("") || '<span class="muted">Brak wiadomości</span>';
+}
+async function act(id, op, body) { try { await api("POST", `admin/players/${id}/${op}`, body); toast("Zrobione"); load(); } catch (e) { toast(e.message); } }
+function grant(id) { const a = prompt("Kwota (ujemna odejmuje), np. 5000 albo 2 BTC:", "5000"); if (!a) return; const [amount, symbol] = a.trim().split(/\s+/); act(id, "grant", { amount, symbol: symbol || "USD" }); }
+async function resetpw(id) {
+  if (!confirm("Wygenerować jednorazowy kod? Gracz zostanie wylogowany i przy logowaniu musi ustawić własne hasło.")) return;
+  try { const r = await api("POST", `admin/players/${id}/reset_password`, {}); prompt("Przekaż graczowi " + r.reset_for + " ten kod (pokazany tylko raz, ważny " + (r.reset_valid_hours || 24) + " h):", r.reset_code); load(); } catch (e) { toast(e.message); }
+}
+function delacc(id, name) { if (prompt(`Usunięcie konta ${name} jest nieodwracalne (historia giełdy zostaje anonimowo). Wpisz nazwę gracza:`) === name) act(id, "delete", {}); }
+async function delmsg(id) { try { await api("DELETE", "admin/chat/" + id); load(); } catch (e) { toast(e.message); } }
+$("go").onclick = async () => {
+  try { const r = await api("POST", "auth/login", { username: $("u").value, password: $("p").value }); key = r.api_key; myRole = r.role; $("who").textContent = r.username + " · " + r.role; $("p").value = ""; await load(); }
+  catch (e) { toast(e.message); }
+};
+$("logout").onclick = () => { key = ""; location.reload(); };
+$("sendbc").onclick = async () => { try { await api("POST", "admin/broadcast", { text: $("bc").value }); $("bc").value = ""; toast("Wysłano"); load(); } catch (e) { toast(e.message); } };
+$("savesettings").onclick = async () => { const body = {}; document.querySelectorAll("#settings input").forEach((i) => body[i.dataset.k] = i.value); try { await api("POST", "admin/settings", body); toast("Zapisano"); load(); } catch (e) { toast(e.message); } };
+$("setprice").onclick = async () => { try { await api("POST", `admin/assets/${$("asset").value}/price`, { price: $("price").value }); toast("Cena ustawiona"); load(); } catch (e) { toast(e.message); } };
+$("step").onclick = async () => { try { await api("POST", "admin/mining/step", { hours: Number($("hours").value) }); toast("Kopalnia przewinięta"); load(); } catch (e) { toast(e.message); } };
+setInterval(() => { if (key) load().catch(() => {}); }, 15000);
+</script>
+</body>
+</html>

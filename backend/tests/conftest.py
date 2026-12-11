@@ -6,6 +6,9 @@ from fastapi.testclient import TestClient
 def isolated_db(tmp_path, monkeypatch):
     """Każdy test dostaje świeżą bazę SQLite (żadnych śladów po poprzednich testach)."""
     monkeypatch.setenv("VE_DB_PATH", str(tmp_path / "test.sqlite3"))
+    # Testy starego API korzystają z konta demo i rejestracji bez hasła.
+    monkeypatch.setenv("VE_DEMO_ACCOUNT", "1")
+    monkeypatch.setenv("VE_LEGACY_ACCOUNTS", "1")
 
 
 @pytest.fixture(autouse=True)

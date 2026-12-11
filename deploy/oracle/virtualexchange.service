@@ -1,0 +1,50 @@
+# VirtualExchange – serwer gry (wersja na Oracle Cloud / dowolny Ubuntu z systemd).
+# Instalowany przez install.sh do /etc/systemd/system/. Jeden proces: zlecenia, WebSockety i pętle gry
+# (boty, kopalnia, gospodarka) żyją w pamięci, więc NIE dodawaj --workers.
+[Unit]
+Description=VirtualExchange – serwer gry
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=virtualexchange
+Group=virtualexchange
+WorkingDirectory=/opt/virtualexchange/backend
+EnvironmentFile=/etc/virtualexchange.env
+# Tylko lokalnie: z internetu wchodzi się przez Caddy (HTTPS). --proxy-headers: prawdziwy adres gracza
+# z nagłówka X-Forwarded-For, ale wyłącznie od Caddy (127.0.0.1) – inaczej limity logowania byłyby wspólne.
+# --ws-max-size: gra wysyła przez WebSocket tylko krótkie wiadomości; duże ramki to próba zapchania pamięci.
+ExecStart=/opt/virtualexchange/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 \
+    --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header \
+    --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 65536 --timeout-keep-alive 30
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+
+# Utwardzenie: proces widzi system tylko do odczytu, pisze wyłącznie do katalogu z bazą.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/virtualexchange
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=2G
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

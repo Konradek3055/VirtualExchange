@@ -1,6 +1,7 @@
 
 import os
 import sqlite3
+import time
 from pathlib import Path
 from contextlib import contextmanager
 
@@ -10,14 +11,32 @@ def db_path():
     """Ścieżka bazy; można nadpisać zmienną VE_DB_PATH (np. w testach)."""
     return Path(os.environ.get("VE_DB_PATH") or DEFAULT_DB_PATH)
 
+class _Connection(sqlite3.Connection):
+    """Połączenie, które po bloku `with connect() as db:` zatwierdza (albo wycofuje) zmiany jak zwykle i dodatkowo
+    się ZAMYKA. Standardowy kontekst sqlite3 tylko zatwierdza – połączenie czekało na odśmiecacz, a przy dużym
+    ruchu otwartych zostawały ich tysiące (wyczerpanie uchwytów plików i pamięci: „unable to open database file”)."""
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 def connect():
-    db = sqlite3.connect(db_path(), timeout=30)
+    db = sqlite3.connect(db_path(), timeout=30, factory=_Connection)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
     db.execute("PRAGMA busy_timeout=30000")
     return db
 
 def init_db():
+    # WAL: odczyty (aplikacja, panel) nie czekają na zapisy pętli tła i odwrotnie.
+    with connect() as db:
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            pass
     with connect() as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS accounts(
@@ -106,14 +125,70 @@ def init_db():
         db.execute("CREATE INDEX IF NOT EXISTS idx_orders_book ON orders(symbol,side,status,id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_orders_match ON orders(symbol,side,status,price_i,id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_trades_symbol ON trades(symbol,id)")
+        # Historia i koszt pozycji gracza: osobno po stronie kupującego i sprzedającego.
+        db.execute("CREATE INDEX IF NOT EXISTS idx_trades_buyer ON trades(buyer_id,id)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_trades_seller ON trades(seller_id,id)")
         db.commit()
         from .economy.store import migrate   # additive economy tables + versioned migrations
         migrate(db)
+        from .mining import init_tables as init_mining
+        init_mining(db)
+        from .social import init_tables as init_social
+        init_social(db)
+        db.commit()
+    # Świece liczone przy zapisie transakcji: tabele, wyzwalacze i granica uzupełniania w jednej transakcji zapisu.
+    from .candles import init as init_candles
+    init_candles()
+
+# Pomiar czekania na blokadę zapisu (VE_PROFILE_DB=1): ile transakcji, łączny i najdłuższy czas czekania na
+# BEGIN IMMEDIATE oraz najdłuższe trzymanie blokady. Bez zmiennej – brak jakiegokolwiek narzutu.
+LOCK_STATS = {"count": 0, "wait_total_ms": 0.0, "wait_max_ms": 0.0, "slow_waits": 0, "hold_max_ms": 0.0, "hold_where": ""}
+
+
+def _caller() -> str:
+    """Miejsce w kodzie, które otworzyło transakcję (pierwsza ramka spoza db.py i contextlib) – tylko przy profilowaniu."""
+    import sys
+    f = sys._getframe(2)
+    while f is not None and f.f_code.co_filename.endswith(("db.py", "contextlib.py")):
+        f = f.f_back
+    if f is None:
+        return "?"
+    return f"{Path(f.f_code.co_filename).name}:{f.f_lineno} {f.f_code.co_name}"
+
+
+def _profiling() -> bool:
+    return os.environ.get("VE_PROFILE_DB") == "1"
+
+
+def lock_stats_reset() -> dict:
+    """Zwraca zebrane liczniki i zeruje je (do okresowego logu)."""
+    out = dict(LOCK_STATS)
+    LOCK_STATS.update(count=0, wait_total_ms=0.0, wait_max_ms=0.0, slow_waits=0, hold_max_ms=0.0, hold_where="")
+    return out
+
 
 @contextmanager
 def transaction():
     db = connect()
     try:
+        if _profiling():
+            where = _caller()
+            t0 = time.perf_counter()
+            db.execute("BEGIN IMMEDIATE")
+            waited = (time.perf_counter() - t0) * 1000
+            LOCK_STATS["count"] += 1
+            LOCK_STATS["wait_total_ms"] += waited
+            LOCK_STATS["wait_max_ms"] = max(LOCK_STATS["wait_max_ms"], waited)
+            LOCK_STATS["slow_waits"] += waited > 100
+            t1 = time.perf_counter()
+            try:
+                yield db
+                db.commit()
+            finally:
+                held = (time.perf_counter() - t1) * 1000
+                if held > LOCK_STATS["hold_max_ms"]:
+                    LOCK_STATS["hold_max_ms"], LOCK_STATS["hold_where"] = held, where
+            return
         db.execute("BEGIN IMMEDIATE")
         yield db
         db.commit()

@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -119,8 +118,7 @@ fun TvEconomyTab(store: Store, scope: CoroutineScope) {
     ) {
         item {
             Column {
-                Text("SYMULATOR GOSPODARKI", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                Text("Gospodarka", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Gospodarka", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Firmy, dostawcy, płace, podatki i dywidendy z rzeczywistych zapisów księgowych serwera.",
                     color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
@@ -204,7 +202,7 @@ private fun EcoButton(label: String, enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun Metric(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier) {
-        Text(label, color = Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        Text(label, color = Tv.Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Text(value, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
     }
 }
@@ -220,12 +218,12 @@ private fun StatRow(label: String, value: String, bold: Boolean = false) {
 @Composable
 private fun OverviewCard(status: JSONObject) {
     TvCard {
-        Text("STAN ŚWIATA", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+        Text("Stan świata", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Metric("TICK", status.optInt("last_tick", 0).toString())
-            Metric("FIRMY", status.optInt("firms", 0).toString())
-            Metric("GOSPODARSTWA", status.optInt("households", 0).toString())
+            Metric("Tick", status.optInt("last_tick", 0).toString())
+            Metric("Firmy", status.optInt("firms", 0).toString())
+            Metric("Gospodarstwa", status.optInt("households", 0).toString())
         }
         HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Tv.Line)
         StatRow("Podaż pieniądza", money(status.optString("money_supply")))
@@ -295,7 +293,7 @@ private fun LedgerRow(t: JSONObject) {
 private fun WithdrawCard(onWithdraw: (String) -> Unit) {
     var amount by remember { mutableStateOf("") }
     TvCard {
-        Text("WYPŁATA DO PORTFELA", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+        Text("Wypłata do portfela", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text("Przenosi gotówkę z dywidend do Twojego portfela USD. Wymaga włączonego mostu na serwerze.", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(8.dp))
         TvInput("Kwota", amount, { amount = it }, suffix = "USD", keyboard = KeyboardType.Decimal)
@@ -311,7 +309,7 @@ private fun FoundFirmCard(regions: List<JSONObject>, onFound: (String, String, S
     var regionIdx by remember { mutableIntStateOf(0) }
     val names = regions.map { it.optString("region") }
     TvCard {
-        Text("ZAŁÓŻ FIRMĘ", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+        Text("Załóż firmę", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         TvInput("Nazwa firmy (3–40 znaków)", name, { name = it }, placeholder = "np. Piekarnia Nova")
         Spacer(Modifier.height(10.dp))
@@ -365,16 +363,16 @@ private fun FirmPanel(firm: JSONObject, act: (String, JSONObject, String) -> Uni
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Metric("GOTÓWKA", money(firm.optString("cash")))
-            Metric("PRACOWNICY", firm.optInt("employees", 0).toString())
-            Metric("MOC/H", firm.optString("capacity_per_hour").toDoubleOrNull()?.let { fmtPx(it) } ?: "—")
+            Metric("Gotówka", money(firm.optString("cash")))
+            Metric("Pracownicy", firm.optInt("employees", 0).toString())
+            Metric("Moc/h", firm.optString("capacity_per_hour").toDoubleOrNull()?.let { fmtPx(it) } ?: "—")
         }
         if (open) {
             HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Tv.Line)
             StatRow("Płaca za godzinę", money(firm.optString("wage_per_hour")))
             StatRow("Marża nad kosztem", "×" + (firm.optString("sales_markup").toDoubleOrNull()?.let { fmtPx(it) } ?: "—"))
             Spacer(Modifier.height(10.dp))
-            Text("DECYZJE", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+            Text("Decyzje", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             PillTabs(ACTIONS, action, { action = it; value = "" })
             Spacer(Modifier.height(8.dp))
@@ -430,7 +428,7 @@ private fun Statements(s: JSONObject) {
     val e = bs.optJSONObject("equity") ?: JSONObject()
     val inc = s.optJSONObject("income_statement") ?: JSONObject()
     val cf = s.optJSONObject("cash_flow") ?: JSONObject()
-    Text("BILANS", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+    Text("Bilans", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     StatRow("Gotówka", money(a.optString("cash")))
     StatRow("Zapasy (gotowe + surowce)", money(((a.optString("finished_goods").toDoubleOrNull() ?: 0.0) + (a.optString("raw_materials").toDoubleOrNull() ?: 0.0)).toString()))
     StatRow("Środki trwałe netto", money(a.optString("fixed_assets_net")))
@@ -444,7 +442,7 @@ private fun Statements(s: JSONObject) {
         color = if (bs.optBoolean("balanced")) Tv.Up else Tv.Down, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp),
     )
     Spacer(Modifier.height(12.dp))
-    Text("RACHUNEK ZYSKÓW I STRAT", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+    Text("Rachunek zysków i strat", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     StatRow("Przychody", money(inc.optString("revenue")))
     StatRow("Koszt sprzedanych towarów", money(inc.optString("cost_of_goods_sold")))
     StatRow("Zysk brutto", money(inc.optString("gross_profit")), bold = true)
@@ -453,7 +451,7 @@ private fun Statements(s: JSONObject) {
     StatRow("Zysk netto", money(inc.optString("net_income")), bold = true)
     StatRow("Dywidendy", money(inc.optString("dividends_declared")))
     Spacer(Modifier.height(12.dp))
-    Text("PRZEPŁYWY PIENIĘŻNE", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+    Text("Przepływy pieniężne", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     StatRow("Operacyjne", money(cf.optString("operating")))
     StatRow("Inwestycyjne", money(cf.optString("investing")))
     StatRow("Finansowe", money(cf.optString("financing")))
@@ -490,7 +488,7 @@ private val GUIDE_TERMS = listOf(
 @Composable
 private fun GuideCard(title: String, lines: List<String>) {
     TvCard {
-        Text(title.uppercase(), color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+        Text(title.uppercase(), color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         lines.forEach {
             Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
         }
@@ -507,7 +505,7 @@ private fun ProgressCard(status: JSONObject, firms: List<JSONObject>) {
         "Świat działa (wykonano ticki)" to (status.optInt("last_tick", 0) > 0),
     )
     TvCard {
-        Text("TWOJE POSTĘPY", color = Tv.Blue, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+        Text("Twoje postępy", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         steps.forEach { (label, done) ->
             Row(Modifier.padding(top = 8.dp)) {
                 Text(if (done) "✓" else "○", color = if (done) Tv.Up else Tv.Muted, fontSize = 15.sp, fontWeight = FontWeight.Bold)

@@ -25,3 +25,19 @@ def test_market_bots_seed_and_step(monkeypatch):
     assert len(overview) == 4
     assert all(item["decision"] in ("KUPUJ", "SPRZEDAJ", "OBSERWUJ") for item in overview)
     assert all(D(str(item["confidence"])) >= 0 for item in overview)
+
+
+def test_crypto_sentiment_and_bot_portfolios(monkeypatch):
+    monkeypatch.setenv("VE_MARKET_BOTS_ENABLED", "1")
+    init_db()
+    seed()
+    market_bots.seed_bots_and_history()
+    for _ in range(30):
+        market_bots.step_once()
+    s = market_bots.crypto_sentiment()
+    assert 0.0 <= s["value"] <= 100.0
+    assert s["label"]
+    bots = market_bots.bot_overview()
+    assert len(bots) == 4
+    assert any(b["strategy"] == "Wieloryb krypto" for b in bots)
+    assert all(b["equity"] > 0 for b in bots)

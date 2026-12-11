@@ -27,7 +27,8 @@ class Asset(
     val name: String,
     val description: String,
     val creatorId: Int?,
-    val supply: BigDecimal,
+    /** Podaż: stała dla akcji, rośnie tylko przy wydobyciu kryptowalut (nagrody za bloki). */
+    var supply: BigDecimal,
     var lastPrice: BigDecimal,
     val createdAt: Long,
 )
@@ -58,10 +59,50 @@ class Trade(
 )
 
 class Fill(val price: BigDecimal, val quantity: BigDecimal)
-class PlaceResult(val order: Order, val fills: List<Fill>)
+
+/**
+ * Koszt pozycji gracza liczony na bieżąco z każdej transakcji (metoda średniego kosztu). Nie zależy od
+ * przycinania listy transakcji, więc średnia cena zakupu zostaje poprawna także po długiej grze.
+ */
+class Basis(var qty: BigDecimal = BigDecimal.ZERO, var cost: BigDecimal = BigDecimal.ZERO, var realized: BigDecimal = BigDecimal.ZERO,
+            var bought: BigDecimal = BigDecimal.ZERO, var sold: BigDecimal = BigDecimal.ZERO) {
+    fun add(side: String, q: BigDecimal, p: BigDecimal) {
+        if (side == "buy") { qty += q; cost += p * q; bought += q; return }
+        sold += q
+        val covered = q.min(qty)
+        if (covered.signum() > 0) {
+            val avg = cost.divide(qty, 12, java.math.RoundingMode.HALF_UP)
+            realized += (p - avg) * covered
+            cost -= avg * covered
+            qty -= covered
+            if (qty.signum() == 0) cost = BigDecimal.ZERO
+        }
+    }
+    fun avg(): BigDecimal? = if (qty.signum() > 0) cost.divide(qty, 8, java.math.RoundingMode.HALF_UP) else null
+}
+/** Wynik zlecenia; [reason] mówi, czemu reszta zlecenia rynkowego nie weszła (jak na serwerze). */
+class PlaceResult(val order: Order, val fills: List<Fill>, val reason: String? = null) {
+    val filled: BigDecimal get() = fills.fold(BigDecimal.ZERO) { a, f -> a + f.quantity }
+    val value: BigDecimal get() = fills.fold(BigDecimal.ZERO) { a, f -> a + f.price * f.quantity }
+    val avgPrice: BigDecimal? get() = filled.takeIf { it.signum() > 0 }?.let { value.divide(it, 8, RoundingMode.HALF_UP) }
+}
 class BookLevel(val price: BigDecimal, val quantity: BigDecimal)
 class Ohlc(val bucketMs: Long, val open: BigDecimal, val high: BigDecimal, val low: BigDecimal,
            val close: BigDecimal, val volume: BigDecimal)
+
+/** Świeca przechowywana trwale, niezależnie od przycinania listy transakcji. */
+class CandleBar(val bucket: Long, var open: BigDecimal, var high: BigDecimal, var low: BigDecimal,
+                var close: BigDecimal, var volume: BigDecimal, var count: Int = 0, var quote: BigDecimal = BigDecimal.ZERO)
+
+/** Statystyki 24 h z historii świec (nie zależą od przycinania listy transakcji). */
+class DayStats(val open: BigDecimal?, val last: BigDecimal?, val high: BigDecimal?, val low: BigDecimal?,
+               val volumeUsd: BigDecimal, val trades: Int)
+
+/** Historia świec jednego aktywa: 1m (ostatnia doba) i 1h (ok. 3 miesiące). */
+class CandleSeries {
+    val minute = ArrayDeque<CandleBar>()
+    val hour = ArrayDeque<CandleBar>()
+}
 
 class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
     companion object {
@@ -69,8 +110,18 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         const val DP = 8
         val MAX_PRICE = BigDecimal("1e10")
         val MAX_QTY = BigDecimal("1e24")
+        /** Ochrona ceny zleceń rynkowych: najwyżej 10% od pierwszej ceny wykonania (jak domyślnie na serwerze). */
+        val MARKET_PROTECTION = BigDecimal("0.10")
         private const val MAX_TRADES = 20000
+        /** Do pliku trafia tylko końcówka transakcji; pełna historia cen jest w świecach. */
+        private const val SAVED_TRADES = 3000
+        private const val SAVED_MINUTE_BARS = 720
         private const val MAX_ORDERS = 4000
+        const val MINUTE_MS = 60_000L
+        const val HOUR_MS = 3_600_000L
+        /** 24 h świec minutowych i 90 dni świec godzinowych na aktywo. */
+        const val MINUTE_BARS = 1440
+        const val HOUR_BARS = 2160
         /** Opłata za utworzenie spółki; trafia do puli gospodarki. */
         val LISTING_FEE = BigDecimal("100")
     }
@@ -81,6 +132,15 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
     val orders = LinkedHashMap<Int, Order>()          // historia + otwarte
     private val open = LinkedHashMap<Int, Order>()    // tylko aktywne (księga)
     val trades = ArrayList<Trade>()
+    /** Koszt pozycji graczy (bez botów): konto → aktywo → koszt. */
+    val basis = HashMap<Int, HashMap<String, Basis>>()
+
+    private fun record(accountId: Int, symbol: String, side: String, qty: BigDecimal, price: BigDecimal) {
+        if (accounts[accountId]?.isBot != false) return
+        basis.getOrPut(accountId) { HashMap() }.getOrPut(symbol) { Basis() }.add(side, qty, price)
+    }
+    /** Świece budowane na bieżąco z każdej transakcji; przetrwają przycinanie [trades]. */
+    private val candleStore = HashMap<String, CandleSeries>()
     private val issued = HashMap<String, BigDecimal>()
     private var accountSeq = 0
     private var orderSeq = 0
@@ -102,6 +162,20 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
 
     fun grantAsset(accountId: Int, symbol: String, amount: BigDecimal) = synchronized(lock) {
         grant(accounts[accountId] ?: throw EngineError("Konto nie istnieje"), symbol, amount)
+    }
+
+    /** Wydobycie: nowe jednostki kryptowaluty (nagroda za blok) zwiększają jej podaż. */
+    fun mint(accountId: Int, symbol: String, amount: BigDecimal) = synchronized(lock) {
+        if (amount.signum() <= 0) return@synchronized
+        val asset = assets[symbol] ?: throw EngineError("Nieznane aktywo")
+        grant(accounts[accountId] ?: throw EngineError("Konto nie istnieje"), symbol, amount)
+        asset.supply = asset.supply.add(amount)
+    }
+
+    /** Usuwa historię transakcji i świec (migracja zapisów z błędnym zegarem); salda i zlecenia zostają. */
+    fun clearHistory() = synchronized(lock) {
+        trades.clear()
+        candleStore.clear()
     }
 
     /** Przeniesienie już istniejących jednostek między kontami bez ponownej emisji. */
@@ -186,30 +260,41 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         } else if (type == "limit") {
             val need = price!! * quantity
             val b = acct.bal(USD)
-            if (b.available < need) throw EngineError("Za mało USD")
+            if (b.available < need) throw EngineError("Za mało USD: potrzeba ${need.setScale(2, RoundingMode.UP).toPlainString()}, dostępne ${b.available.setScale(2, RoundingMode.DOWN).toPlainString()}")
             b.available -= need
             b.locked += need
-        } else if (acct.bal(USD).available.signum() <= 0) throw EngineError("Brak USD")
+        } else if (acct.bal(USD).available.signum() <= 0) throw EngineError("Brak dostępnych USD")
 
         val order = Order(++orderSeq, accountId, symbol, side, type, quantity, quantity, price, "OPEN", clock())
         orders[order.id] = order
         val fills = ArrayList<Fill>()
         var selfTrade = false
+        var reason: String? = null
+        var band: BigDecimal? = null   // ochrona ceny zlecenia rynkowego (±10% od pierwszego wykonania, jak na serwerze)
 
         while (order.remaining.signum() > 0) {
             val maker = bestOpposite(symbol, side, price) ?: break
-            if (maker.accountId == accountId) { selfTrade = true; break }   // anuluj resztę nowego zlecenia
+            if (maker.accountId == accountId) { selfTrade = true; reason = "self_trade"; break }   // anuluj resztę nowego zlecenia
             val tradePrice = maker.price!!
             var fill = order.remaining.min(maker.remaining)
+            if (type == "market") {
+                val b = band
+                if (b == null) {
+                    band = if (side == "buy") tradePrice * (BigDecimal.ONE + MARKET_PROTECTION) else tradePrice * (BigDecimal.ONE - MARKET_PROTECTION)
+                } else if ((side == "buy" && tradePrice > b) || (side == "sell" && tradePrice < b)) {
+                    reason = "price_protection"; break
+                }
+            }
             if (side == "buy" && type == "market") {
                 val affordable = acct.bal(USD).available.divide(tradePrice, DP, RoundingMode.DOWN)
                 fill = fill.min(affordable)
-                if (fill.signum() <= 0) break
+                if (fill.signum() <= 0) { reason = "insufficient_usd"; break }
             }
             settle(order, maker, fill, tradePrice, asset)
             fills.add(Fill(tradePrice, fill))
         }
 
+        if (order.remaining.signum() > 0 && type == "market" && reason == null) reason = "no_liquidity"
         if (order.remaining.signum() == 0) {
             order.status = "FILLED"
         } else if (type == "market" || selfTrade) {
@@ -219,7 +304,7 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             order.status = if (order.remaining < order.quantity) "PARTIAL" else "OPEN"
             open[order.id] = order
         }
-        PlaceResult(order, fills)
+        PlaceResult(order, fills, if (order.status == "FILLED") null else reason)
     }
 
     fun cancelOrder(accountId: Int, orderId: Int): Order = synchronized(lock) {
@@ -293,7 +378,46 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             maker.status = "PARTIAL"
         }
         asset.lastPrice = price
-        trades.add(Trade(++tradeSeq, asset.symbol, price, qty, buy.id, sell.id, buy.accountId, sell.accountId, clock()))
+        record(buy.accountId, asset.symbol, "buy", qty, price)
+        record(sell.accountId, asset.symbol, "sell", qty, price)
+        val ts = clock()
+        trades.add(Trade(++tradeSeq, asset.symbol, price, qty, buy.id, sell.id, buy.accountId, sell.accountId, ts))
+        recordCandle(asset.symbol, ts, price, qty)
+    }
+
+    // ---------------------------------------------------------------- świece
+    private fun recordBar(series: ArrayDeque<CandleBar>, stepMs: Long, cap: Int, ts: Long,
+                          price: BigDecimal, qty: BigDecimal) {
+        val bucket = Math.floorDiv(ts, stepMs) * stepMs
+        val last = series.lastOrNull()
+        val bar = when {
+            last == null || bucket > last.bucket -> {
+                series.addLast(CandleBar(bucket, price, price, price, price, BigDecimal.ZERO))
+                while (series.size > cap) series.removeFirst()
+                series.last()
+            }
+            bucket == last.bucket -> last
+            // Transakcja ze starszym znacznikiem (np. po korekcie zegara): dopisz do istniejącej świecy.
+            else -> series.lastOrNull { it.bucket == bucket } ?: return
+        }
+        bar.high = bar.high.max(price)
+        bar.low = bar.low.min(price)
+        if (bar === series.last()) bar.close = price
+        bar.volume = bar.volume.add(qty)
+        bar.count += 1
+        bar.quote = bar.quote.add(price.multiply(qty))
+    }
+
+    private fun recordCandle(symbol: String, ts: Long, price: BigDecimal, qty: BigDecimal) {
+        val s = candleStore.getOrPut(symbol) { CandleSeries() }
+        recordBar(s.minute, MINUTE_MS, MINUTE_BARS, ts, price, qty)
+        recordBar(s.hour, HOUR_MS, HOUR_BARS, ts, price, qty)
+    }
+
+    /** Odbudowa świec z zachowanych transakcji (stare zapisy bez historii świec). */
+    private fun rebuildCandlesFromTrades() {
+        candleStore.clear()
+        trades.sortedBy { it.ts }.forEach { recordCandle(it.symbol, it.ts, it.price, it.quantity) }
     }
 
     // ---------------------------------------------------------------- odczyty
@@ -325,21 +449,55 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         orders.values.filter { it.accountId == accountId }.sortedByDescending { it.id }.take(limit)
     }
 
-    fun recentTrades(symbol: String, limit: Int = 100): List<Trade> = synchronized(lock) {
-        trades.asReversed().filter { it.symbol == symbol }.take(limit)
+    /** Transakcje konta (najnowsze pierwsze); opcjonalnie jednego aktywa. */
+    fun basisOf(accountId: Int): Map<String, Basis> = synchronized(lock) { basis[accountId]?.toMap() ?: emptyMap() }
+
+    fun tradesOf(accountId: Int, symbol: String? = null, limit: Int = 200): List<Trade> = synchronized(lock) {
+        trades.asReversed().asSequence()
+            .filter { (it.buyerId == accountId || it.sellerId == accountId) && (symbol == null || it.symbol == symbol) }
+            .take(limit).toList()
     }
 
+    fun recentTrades(symbol: String, limit: Int = 100): List<Trade> = synchronized(lock) {
+        trades.asReversed().asSequence().filter { it.symbol == symbol }.take(limit).toList()
+    }
+
+    /** Zmiana, maksimum, minimum i obrót z ostatnich 24 h na podstawie świec minutowych. */
+    fun stats24h(symbol: String, now: Long): DayStats = synchronized(lock) {
+        val bars = candleStore[symbol]?.minute
+        val cutoff = now - 86_400_000L
+        var open: BigDecimal? = null; var last: BigDecimal? = null
+        var high: BigDecimal? = null; var low: BigDecimal? = null
+        var quote = BigDecimal.ZERO; var count = 0
+        bars?.forEach { b ->
+            if (b.bucket + MINUTE_MS <= cutoff) return@forEach
+            if (open == null) open = b.open
+            last = b.close
+            high = high?.max(b.high) ?: b.high
+            low = low?.min(b.low) ?: b.low
+            quote = quote.add(if (b.quote.signum() > 0) b.quote else b.volume.multiply(b.close))
+            count += maxOf(1, b.count)
+        }
+        DayStats(open, last, high, low, quote, count)
+    }
+
+    /**
+     * Świece z trwałej historii: interwały poniżej godziny liczone są ze świec 1m,
+     * godzinowe i dłuższe ze świec 1h. Ceny są prawdziwe (otwarcie = pierwsza transakcja okna).
+     */
     fun candles(symbol: String, bucketMs: Long = 60_000L, limit: Int = 100): List<Ohlc> = synchronized(lock) {
+        val series = candleStore[symbol] ?: return@synchronized emptyList()
+        val step = bucketMs.coerceAtLeast(MINUTE_MS)
+        val source = if (step >= HOUR_MS && step % HOUR_MS == 0L) series.hour else series.minute
         val out = ArrayList<Ohlc>()
-        for (t in trades) {
-            if (t.symbol != symbol) continue
-            val b = t.ts / bucketMs * bucketMs
+        for (bar in source) {
+            val b = Math.floorDiv(bar.bucket, step) * step
             val last = out.lastOrNull()
             if (last == null || last.bucketMs != b) {
-                out.add(Ohlc(b, t.price, t.price, t.price, t.price, t.quantity))
+                out.add(Ohlc(b, bar.open, bar.high, bar.low, bar.close, bar.volume))
             } else {
-                out[out.size - 1] = Ohlc(b, last.open, last.high.max(t.price), last.low.min(t.price),
-                    t.price, last.volume + t.quantity)
+                out[out.size - 1] = Ohlc(b, last.open, last.high.max(bar.high), last.low.min(bar.low),
+                    bar.close, last.volume.add(bar.volume))
             }
         }
         out.takeLast(limit)
@@ -397,7 +555,12 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
 
         val orderRows = JSONArray()
 
-        orders.values.forEach { order ->
+        // Zapisujemy otwarte zlecenia, całą historię graczy i tylko końcówkę historii botów.
+        val botHistory = orders.values.filter { it.status != "OPEN" && it.status != "PARTIAL" && accounts[it.accountId]?.isBot == true }
+        val keepBot = botHistory.takeLast(300).map { it.id }.toHashSet()
+        orders.values.filter { o ->
+            o.status == "OPEN" || o.status == "PARTIAL" || accounts[o.accountId]?.isBot != true || o.id in keepBot
+        }.forEach { order ->
             orderRows.put(JSONObject()
                 .put("id", order.id)
                 .put("accountId", order.accountId)
@@ -413,7 +576,7 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
 
         val tradeRows = JSONArray()
 
-        trades.forEach { trade ->
+        trades.takeLast(SAVED_TRADES).forEach { trade ->
             tradeRows.put(JSONObject()
                 .put("id", trade.id)
                 .put("symbol", trade.symbol)
@@ -431,6 +594,18 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             issuedRows.put(symbol, amount.toPlainString())
         }
 
+        val candleRows = JSONObject()
+        candleStore.forEach { (symbol, series) ->
+            // Zwarty zapis: "czas,o,h,l,c,wolumen,liczba,obrót;..." (kilka razy mniejszy niż tablice JSON).
+            fun rows(bars: Collection<CandleBar>) = bars.joinToString(";") { bar ->
+                "${bar.bucket},${bar.open.toPlainString()},${bar.high.toPlainString()},${bar.low.toPlainString()}," +
+                    "${bar.close.toPlainString()},${bar.volume.stripTrailingZeros().toPlainString()},${bar.count}," +
+                    bar.quote.setScale(2, RoundingMode.HALF_UP).toPlainString()
+            }
+            candleRows.put(symbol, JSONObject().put("m", rows(series.minute.toList().takeLast(SAVED_MINUTE_BARS)))
+                .put("h", rows(series.hour)))
+        }
+
         JSONObject()
             .put("version", 1)
             .put("accountSeq", accountSeq)
@@ -441,6 +616,14 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             .put("orders", orderRows)
             .put("trades", tradeRows)
             .put("issued", issuedRows)
+            .put("candles", candleRows)
+            .put("basis", JSONObject().also { out ->
+                basis.forEach { (acc, m) ->
+                    out.put(acc.toString(), JSONObject().also { o ->
+                        m.forEach { (sym, b) -> o.put(sym, listOf(b.qty, b.cost, b.realized, b.bought, b.sold).joinToString(",") { it.toPlainString() }) }
+                    })
+                }
+            })
     }
 
     /** Odtwarza stan, w tym otwarte zlecenia i ich blokady. */
@@ -455,6 +638,7 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
         open.clear()
         trades.clear()
         issued.clear()
+        candleStore.clear()
 
         val accountRows = snapshot.getJSONArray("accounts")
 
@@ -543,12 +727,61 @@ class LocalEngine(var clock: () -> Long = { System.currentTimeMillis() }) {
             ))
         }
 
+        basis.clear()
+        val savedBasis = snapshot.optJSONObject("basis")
+        if (savedBasis != null) {
+            for (acc in savedBasis.keys()) {
+                val m = savedBasis.getJSONObject(acc)
+                for (sym in m.keys()) {
+                    val v = m.getString(sym).split(",").map { BigDecimal(it) }
+                    if (v.size == 5) basis.getOrPut(acc.toInt()) { HashMap() }[sym] = Basis(v[0], v[1], v[2], v[3], v[4])
+                }
+            }
+        } else {
+            // Starszy zapis: odtwarzamy koszt z zachowanych transakcji (najlepsze, co da się zrobić).
+            for (t in trades) {
+                record(t.buyerId, t.symbol, "buy", t.quantity, t.price)
+                record(t.sellerId, t.symbol, "sell", t.quantity, t.price)
+            }
+        }
+
         val issuedRows = snapshot.getJSONObject("issued")
         val keys = issuedRows.keys()
 
         while (keys.hasNext()) {
             val symbol = keys.next()
             issued[symbol] = BigDecimal(issuedRows.getString(symbol))
+        }
+
+        val savedCandles = snapshot.optJSONObject("candles")
+        if (savedCandles == null) {
+            rebuildCandlesFromTrades()
+        } else {
+            val symbols = savedCandles.keys()
+            while (symbols.hasNext()) {
+                val symbol = symbols.next()
+                val row = savedCandles.getJSONObject(symbol)
+                val series = CandleSeries()
+                fun load(raw: Any?, target: ArrayDeque<CandleBar>) {
+                    when (raw) {
+                        is String -> if (raw.isNotEmpty()) raw.split(';').forEach { line ->
+                            val c = line.split(',')
+                            if (c.size < 6) return@forEach
+                            target.addLast(CandleBar(c[0].toLong(), BigDecimal(c[1]), BigDecimal(c[2]), BigDecimal(c[3]),
+                                BigDecimal(c[4]), BigDecimal(c[5]), c.getOrNull(6)?.toIntOrNull() ?: 1,
+                                c.getOrNull(7)?.toBigDecimalOrNull() ?: BigDecimal.ZERO))
+                        }
+                        is JSONArray -> for (i in 0 until raw.length()) {
+                            val c = raw.getJSONArray(i)
+                            target.addLast(CandleBar(c.getLong(0), BigDecimal(c.getString(1)), BigDecimal(c.getString(2)),
+                                BigDecimal(c.getString(3)), BigDecimal(c.getString(4)), BigDecimal(c.getString(5)), 1))
+                        }
+                    }
+                }
+                load(row.opt("m"), series.minute)
+                load(row.opt("h"), series.hour)
+                candleStore[symbol] = series
+            }
         }
 
         accountSeq = snapshot.getInt("accountSeq")

@@ -1,100 +1,254 @@
 package pl.virtualexchange
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pl.virtualexchange.data.Api
-import pl.virtualexchange.ui.TerminalChartTab
-import pl.virtualexchange.ui.TvHomeTab
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import pl.virtualexchange.ui.FirstLaunchIntro
+import pl.virtualexchange.ui.IntroPrefs
+import pl.virtualexchange.ui.QuickSplash
+import pl.virtualexchange.ui.InstrumentScreen
+import pl.virtualexchange.ui.AdminScreen
+import pl.virtualexchange.ui.ChangelogScreen
+import pl.virtualexchange.ui.ChatScreen
+import pl.virtualexchange.ui.DevScreen
+import pl.virtualexchange.ui.GpuArcade
+import pl.virtualexchange.ui.NotificationsScreen
+import pl.virtualexchange.ui.ProfileScreen
+import pl.virtualexchange.ui.MiningScreen
+import pl.virtualexchange.ui.Store
+import pl.virtualexchange.ui.Tv
+import pl.virtualexchange.ui.TvBackHeader
+import pl.virtualexchange.ui.TvBottomBar
 import pl.virtualexchange.ui.TvCompanyTab
 import pl.virtualexchange.ui.TvEconomyTab
-import pl.virtualexchange.ui.TvBottomBar
+import pl.virtualexchange.ui.TvHomeTab
 import pl.virtualexchange.ui.TvMarketTab
 import pl.virtualexchange.ui.TvMenuTab
 import pl.virtualexchange.ui.TvPortfolioTab
 import pl.virtualexchange.ui.TvTopBar
 import pl.virtualexchange.ui.TvTradeTab
-import pl.virtualexchange.ui.Store
 import pl.virtualexchange.ui.VeTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        super.onStop()
+        Api.persistNow()      // gra offline zapisana przy każdym zejściu w tło, nie tylko przy zamknięciu ekranu
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(applicationContext)
-        setContent { VeTheme { ExchangeApp() } }
+        pl.virtualexchange.ui.I18n.init(applicationContext)
+        val firstLaunch = !IntroPrefs.seen(applicationContext)
+        setContent {
+            VeTheme {
+                var intro by remember { mutableStateOf(if (firstLaunch) 2 else 1) }
+                // Który ekran pokazujemy (także podczas znikania): pełne wprowadzenie czy krótki start.
+                var full by remember { mutableStateOf(firstLaunch) }
+                Box(Modifier.fillMaxSize().background(Tv.Bg)) {
+                    ExchangeApp(onReplayIntro = { full = true; intro = 2 })
+                    AnimatedVisibility(intro != 0, enter = fadeIn(tween(250)), exit = fadeOut(tween(350))) {
+                        if (full) FirstLaunchIntro {
+                            IntroPrefs.markSeen(applicationContext); intro = 0
+                        } else QuickSplash { intro = 0 }
+                    }
+                }
+            }
+        }
     }
 }
 
+/** Sekcje dolnej nawigacji. */
+private object Tab {
+    const val HOME = 0
+    const val MARKETS = 1
+    const val TRADE = 2
+    const val MINING = 3
+    const val FIRMS = 4
+    const val WALLET = 5
+}
+
+/** Ekrany otwierane nad sekcją (z przyciskiem wstecz). */
+private enum class Overlay { INSTRUMENT, SETTINGS, ECONOMY, CHAT, NOTIFICATIONS, PROFILE, CHANGELOG, ADMIN, DEV, ARCADE }
+
 @Composable
-fun ExchangeApp() {
+fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
     val store = remember { Store() }
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            store.refreshAll()
-            delay(5000)
+    var tab by remember { mutableIntStateOf(Tab.HOME) }
+    var overlay by remember { mutableStateOf<Overlay?>(null) }
+    var profileOf by remember { mutableStateOf<String?>(null) }
+    fun open(name: String) {
+        overlay = when (name) {
+            "chat" -> Overlay.CHAT; "notifications" -> Overlay.NOTIFICATIONS; "profile" -> { profileOf = null; Overlay.PROFILE }
+            "changelog" -> Overlay.CHANGELOG; "admin" -> Overlay.ADMIN; "dev" -> Overlay.DEV
+            "intro" -> { onReplayIntro(); overlay }
+            else -> null
         }
     }
+
+    // Jedna pętla odświeżania (planista decyduje co i kiedy), sygnały rynku tylko ją informują.
+    LaunchedEffect(Unit) { store.runRefreshLoop() }
     LaunchedEffect(store.selected) { Api.connect(store.selected) }
     LaunchedEffect(Unit) {
-        Api.ticks.collect {
-            store.refreshLive()
+        Api.ticks.collect { store.onSignal(it) }
+    }
+    // Tryb online: serwer z listy (albo wpisany ręcznie) ustalamy przy starcie, a po błędach sieci szukamy go
+    // od nowa – po zmianie adresu serwera gracz nie musi nic wpisywać ani instalować nowego APK.
+    LaunchedEffect(Unit) {
+        if (!Api.offline && Api.ensureServer()) store.refreshAll()
+        while (true) {
+            kotlinx.coroutines.delay(10_000)
+            if (Api.shouldRecheckServer() && Api.ensureServer(force = true)) {
+                Api.connect(store.selected)
+                store.refreshAll()
+            }
         }
     }
     DisposableEffect(Unit) { onDispose { Api.disconnect(); Api.pauseBots() } }
 
+    BackHandler(enabled = overlay != null || tab != Tab.HOME) {
+        if (overlay in setOf(Overlay.ECONOMY, Overlay.ADMIN, Overlay.DEV, Overlay.CHANGELOG)) overlay = Overlay.SETTINGS
+        else if (overlay == Overlay.ARCADE) overlay = Overlay.DEV
+        else if (overlay != null) overlay = null
+        else tab = Tab.HOME
+    }
+    val openInstrument = { overlay = Overlay.INSTRUMENT }
+
     Scaffold(
-        containerColor = Color.Black,
-        topBar = { if (tab != 2) TvTopBar(store.status, onRefresh = { scope.launch { store.refreshAll() } }, onMenu = { tab = 6 }) },
-        bottomBar = { TvBottomBar(tab) { tab = it } },
-    ) { padding ->
-        Box(Modifier.padding(padding)) {
-            when (tab) {
-                0 -> TvHomeTab(store, onMarket = { tab = 1 }, onChart = { tab = 2 },
-                    onTrade = { tab = 3 }, onPortfolio = { tab = 4 }, onCompanies = { tab = 5 })
-                1 -> TvMarketTab(store) { tab = 2 }
-                2 -> TerminalChartTab(store) { tab = 3 }
-                3 -> TvTradeTab(store, scope)
-                4 -> TvPortfolioTab(store, scope)
-                5 -> TvCompanyTab(store, scope)
-                7 -> TvEconomyTab(store, scope)
-                else -> TvMenuTab(store, scope, onEconomy = { tab = 7 })
+        containerColor = Tv.Bg,
+        topBar = {
+            if (overlay == null && tab == Tab.HOME) {
+                TvTopBar(
+                    store.status,
+                    onRefresh = { scope.launch { store.refreshAll() } },
+                    onMenu = { overlay = Overlay.SETTINGS },
+                    onSearch = { tab = Tab.MARKETS },
+                    unread = store.unread,
+                    onChat = { overlay = Overlay.CHAT },
+                    onBell = { overlay = Overlay.NOTIFICATIONS },
+                )
             }
+        },
+        bottomBar = {
+            if (overlay != Overlay.INSTRUMENT && overlay != Overlay.CHAT && overlay != Overlay.ARCADE) TvBottomBar(tab) { tab = it; overlay = null }
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize().background(Tv.Bg)) {
+          // Przejścia: ekran nakładki wjeżdża z prawej, powrót odjeżdża w prawo, zakładki przenikają się.
+          AnimatedContent(
+            targetState = overlay to tab,
+            transitionSpec = {
+                val from = if (initialState.first == null) 0 else 1
+                val to = if (targetState.first == null) 0 else 1
+                when {
+                    to > from -> (slideInHorizontally(tween(260)) { it / 5 } + fadeIn(tween(220))) togetherWith fadeOut(tween(160))
+                    to < from -> fadeIn(tween(220)) togetherWith (slideOutHorizontally(tween(240)) { it / 5 } + fadeOut(tween(200)))
+                    else -> (fadeIn(tween(220, delayMillis = 60)) + scaleIn(tween(260), initialScale = 0.985f)) togetherWith fadeOut(tween(140))
+                }
+            },
+            label = "ekran",
+          ) { (ov, tb) ->
+            when (ov) {
+                Overlay.INSTRUMENT -> InstrumentScreen(
+                    store,
+                    onBack = { overlay = null },
+                    onTrade = { side -> store.tradeSide = side; overlay = null; tab = Tab.TRADE },
+                )
+                Overlay.SETTINGS -> Column {
+                    TvBackHeader("Ustawienia", onBack = { overlay = null })
+                    TvMenuTab(store, scope, onEconomy = { overlay = Overlay.ECONOMY }, onOpen = { open(it) })
+                }
+                Overlay.CHAT -> Column {
+                    TvBackHeader("Czat graczy", onBack = { overlay = null })
+                    ChatScreen(store) { name -> profileOf = name; overlay = Overlay.PROFILE }
+                }
+                Overlay.NOTIFICATIONS -> Column {
+                    TvBackHeader("Powiadomienia", onBack = { overlay = null })
+                    NotificationsScreen(store)
+                }
+                Overlay.PROFILE -> Column {
+                    TvBackHeader(profileOf ?: "Mój profil", onBack = { overlay = null })
+                    ProfileScreen(store, profileOf)
+                }
+                Overlay.CHANGELOG -> Column {
+                    TvBackHeader("Co nowego", onBack = { overlay = Overlay.SETTINGS })
+                    ChangelogScreen(store)
+                }
+                Overlay.ADMIN -> Column {
+                    TvBackHeader("Panel administratora", onBack = { overlay = Overlay.SETTINGS })
+                    AdminScreen(store)
+                }
+                Overlay.DEV -> Column {
+                    TvBackHeader("Panel diagnostyczny", onBack = { overlay = Overlay.SETTINGS })
+                    DevScreen(store) { overlay = Overlay.ARCADE }
+                }
+                Overlay.ARCADE -> GpuArcade(listOf("NX 4090", "NX 3070"), 197.0, 460.0) { overlay = Overlay.DEV }
+                Overlay.ECONOMY -> Column {
+                    TvBackHeader("Gospodarka serwera", onBack = { overlay = Overlay.SETTINGS })
+                    TvEconomyTab(store, scope)
+                }
+                null -> when (tb) {
+                    Tab.HOME -> TvHomeTab(
+                        store,
+                        onMarket = { tab = Tab.MARKETS },
+                        onOpen = openInstrument,
+                        onTrade = { tab = Tab.TRADE },
+                        onPortfolio = { tab = Tab.WALLET },
+                        onCompanies = { tab = Tab.FIRMS },
+                        onSettings = { overlay = Overlay.SETTINGS },
+                        onMining = { tab = Tab.MINING },
+                        onGo = { target ->
+                            when (target) {
+                                "trade" -> tab = Tab.TRADE; "mining" -> tab = Tab.MINING; "firms" -> tab = Tab.FIRMS
+                                else -> open(target)
+                            }
+                        },
+                    )
+                    Tab.MARKETS -> TvMarketTab(store, onOpen = openInstrument)
+                    Tab.TRADE -> TvTradeTab(store, scope, onChart = openInstrument)
+                    Tab.MINING -> MiningScreen(store, onTrade = { symbol ->
+                        store.selected = symbol; store.tradeSide = "sell"; tab = Tab.TRADE
+                    })
+                    Tab.FIRMS -> TvCompanyTab(store, scope)
+                    else -> TvPortfolioTab(
+                        store, scope,
+                        onOpen = openInstrument,
+                        onTrade = { tab = Tab.TRADE },
+                        onCompanies = { tab = Tab.FIRMS },
+                    )
+                }
+            }
+          }
         }
     }
 }

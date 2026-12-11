@@ -15,6 +15,18 @@ PRICE_SCALE = 10 ** MAX_DP
 MAX_PRICE = Decimal(10) ** 10     # cena*1e8 mieści się w 64-bitowym INTEGER SQLite
 MAX_QTY = Decimal(10) ** 24
 
+def _protection():
+    """Ochrona ceny zleceń rynkowych: najwyżej tyle (ułamek) od pierwszej ceny wykonania.
+    Chroni przed kupnem z pustej księgi po kilkukrotnej cenie (VE_MARKET_PROTECTION_PCT, domyślnie 10%)."""
+    import os
+    try:
+        pct = Decimal(os.environ.get("VE_MARKET_PROTECTION_PCT", "10"))
+    except decimal.InvalidOperation:
+        pct = Decimal(10)
+    if not pct.is_finite():
+        pct = Decimal(10)
+    return max(Decimal("0.5"), min(pct, Decimal(100))) / 100
+
 def get_balance(db, account, symbol):
     row = db.execute(
         "SELECT available,locked FROM balances WHERE account_id=? AND symbol=?",
@@ -40,27 +52,27 @@ def set_balance(db, account, symbol, available, locked):
 
 def _check_decimal(value, field, max_value):
     if not value.is_finite() or value <= 0 or value > max_value:
-        raise HTTPException(400, f"Invalid {field}")
+        raise HTTPException(400, f"{field}: nieprawidłowa wartość")
     if value.normalize().as_tuple().exponent < -MAX_DP:
-        raise HTTPException(400, f"{field}: max {MAX_DP} decimal places")
+        raise HTTPException(400, f"{field}: najwyżej {MAX_DP} miejsc po przecinku")
 
 def place_order(account_id, data):
     with transaction() as db:
         symbol = data.symbol.upper()
         asset = db.execute("SELECT symbol FROM assets WHERE symbol=?",(symbol,)).fetchone()
         if not asset:
-            raise HTTPException(404,"Unknown asset")
+            raise HTTPException(404,"Nieznane aktywo")
 
         qty = D(str(data.quantity))
         price = D(str(data.price)) if data.price is not None else None
-        _check_decimal(qty, "quantity", MAX_QTY)
+        _check_decimal(qty, "Ilość", MAX_QTY)
 
         if data.order_type == "limit":
             if price is None:
-                raise HTTPException(400,"Limit order requires price")
-            _check_decimal(price, "price", MAX_PRICE)
+                raise HTTPException(400,"Zlecenie z limitem wymaga ceny")
+            _check_decimal(price, "Cena", MAX_PRICE)
         elif price is not None:
-            raise HTTPException(400,"Market order cannot have price")
+            raise HTTPException(400,"Zlecenie rynkowe nie przyjmuje ceny")
 
         # --- rezerwacja środków (nie da się wydać więcej niż się ma) ---
         if data.side == "buy":
@@ -68,14 +80,14 @@ def place_order(account_id, data):
             if data.order_type == "limit":
                 reserve = qty * price
                 if available < reserve:
-                    raise HTTPException(400,"Insufficient USD")
+                    raise HTTPException(400,f"Za mało USD: potrzeba {reserve.quantize(D('0.01'))}, dostępne {available.quantize(D('0.01'), rounding=ROUND_DOWN)}")
                 set_balance(db,account_id,"USD",available-reserve,locked+reserve)
             elif available <= 0:
-                raise HTTPException(400,"No USD available")
+                raise HTTPException(400,"Brak dostępnych USD")
         else:
             available,locked = get_balance(db,account_id,symbol)
             if available < qty:
-                raise HTTPException(400,"Insufficient asset balance")
+                raise HTTPException(400,f"Za mało {symbol} do sprzedaży")
             set_balance(db,account_id,symbol,available-qty,locked+qty)
 
         price_i = int(price * PRICE_SCALE) if price is not None else None
@@ -88,6 +100,8 @@ def place_order(account_id, data):
         executed = []
         remaining = qty
         self_trade = False
+        reason = None
+        band = None          # granica ceny zlecenia rynkowego (ustalana przy pierwszym wykonaniu)
 
         if data.side == "buy":
             sql = """SELECT * FROM orders WHERE symbol=? AND side='sell'
@@ -104,16 +118,24 @@ def place_order(account_id, data):
                 break
             if maker["account_id"] == account_id:     # ochrona przed self-trade: anuluj resztę nowego zlecenia
                 self_trade = True
+                reason = "self_trade"
                 break
 
             maker_remaining = D(maker["remaining"])
             trade_price = D(maker["price"])             # cena = cena zlecenia czekającego
             fill = min(remaining,maker_remaining)
 
+            if data.order_type == "market":
+                if band is None:
+                    band = trade_price * (1 + _protection()) if data.side == "buy" else trade_price * (1 - _protection())
+                elif (data.side == "buy" and trade_price > band) or (data.side == "sell" and trade_price < band):
+                    reason = "price_protection"
+                    break
             if data.side == "buy" and data.order_type == "market":
                 cash,_ = get_balance(db,account_id,"USD")
                 fill = min(fill,(cash/trade_price).quantize(STEP,rounding=ROUND_DOWN))
                 if fill <= 0:
+                    reason = "insufficient_usd"
                     break
 
             if data.side == "buy":
@@ -153,6 +175,8 @@ def place_order(account_id, data):
             executed.append({"price":str(trade_price),"quantity":str(fill)})
 
         # --- stan końcowy zlecenia ---
+        if remaining > 0 and data.order_type == "market" and reason is None:
+            reason = "no_liquidity"
         if remaining == 0:
             status = "FILLED"
         elif data.order_type == "market" or self_trade:
@@ -167,7 +191,13 @@ def place_order(account_id, data):
         else:
             status = "PARTIAL" if remaining < qty else "OPEN"
         db.execute("UPDATE orders SET remaining=?,status=? WHERE id=?",(str(remaining),status,order_id))
-        return {"order_id":order_id,"status":status,"remaining":str(remaining),"trades":executed,"symbol":symbol}
+        filled = qty - remaining
+        value = sum((D(t["price"]) * D(t["quantity"]) for t in executed), D(0))
+        avg = (value / filled).quantize(STEP) if filled > 0 else None
+        return {"order_id":order_id,"status":status,"remaining":str(remaining),"trades":executed,"symbol":symbol,
+                "side":data.side,"filled":str(filled),"value":str(value.quantize(STEP)),
+                "avg_price":str(avg) if avg is not None else None,
+                "reason":reason if status in ("CANCELLED","PARTIAL") or (status == "OPEN" and reason) else None}
 
 def cancel_order(account_id, order_id):
     with transaction() as db:
@@ -175,9 +205,9 @@ def cancel_order(account_id, order_id):
             "SELECT * FROM orders WHERE id=? AND account_id=?",(order_id,account_id)
         ).fetchone()
         if not order:
-            raise HTTPException(404,"Order not found")
+            raise HTTPException(404,"Nie znaleziono zlecenia")
         if order["status"] not in ("OPEN","PARTIAL"):
-            raise HTTPException(400,"Order is not open")
+            raise HTTPException(400,"Zlecenie nie jest aktywne")
 
         remaining = D(order["remaining"])
         if order["side"] == "buy":
@@ -191,10 +221,24 @@ def cancel_order(account_id, order_id):
         db.execute("UPDATE orders SET status='CANCELLED' WHERE id=?",(order_id,))
         return {"ok":True,"symbol":order["symbol"]}
 
+def demo_enabled():
+    """Konto demo ze znanym kluczem tylko na żądanie (VE_DEMO_ACCOUNT=1) – na publicznym serwerze to dziura,
+    więc w trybie produkcyjnym (VE_ENV=production) jest zawsze wyłączone."""
+    import os
+    if os.environ.get("VE_ENV", "").strip().lower() == "production":
+        return False
+    return os.environ.get("VE_DEMO_ACCOUNT") == "1"
+
 def seed():
+    import secrets as _secrets
     with transaction() as db:
-        db.execute("INSERT OR IGNORE INTO accounts(username,api_key) VALUES('demo','demo-token')")
-        account = db.execute("SELECT id FROM accounts WHERE username='demo'").fetchone()["id"]
+        if demo_enabled():
+            db.execute("INSERT OR IGNORE INTO accounts(username,api_key) VALUES('demo','demo-token')")
+        else:
+            # Wyłącz stare konto demo: klucz systemowy, którym nie da się zalogować.
+            db.execute("UPDATE accounts SET api_key=? WHERE api_key='demo-token'", ("sys-demo-" + _secrets.token_hex(12),))
+        row = db.execute("SELECT id FROM accounts WHERE username='demo' AND api_key='demo-token'").fetchone()
+        account = row["id"] if row else None
 
         for symbol,name,price in [
             ("BTC","Bitcoin","65000"),("ETH","Ethereum","3200"),
@@ -204,7 +248,8 @@ def seed():
             ("TSLA","Tesla","250"),("AMD","Advanced Micro Devices","160"),
             ("INTC","Intel","30"),("JPM","JPMorgan Chase","225"),
             ("KO","Coca-Cola","63"),("DIS","Disney","105"),
-            ("NFLX","Netflix","900"),("ORCL","Oracle","170")
+            ("NFLX","Netflix","900"),("ORCL","Oracle","170"),
+            ("VXC","VirtualCoin","40"),("KRN","Kryon","0.85")
         ]:
             db.execute(
                 "INSERT OR IGNORE INTO assets(symbol,name,last_price) VALUES(?,?,?)",
@@ -218,6 +263,8 @@ def seed():
             ("INTC","1000"),("JPM","1000"),("KO","1000"),("DIS","1000"),
             ("NFLX","1000"),("ORCL","1000")
         ]:
+            if account is None:
+                break
             av,locked = get_balance(db,account,symbol)
             if av == 0 and locked == 0:
                 set_balance(db,account,symbol,D(amount),D("0"))
