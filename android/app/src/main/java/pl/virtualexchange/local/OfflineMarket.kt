@@ -92,6 +92,9 @@ class OfflineMarket(
 
     private class BotTrade(val at: Long, val symbol: String, val side: String, val usd: Double)
     private val botTrades = HashMap<Int, ArrayDeque<BotTrade>>()
+    /** Średnia cena zakupu pozycji botów („konto:symbol”) i ostatnia decyzja z powodem (mózg botów). */
+    private val botCost = HashMap<String, Double>()
+    private val botLastDecision = HashMap<Int, String>()
 
     /** Kopalnia gracza i sieci kryptowalut. Musi powstać przed blokiem init. */
     private val mining = MiningState()
@@ -256,6 +259,7 @@ class OfflineMarket(
             val added = ensureStarterAssets()
             ensureGiants()
             mining.load(restoredState.optJSONObject("mining"))
+            restoredState.optJSONObject("botCost")?.let { o -> o.keys().forEach { k -> botCost[k] = o.optDouble(k, 0.0) } }
             aiLab.load(restoredState.optJSONObject("ai_lab"))?.let { legacy ->
                 // Zapis sprzed wspólnego magazynu: sprzęt serwerowni przechodzi do kopalni (nowe numery urządzeń).
                 val ids = HashMap<Int, Int>()
@@ -317,6 +321,7 @@ class OfflineMarket(
             .put("fundamentals", JSONObject().also { f -> fundamentals.forEach { (k, v) -> f.put(k, v) } })
             .put("mining", mining.toJson())
             .put("ai_lab", aiLab.toJson())
+            .put("botCost", JSONObject().also { o -> botCost.forEach { (k, v) -> o.put(k, v) } })
             .put("lastEconomyTick", lastEconomyTick)
             .put("economyPool", economyPool.toPlainString())
             .put("householdPool", householdPool.toPlainString())
@@ -1445,6 +1450,7 @@ class OfflineMarket(
                 .put("short_trend", signal.shortTrend).put("long_trend", signal.longTrend)
                 .put("value_gap", signal.valueGap).put("book_imbalance", signal.bookImbalance).put("reason", persona.reason)
                 .put("equity", equity).put("pnl", equity - base).put("pnl_pct", if (base > 0) (equity / base - 1) * 100 else 0.0)
+                .put("last_decision", botLastDecision[id] ?: "")
                 .put("cash", acct?.bal(LocalEngine.USD)?.available?.toDouble() ?: 0.0)
                 .put("top", JSONArray().also { a -> top.forEach { (s, v) -> a.put(JSONObject().put("symbol", s).put("usd", v)) } })
                 .put("recent", JSONArray().also { a -> botTrades[id]?.forEach { tr ->
@@ -1534,9 +1540,35 @@ class OfflineMarket(
         if (usd <= 0.0) return
         val qty = BigDecimal.valueOf(usd / last).setScale(4, RoundingMode.DOWN)
         if (qty.signum() <= 0) return
+        // Mózg (jak na serwerze, BotBrain = bot_brain.py): bot z osobowością najpierw pilnuje swojej pozycji –
+        // realizuje zysk, ucina stratę, zmniejsza za duży udział – i nie dokupuje ponad limit portfela.
+        var side2 = side; var qty2 = qty; var off2 = limitOffset
+        var why = ""
+        if (persona >= 0) {
+            val me = traders[persona]
+            val bal = engine.accounts[me]?.bal(symbol)
+            val held = bal?.let { it.available.add(it.locked).toDouble() } ?: 0.0
+            val equity = equityOf(me)
+            val weight = if (equity > 0) held * last / equity else 0.0
+            val avg = botCost["$me:$symbol"] ?: last
+            val recent = engine.recentTrades(symbol, 8)
+            val shortTrend = if (recent.size >= 2) recent.first().price.toDouble() / recent.last().price.toDouble() - 1.0 else 0.0
+            val d = BotBrain.manage(persona, last, avg, held, weight, f, shortTrend, if (crypto) mood else null)
+            val free = bal?.available ?: BigDecimal.ZERO
+            if (d != null && free.signum() > 0) {
+                side2 = "sell"; off2 = null; why = d.text
+                qty2 = free.multiply(BigDecimal.valueOf(d.fraction)).setScale(4, RoundingMode.DOWN)
+                if (qty2.signum() <= 0) return
+            } else if (side == "buy" && !BotBrain.allowBuy(persona, weight)) {
+                botLastDecision[me] = "$symbol: pozycja to już ${"%.0f".format(weight * 100)}% portfela – nie dokupuję"
+                return
+            } else {
+                why = "${if (side == "buy") "Kupuję" else "Sprzedaję"} $symbol (${personas.getOrNull(persona)?.strategy ?: "bot"})"
+            }
+        }
         fun affords(id: Int): Boolean {
             val acct = engine.accounts[id] ?: return false
-            return if (side == "buy") acct.bal(LocalEngine.USD).available.toDouble() > usd * 1.05 else acct.bal(symbol).available >= qty
+            return if (side2 == "buy") acct.bal(LocalEngine.USD).available.toDouble() > usd * 1.05 else acct.bal(symbol).available >= qty2
         }
         // Bot z osobowością gra własnym kontem; tłum korzysta z dowolnego konta, które stać na zlecenie.
         val trader = if (persona >= 0) traders[persona].takeIf { affords(it) } ?: return
@@ -1545,14 +1577,23 @@ class OfflineMarket(
             (0 until traders.size).map { traders[(start + it) % traders.size] }.firstOrNull { affords(it) } ?: return
         }
         try {
-            val off = limitOffset
-            if (off != null) {
-                val price = px(BigDecimal.valueOf(if (side == "buy") last * (1.0 - off) else last * (1.0 + off)))
-                if (price.signum() > 0) engine.placeOrder(trader, symbol, side, "limit", qty, price)
+            val off = off2
+            val heldBefore = engine.accounts[trader]?.bal(symbol)?.let { it.available.add(it.locked).toDouble() } ?: 0.0
+            val res = if (off != null) {
+                val price = px(BigDecimal.valueOf(if (side2 == "buy") last * (1.0 - off) else last * (1.0 + off)))
+                if (price.signum() > 0) engine.placeOrder(trader, symbol, side2, "limit", qty2, price) else null
             } else {
-                engine.placeOrder(trader, symbol, side, "market", qty, null)
+                engine.placeOrder(trader, symbol, side2, "market", qty2, null)
             }
-            if (persona >= 0) rememberBotTrade(trader, symbol, side, usd)
+            if (persona >= 0) {
+                val filled = res?.filled?.toDouble() ?: 0.0
+                if (filled > 0) {
+                    val key = "$trader:$symbol"
+                    botCost[key] = BotBrain.updateCost(botCost[key] ?: last, heldBefore, side2, filled, res!!.avgPrice!!.toDouble())
+                    botLastDecision[trader] = why
+                }
+                rememberBotTrade(trader, symbol, side2, if (filled > 0) res!!.value.toDouble() else usd)
+            }
         } catch (_: EngineError) {
             // Brak płynności lub środków nie tworzy sztucznego obrotu.
         }

@@ -114,6 +114,19 @@ class LocalEngineTest {
         assertTrue((0 until overview.length()).all { overview.getJSONObject(it).has("reason") })
     }
 
+    @Test fun offlineBotsManagePositionsWithBrainAndKeepLedger() {
+        val market = OfflineMarket(29)
+        val before = market.economyTotal()
+        repeat(400) { market.step() }
+        val decisions = (0 until market.botOverview().length()).map { market.botOverview().getJSONObject(it).getString("last_decision") }
+        assertTrue("boty podejmują decyzje z powodem: $decisions", decisions.any { it.isNotBlank() })
+        market.engine.checkInvariants()
+        // Koszt pozycji przeżywa zapis gry.
+        val restored = OfflineMarket(restoredState = market.snapshot())
+        assertEquals(market.snapshot().getJSONObject("botCost").toString(), restored.snapshot().getJSONObject("botCost").toString())
+        assertTrue(market.economyTotal() > before.multiply(java.math.BigDecimal("0.5")))
+    }
+
     @Test fun legacyOfflineSaveAddsFourthBotWithoutResettingWallets() {
         val market = OfflineMarket(31)
         val snapshot = market.snapshot()

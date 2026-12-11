@@ -254,6 +254,10 @@ private fun BotCard(bot: JSONObject, onOpen: (String) -> Unit) {
             }
         }
         Text(bot.optString("reason"), color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+        // Ostatnia decyzja mózgu bota z powodem (realizacja zysku, stop-loss, limit pozycji…); stary serwer jej nie wysyła.
+        bot.optString("last_decision").takeIf { it.isNotBlank() && it != "null" }?.let {
+            Text("Ostatnio: $it", color = Tv.Gold, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        }
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(when (decision) { "KUPUJ" -> "Chce kupić"; "SPRZEDAJ" -> "Chce sprzedać"; else -> "Czeka" } + " " + bot.optString("symbol"),
                 color = tone, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
