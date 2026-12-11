@@ -142,15 +142,6 @@ if ($env:VE_WORKERS -and [int]$env:VE_WORKERS -gt 1) {
     Write-Host "  Procesy serwera  : $($env:VE_WORKERS) (VE_WORKERS)" -ForegroundColor Gray
 }
 
-# Status dla graczy w repozytorium vxgra (gdy zapisano token: server_status.bat → 5). „Włączony” ustawia się
-# w tle, gdy serwer odpowie; „Wyłączony” – po zamknięciu serwera Ctrl+C.
-$statusScript = Join-Path $PSScriptRoot "server_status.ps1"
-$statusOn = $tunnelProc -and (Test-Path (Join-Path $env:LOCALAPPDATA "VirtualExchange\github_status_token.txt"))
-if ($statusOn) {
-    Start-Process powershell -WindowStyle Hidden -ArgumentList "-ExecutionPolicy Bypass -File `"$statusScript`" -Set on -WaitForServer -Quiet"
-    Write-Host "  Status dla graczy: ustawiany automatycznie (vxgra)" -ForegroundColor Gray
-}
-
 # Serwer działa niezależnie od telefonu. Gdyby proces padł, uruchamiamy go ponownie (Ctrl+C kończy na dobre).
 try {
     while ($true) {
@@ -163,9 +154,5 @@ try {
 } finally {
     # Tunel bez serwera tylko pokazywałby graczom błąd 502 – kończymy go razem z serwerem.
     if ($tunnelProc -and -not $tunnelProc.HasExited) { Stop-Process -Id $tunnelProc.Id -Force -ErrorAction SilentlyContinue }
-    if ($statusOn) {
-        Write-Host "[VirtualExchange] Ustawiam status „Wyłączony” dla graczy..." -ForegroundColor Gray
-        & powershell -ExecutionPolicy Bypass -File $statusScript -Set off -Quiet
-    }
 }
 

@@ -1,13 +1,11 @@
-﻿# Status serwera dla graczy: pole "status" w servers.json i linijka „Aktualny status serwerów” w README
-# publicznego repozytorium vxgra. Aplikacja pokazuje go na ekranie głównym, gdy serwer nie odpowiada.
+﻿# Notka właściciela dla graczy w servers.json publicznego repozytorium vxgra: status serwera (on / off /
+# maintenance), notka przy serwerze i ogłoszenie dla wszystkich. Każda zmiana to jeden commit w vxgra, dlatego
+# używaj tego tylko do zapowiedzi (np. „wraca o 18:00”, godziny działania). To, czy serwer działa, aplikacja
+# i odznaka w README vxgra sprawdzają same na żywo – bez żadnych commitów.
 #
 #   server_status.bat                         menu
 #   server_status.ps1 -Setup                  zapisanie tokenu GitHub (raz)
 #   server_status.ps1 -Set on|off|maintenance [-Note "wraca o 18:00"] [-Notice "Serwer działa 16–23"]
-#
-# start_server.bat ustawia "on", gdy serwer wstanie, i "off" po zamknięciu (Ctrl+C) – jeśli token jest zapisany.
-# Zamknięcie okna krzyżykiem albo wyłączenie prądu nie zdąży ustawić "off"; aplikacja i tak sprawdza serwer
-# na żywo, więc gracz zobaczy „wyłączony”, tylko bez Twojej notki.
 #
 # Token: github.com → Settings → Developer settings → Fine-grained tokens → Generate new token,
 # Repository access: Only select repositories → vxgra, Permissions → Contents: Read and write.
@@ -66,15 +64,6 @@ function Set-Status([string]$value) {
     if ($null -ne $Notice) { $json | Add-Member -NotePropertyName notice -NotePropertyValue $Notice.Trim() -Force }
     $newText = ($json | ConvertTo-Json -Depth 6) + "`n"
     Put-RepoFile "servers.json" $newText $f.sha "Status serwera: $($Labels[$value])"
-    # README: linijka „Aktualny status serwerów: …”, jeśli jest.
-    try {
-        $r = Get-RepoFile "README.md"
-        $pattern = "(?m)^(Aktualny status serwer[^:\r\n]*:)[^\r\n]*"
-        if ($r.text -match $pattern) {
-            $updated = [Regex]::Replace($r.text, $pattern, { param($m) $m.Groups[1].Value + " " + $Labels[$value] })
-            if ($updated -ne $r.text) { Put-RepoFile "README.md" $updated $r.sha "Status serwera: $($Labels[$value])" }
-        }
-    } catch { Say "  README bez zmian: $($_.Exception.Message)" DarkGray }
     Say "Status serwera ustawiony: $($Labels[$value])" Green
 }
 
@@ -90,7 +79,7 @@ if ($Setup) {
 
 if ($Set) {
     if ($WaitForServer) {
-        # Wywołanie ze start_server: „włączony” dopiero, gdy serwer naprawdę odpowiada.
+        # „Włączony” dopiero, gdy serwer na tym komputerze naprawdę odpowiada.
         $ok = $false
         for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
             try { $ok = (Invoke-WebRequest "http://127.0.0.1:8000/health" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { Start-Sleep -Seconds 2 }
