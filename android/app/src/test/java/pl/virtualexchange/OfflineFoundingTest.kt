@@ -22,7 +22,8 @@ class OfflineFoundingTest {
         val total = m.economyTotal()
         val usd0 = m.engine.accounts.getValue(m.playerId).bal("USD").available
         val options = get(m, "founding/options")
-        assertEquals(4, options.getJSONArray("seats").length())
+        assertEquals(5, options.getJSONArray("countries").length())
+        assertEquals(4, options.getJSONArray("countries").getJSONObject(0).getJSONArray("seats").length())
         val body = JSONObject().put("name", "Krótka Sp").put("description", "IT").put("sector", "technology")
             .put("legal_form", "sp_zoo").put("capital", "8000").put("seat", "sse").put("premises", "hala").put("contract", "s24")
         val preview = post(m, "founding/preview", body)
@@ -63,6 +64,32 @@ class OfflineFoundingTest {
         assertTrue(company(restored, id).similar(company(m, id)))
     }
 
+    @Test fun foreignCountriesFollowTheirOwnLaw() {
+        val m = OfflineMarket(9)
+        m.devGrant(BigDecimal("100000"))
+        // Estonia: OÜ bez podatku od zatrzymanego zysku, 22% przy wypłacie; bez rejestru beneficjentów po starcie.
+        val ee = post(m, "companies/private", JSONObject().put("name", "Tallinn Data").put("sector", "technology")
+            .put("legal_form", "sp_zoo").put("capital", "9000").put("country", "ee")).getString("business_id")
+        // Niemcy: GmbH przez notariusza, Transparenzregister po wpisie.
+        val de = post(m, "companies/private", JSONObject().put("name", "Rhein Werk").put("sector", "industry")
+            .put("legal_form", "sp_zoo").put("capital", "12000").put("country", "de").put("premises", "hala")).getString("business_id")
+        assertTrue(err { post(m, "companies/private", JSONObject().put("name", "Rhein Werk").put("sector", "industry")
+            .put("legal_form", "sp_zoo").put("capital", "12000").put("country", "de").put("premises", "hala")) }.contains("rejestrze"))
+        m.devAdvance(30.0)
+        val e = company(m, ee)
+        assertEquals(e.toString(), "OPERATING", e.getString("stage"))
+        assertEquals("0.22", e.getString("withdraw_tax_rate"))
+        assertEquals("0", e.getString("tax_last"))
+        val g = company(m, de)
+        assertEquals("OPERATING", g.getString("stage"))
+        assertEquals("1.6", g.getString("wage_mult"))                        // niemieckie płace przy dużym mieście
+        assertTrue(g.getJSONArray("ipo_blockers").toString().contains("Transparenzregister"))
+        val before = m.engine.accounts.getValue(m.playerId).bal("USD").available
+        post(m, "companies/$ee/withdraw", JSONObject().put("amount", "1000"))
+        assertEquals(0, before.add(BigDecimal("780")).compareTo(m.engine.accounts.getValue(m.playerId).bal("USD").available))
+        m.engine.checkInvariants()
+    }
+
     @Test fun jdgHomeOfficeCapsStaffAndBotsHandleCrbr() {
         val m = OfflineMarket(5)
         m.devGrant(BigDecimal("20000"))
@@ -72,7 +99,8 @@ class OfflineFoundingTest {
         var c = company(m, id)
         assertEquals("OPERATING", c.getString("stage"))
         assertEquals("0.00", c.getString("rent_hour"))
-        assertEquals("0.35", c.getString("zus_hour"))
+        assertEquals("0.35", c.getString("insurance_hour"))
+        assertEquals("ZUS", c.getString("insurance_label"))
         post(m, "companies/$id/staff", JSONObject().put("action", "hire").put("count", 2))
         assertTrue(err { post(m, "companies/$id/staff", JSONObject().put("action", "hire").put("count", 1)) }.contains("mieści 3"))
         c = post(m, "companies/$id/premises", JSONObject().put("premises", "biuro"))

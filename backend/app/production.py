@@ -612,8 +612,9 @@ def list_companies(account_id: int) -> list:
 def _taken_names(db) -> set[str]:
     names = set()
     for r in db.execute("SELECT name,state FROM player_companies").fetchall():
-        if json.loads(r["state"]).get("stage") != "LIQUIDATED":
-            names.add(founding.normalize_name(r["name"] or ""))
+        st = json.loads(r["state"])
+        if st.get("stage") != "LIQUIDATED":
+            names.add(founding.register_key(st.get("country") or founding.DEFAULT_COUNTRY, r["name"] or ""))
     return names
 
 
@@ -1730,8 +1731,8 @@ def economy_hour() -> None:
             else:
                 delta = 0.04 if b["revenue"] >= b["expense"] else -0.04
             st["reputation"] = min(100.0, max(0.0, float(st.get("reputation", 50.0)) + delta))
-            # Czynsz i ZUS właściciela, potem księga podatkowa (podatek od przychodów i kosztów tej godziny).
-            for kind, amount in zip(("rent_paid_total", "zus_paid_total"), founding.fixed_hour(st)):
+            # Czynsz i stała składka właściciela, potem księga podatkowa (podatek od przychodów i kosztów tej godziny).
+            for kind, amount in zip(("rent_paid_total", "insurance_paid_total"), founding.fixed_hour(st)):
                 paid = min(amount, max(D("0"), _dec(st, "cash")))
                 if paid > 0:
                     _add(st, "cash", -paid)

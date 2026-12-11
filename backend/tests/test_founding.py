@@ -48,7 +48,10 @@ def _total_usd():
 def test_options_and_preview(client):
     _, h = _player(client, "Planista")
     o = client.get("/founding/options").json()
-    assert {s["id"] for s in o["seats"]} == set(founding.SEATS) and {t["id"] for t in o["tax_forms"]} == set(founding.TAX_FORMS)
+    assert [c["id"] for c in o["countries"]] == ["pl", "de", "uk", "us", "ee"]
+    pl = o["countries"][0]
+    assert {s["id"] for s in pl["seats"]} == {"metropolia", "miasto", "male_miasto", "sse"} and pl["seats"][0]["label"] == "Metropolia (Warszawa)"
+    assert {t["id"] for t in pl["tax_forms"]} == {"skala", "liniowy", "ryczalt", "cit"}
     p = client.post("/founding/preview", json=dict(name="Plan", description="krótki", sector="technology", legal_form="sp_zoo",
                                                    capital="6000", seat="sse", premises="hala", contract="s24"), headers=h).json()
     assert p["fees"] == "348.00" and p["hours"] == 7 and p["max_employees"] == 200       # 50 + 250 + 12 h czynszu hali w SSE (4 USD/h)
@@ -57,12 +60,15 @@ def test_options_and_preview(client):
 
 
 @pytest.mark.parametrize("kw,msg", [
-    (dict(seat="sse"), "tylko przemysł"),                               # usługi w SSE
+    (dict(seat="sse"), "tylko przemysł i technologia"),                 # usługi w SSE
+    (dict(country="atlantyda"), "kraj"),
+    (dict(country="de", seat="sse"), "siedziba"),                       # Niemcy nie mają SSE
     (dict(premises="dom", legal_form="sp_zoo", capital="6000"), "nie pasuje"),
     (dict(premises="hala"), "nie pasuje"),                              # usługi w hali
     (dict(tax_form="cit"), "opodatkowania"),                            # CIT dla JDG
     (dict(legal_form="sp_zoo", capital="6000", tax_form="ryczalt"), "opodatkowania"),
-    (dict(legal_form="sp_zoo", capital="6000", contract="kolega"), "umowę"),
+    (dict(legal_form="sp_zoo", capital="6000", contract="kolega"), "umowy"),
+    (dict(country="de", legal_form="sp_zoo", capital="6000"), "Minimalny"),   # GmbH: 10 000
     (dict(capital="1000"), "Minimalny"),
     (dict(name="!!!"), "litery"),
 ])
@@ -78,6 +84,7 @@ def test_name_must_be_unique_in_registry(client):
     _, h2 = _player(client, "Drugi")
     r = _found(client, h2, name="ZOLW")
     assert r.status_code == 400 and "rejestrze" in r.json()["detail"]
+    assert _found(client, h2, name="ZOLW", country="de").status_code == 200    # rejestry są krajowe
 
 
 def test_fees_paid_upfront_and_money_conserved(client):
@@ -112,7 +119,7 @@ def test_s24_short_description_gets_court_notice_then_amend(client):
     c = register(client, h, key)
     assert c["description"] == LONG
     crbr = next(s for s in c["obligations"] if s["id"] == "crbr")
-    assert crbr["status"] == "todo" and crbr["deadline"] == founding.CRBR_DEADLINE
+    assert crbr["status"] == "todo" and crbr["deadline"] == 48
 
 
 def test_late_crbr_costs_a_fine(client):
@@ -120,7 +127,7 @@ def test_late_crbr_costs_a_fine(client):
     key = _found(client, h, legal_form="sp_zoo", capital="6000").json()["business_id"]
     register(client, h, key)
     fines = []
-    for _ in range(founding.CRBR_DEADLINE + 2):
+    for _ in range(48 + 2):
         production.economy_hour()
         fines.append(_state(key)["fines_total"])
     assert fines[-1] == "500.00" and fines.count("500.00") >= 1
@@ -131,19 +138,19 @@ def test_late_crbr_costs_a_fine(client):
     assert not client.get(f"/companies/{key}/development", headers=h).json()["ipo_blockers"]
 
 
-def test_jdg_pays_rent_zus_and_tax(client):
+def test_jdg_pays_rent_insurance_and_tax(client):
     _, h = _player(client, "Jednoosobowy")
     key = _found(client, h, tax_form="ryczalt", premises="biuro").json()["business_id"]
     c = register(client, h, key)
-    assert c["zus_hour"] == "0.35" and c["rent_hour"] == "2.00"                      # ulga na start: tylko zdrowotna
-    _put(key, operating_hours=founding.ZUS_START_HOURS)
-    assert client.get(f"/companies/{key}/development", headers=h).json()["zus_hour"] == "0.90"
+    assert c["insurance_hour"] == "0.35" and c["rent_hour"] == "2.00" and c["insurance_label"] == "ZUS"   # ulga na start
+    _put(key, operating_hours=144)
+    assert client.get(f"/companies/{key}/development", headers=h).json()["insurance_hour"] == "0.90"
     before = _state(key)
     for _ in range(founding.TAX_PERIOD):
         production.economy_hour()
     st = _state(key)
     assert D(st["rent_paid_total"]) - D(before["rent_paid_total"]) == D("2") * founding.TAX_PERIOD
-    assert D(st["zus_paid_total"]) - D(before["zus_paid_total"]) == D("0.90") * founding.TAX_PERIOD
+    assert D(st["insurance_paid_total"]) - D(before["insurance_paid_total"]) == D("0.90") * founding.TAX_PERIOD
     assert D(st["tax"]["last_tax"]) > 0 and st["tax"]["period_hours"] == before["tax"]["period_hours"]
 
 
@@ -240,3 +247,62 @@ def test_legacy_company_gets_defaults(client):
     production.economy_hour()
     c = client.get(f"/companies/{key}/development", headers=h).json()
     assert c["premises"] == "hala" and c["tax_form"] == "liniowy" and c["obligations"] == [] and c["stage"] == "OPERATING"
+
+
+def test_countries_have_their_own_law(client):
+    """Ten sam biznes w różnych krajach: inne urzędy, koszty, podatki, składki i wypłaty."""
+    _, h = _player(client, "Globtroter", usd="200000")
+    pv = lambda **kw: client.post("/founding/preview", json=dict(name="Plan", description=LONG, sector="technology",
+                                                                  capital="20000", **kw), headers=h).json()
+    de = pv(country="de", legal_form="sp_zoo")
+    assert [s["id"] for s in de["steps"]] == ["notar", "bank", "hr", "gewerbe", "finanzamt", "lokal", "transparenz"]
+    assert de["fees"] == "713.60" and de["hours"] == 15                       # notariusz 500 + HR 150 + Gewerbe 30 + kaucja 33,60
+    uk = pv(country="uk", legal_form="sp_zoo")
+    assert uk["fees"] == "88.40" and uk["hours"] == 3 and not any("beneficjenta" in w or "Po rejestracji" in w for w in uk["warnings"])
+    us = pv(country="us", legal_form="jdg", tax_form="us_income")
+    assert us["insurance_label"] == "Self-employment tax" and any("15,3%" in w for w in us["warnings"])
+    ee = pv(country="ee", legal_form="sp_zoo")
+    assert any("22%" in w for w in ee["warnings"]) and ee["dividend_label"] == "wypłata z podatkiem 22%"
+    assert pv(country="de", legal_form="jdg")["insurance_hour"] == "0.75"
+    assert pv(country="de", legal_form="jdg")["wage_mult"] == "1.6"
+    # Estońska OÜ: zysk w spółce bez podatku, przy wypłacie 22%.
+    key = client.post("/companies/private", json=dict(name="Tallinn Soft", description=LONG, sector="technology",
+                                                       legal_form="sp_zoo", capital="20000", country="ee"), headers=h).json()["business_id"]
+    c = register(client, h, key)
+    assert c["country_label"] == "Estonia" and c["seat_label"] == "Duże miasto (Tartu)" and c["obligations"][-1]["id"] == "lokal"
+    for _ in range(founding.TAX_PERIOD):
+        production.economy_hour()
+    c = client.get(f"/companies/{key}/development", headers=h).json()
+    assert c["tax_last"] == "0" and c["tax_label"] == "Podatek od wypłaconego zysku" and c["withdraw_tax_rate"] == "0.22"
+
+
+def test_profit_insurance_and_progressive_brackets():
+    uk = dict(country="uk", sector="services", seat="miasto", tax_form="income_tax", legal_form="jdg", reputation=50.0, tax=founding._tax0())
+    t = dict(founding._tax0(), period_revenue="10000", period_expense="0")
+    assert founding._period_tax(uk, t) == D("800.00")                        # 6000 wolne, 4000 × 20%
+    t = dict(founding._tax0(), period_revenue="10000", period_expense="0")
+    assert founding._period_insurance(uk, t) == D("240.00") and t["year_ins_profit"] == "10000.00"   # 4000 × 6%
+    t2 = dict(t, period_revenue="20000")                                     # rok: 10 000 → 30 000
+    assert founding._period_insurance(uk, t2) == D("960.00")                 # 14000 × 6% + 6000 × 2%
+    us = dict(uk, country="us", tax_form="us_income")
+    assert founding._period_insurance(us, dict(founding._tax0(), period_revenue="1000")) == D("153.00")
+    ee = dict(uk, country="ee", tax_form="ettevotluskonto")
+    assert founding._period_insurance(ee, dict(founding._tax0(), period_revenue="1000")) == 0   # konto przedsiębiorcy bez sotsiaalmaks
+    assert founding._period_tax(ee, dict(founding._tax0(), period_revenue="1000", period_expense="5000")) == D("200.00")
+    spz = dict(uk, legal_form="sp_zoo", tax_form="corporation_tax")
+    assert founding._period_insurance(spz, dict(founding._tax0(), period_revenue="1000")) == 0
+    assert founding._period_tax(spz, dict(founding._tax0(), period_revenue="30000")) == D("6060.00")  # 24000×19% + 6000×25%
+    # Rozliczenie: podatek i składka od zysku razem w zaległości, gdy brak gotówki.
+    st = dict(uk, tax=founding._tax0())
+    for _ in range(founding.TAX_PERIOD):
+        founding.tax_hour(st, D("500"), D("0"), D("0"))
+    assert st["tax"]["last_tax"] == "1200.00" and st["tax"]["last_insurance"] == "360.00" and st["tax"]["debt"] == "1560.00"
+
+
+def test_offline_game_uses_same_country_data():
+    """Gra offline ma wbudowaną kopię countries.json – musi być aktualna (python tools/gen_founding_data.py)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    tool = Path(__file__).resolve().parents[2] / "tools" / "gen_founding_data.py"
+    assert subprocess.run([sys.executable, str(tool), "--check"]).returncode == 0

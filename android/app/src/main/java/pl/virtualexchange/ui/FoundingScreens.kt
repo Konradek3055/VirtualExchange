@@ -37,6 +37,10 @@ private fun JSONArray?.strings(): List<String> = this?.let { a -> (0 until a.len
 
 private fun money(s: String): String = fmtUsd(s.toDoubleOrNull() ?: 0.0)
 
+/** 0.26375 → „26,375%”, 0.19 → „19%”. */
+private fun pctLabel(rate: Double): String =
+    java.math.BigDecimal(rate * 100).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().replace('.', ',') + "%"
+
 /** Karta wyboru: tytuł, opis skutków, dodatkowe liczby; wyszarzona, gdy wybór nie pasuje. */
 @Composable
 private fun ChoiceCard(title: String, note: String, selected: Boolean, enabled: Boolean, extra: String = "", onClick: () -> Unit) {
@@ -77,6 +81,7 @@ fun rememberFoundingOptions(): JSONObject? {
 @Composable
 fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, limitReached: Boolean, onCreated: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
+    var countryId by remember { mutableStateOf("pl") }
     var form by remember { mutableStateOf("jdg") }
     var sector by remember { mutableStateOf("services") }
     var seat by remember { mutableStateOf("miasto") }
@@ -94,33 +99,46 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
         Text("Wczytywanie opcji zakładania firmy…", color = Tv.Muted, fontSize = 12.sp)
         return
     }
-    val forms = options.optJSONArray("forms").objects()
-    val seats = options.optJSONArray("seats").objects()
+    val countries = options.optJSONArray("countries").objects()
+    val country = countries.firstOrNull { it.optString("id") == countryId } ?: countries.firstOrNull() ?: return
+    val forms = country.optJSONArray("forms").objects()
+    val seats = country.optJSONArray("seats").objects()
     val premisesList = options.optJSONArray("premises").objects()
-    val taxes = options.optJSONArray("tax_forms").objects()
-    val contracts = options.optJSONArray("contracts").objects()
+    val taxes = country.optJSONArray("tax_forms").objects()
+    val contracts = country.optJSONArray("contracts").objects()
     fun seatOk(o: JSONObject) = sector in o.optJSONArray("sectors").strings()
     fun premisesOk(o: JSONObject) = form in o.optJSONArray("forms").strings() && sector in o.optJSONArray("sectors").strings()
     fun taxOk(o: JSONObject) = form in o.optJSONArray("forms").strings()
-    // Po zmianie formy lub branży poprzednie wybory mogą przestać pasować – wracamy do pierwszego dozwolonego.
-    LaunchedEffect(form, sector) {
+    // Po zmianie kraju, formy lub branży poprzednie wybory mogą przestać pasować – wracamy do pierwszego dozwolonego.
+    LaunchedEffect(countryId, form, sector) {
         if (seats.firstOrNull { it.optString("id") == seat }?.let(::seatOk) != true) seat = "miasto"
         if (premisesList.firstOrNull { it.optString("id") == premises }?.let(::premisesOk) != true)
             premises = premisesList.firstOrNull(::premisesOk)?.optString("id") ?: "biuro"
         if (taxes.firstOrNull { it.optString("id") == tax }?.let(::taxOk) != true)
-            tax = if (form == "jdg") "liniowy" else "cit"
+            tax = forms.firstOrNull { it.optString("id") == form }?.optString("tax") ?: tax
+        if (contracts.none { it.optString("id") == contract }) contract = contracts.firstOrNull()?.optString("id") ?: ""
     }
     val minCapital = forms.firstOrNull { it.optString("id") == form }?.optString("min_capital") ?: "0"
-    fun body() = JSONObject().put("name", name.trim()).put("description", description.trim()).put("sector", sector)
+    fun body() = JSONObject().put("country", countryId).put("name", name.trim()).put("description", description.trim()).put("sector", sector)
         .put("legal_form", form).put("seat", seat).put("premises", premises).put("tax_form", tax)
-        .put("contract", if (form == "sp_zoo") contract else "").put("capital", capital.trim().ifEmpty { minCapital })
+        .put("contract", if (form == "sp_zoo" && contracts.isNotEmpty()) contract else "").put("capital", capital.trim().ifEmpty { minCapital })
+    val courtChecks = form == "sp_zoo" && contract == "s24" && contracts.any { it.optString("id") == "s24" }
     val seatRent = seats.firstOrNull { it.optString("id") == seat }?.optString("rent")?.toDoubleOrNull() ?: 1.0
 
-    val titles = listOf("Forma", "Miejsce", "Podatki", "Dane", "Podsumowanie")
+    val titles = listOf("Kraj", "Forma", "Miejsce", "Podatki", "Dane", "Podsumowanie")
     TvTabs(titles.mapIndexed { i, t -> "${i + 1}. $t" }, step, { step = it })
     when (step) {
         0 -> {
-            StepTitle("Forma prawna", "Od niej zależą podatki, ZUS, formalności i możliwość wejścia na giełdę.")
+            StepTitle("Kraj rejestracji", "Prawo kraju decyduje o urzędach, podatkach, składkach właściciela i kosztach. Uproszczone, stan na 2026.")
+            countries.forEach { c ->
+                ChoiceCard("${c.optString("flag")} ${c.optString("label")}", c.optString("note"), countryId == c.optString("id"), true,
+                    "płace ×${c.optString("wage")} · czynsz ×${c.optString("rent")} · klienci ×${c.optString("demand")}") {
+                    countryId = c.optString("id")
+                }
+            }
+        }
+        1 -> {
+            StepTitle("Forma prawna", "Od niej zależą podatki, składki właściciela, formalności i możliwość wejścia na giełdę.")
             forms.forEach { f ->
                 ChoiceCard(f.optString("label"), f.optString("note"), form == f.optString("id"), true,
                     "Minimalny kapitał: ${money(f.optString("min_capital"))} USD") { form = f.optString("id") }
@@ -135,8 +153,8 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
                 }
             }
         }
-        1 -> {
-            StepTitle("Siedziba", "Wpływa na płace, czynsz i liczbę klientów.")
+        2 -> {
+            StepTitle("Siedziba", "Wpływa na płace, czynsz i liczbę klientów (razem z poziomem kosztów kraju).")
             seats.forEach { s ->
                 ChoiceCard(s.optString("label"), s.optString("note"), seat == s.optString("id"), seatOk(s),
                     "płace ×${s.optString("wage")} · czynsz ×${s.optString("rent")} · klienci ×${s.optString("demand")}") {
@@ -145,33 +163,41 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
             }
             StepTitle("Lokal", "Czynsz płacisz co godzinę gry; lokal ogranicza liczbę pracowników.")
             premisesList.forEach { p ->
-                val rent = (p.optString("rent").toDoubleOrNull() ?: 0.0) * seatRent
+                val rent = (p.optString("rent").toDoubleOrNull() ?: 0.0) * seatRent * (country.optString("rent").toDoubleOrNull() ?: 1.0)
                 ChoiceCard(p.optString("label"), p.optString("note"), premises == p.optString("id"), premisesOk(p),
                     "czynsz ${fmtUsd(rent)} USD/h · do ${p.optInt("max_employees")} osób") { premises = p.optString("id") }
             }
         }
-        2 -> {
+        3 -> {
             StepTitle("Forma opodatkowania", "Podatek rozliczany co 24 h gry. Zmiana możliwa tylko na początku roku podatkowego.")
             taxes.filter(::taxOk).forEach { t ->
                 ChoiceCard(t.optString("label"), t.optString("note"), tax == t.optString("id"), true) { tax = t.optString("id") }
             }
-            if (form == "sp_zoo") {
-                StepTitle("Umowa spółki", "Opłaty za umowę i wpis do KRS oraz czas rejestracji.")
+            if (form == "jdg") country.optJSONObject("insurance")?.let { ins ->
+                StepTitle("Składki właściciela: ${ins.optString("label")}", ins.optString("note"))
+            }
+            if (form == "sp_zoo") country.optJSONObject("ubo")?.let { u ->
+                StepTitle("Rejestr beneficjentów: ${u.optString("register")}",
+                    "Po rejestracji masz ${u.optInt("deadline")} h gry na zgłoszenie, inaczej kara ${money(u.optString("fine"))} USD.")
+            }
+            if (form == "sp_zoo") StepTitle("Wypłata zysku", country.optString("dividend_label"))
+            if (form == "sp_zoo" && contracts.isNotEmpty()) {
+                StepTitle("Umowa spółki", "Opłaty za umowę i wpis do rejestru oraz czas rejestracji.")
                 contracts.forEach { c ->
                     ChoiceCard(c.optString("label"), c.optString("note"), contract == c.optString("id"), true,
                         "${money(c.optString("fee"))} USD · ${c.optInt("hours")} h gry") { contract = c.optString("id") }
                 }
             }
         }
-        3 -> {
+        4 -> {
             StepTitle("Dane do rejestru")
             TvInput("Nazwa firmy", name, { name = it.take(60) }, placeholder = "np. Nova Robotics")
             Spacer(Modifier.height(8.dp))
             TvInput("Przedmiot działalności (opis)", description, { description = it.take(500) },
                 placeholder = "Czym dokładnie zajmie się firma?")
             Text("${description.trim().length}/500 znaków" +
-                if (form == "sp_zoo" && contract == "s24") " · sąd przy S24 wymaga co najmniej 40" else "",
-                color = if (form == "sp_zoo" && contract == "s24" && description.trim().length < 40) Tv.Gold else Tv.Muted,
+                if (courtChecks) " · sąd wymaga co najmniej 40" else "",
+                color = if (courtChecks && description.trim().length < 40) Tv.Gold else Tv.Muted,
                 fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp))
             Spacer(Modifier.height(8.dp))
             TvInput("Kapitał startowy (USD)", capital,
@@ -186,7 +212,7 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
                 try { preview = Api.post("founding/preview", body()) }
                 catch (e: Exception) { previewError = e.message ?: "Nie udało się policzyć kosztów" }
             }
-            StepTitle("Podsumowanie wniosku")
+            StepTitle("Podsumowanie wniosku: ${country.optString("flag")} ${country.optString("label")}")
             if (previewError.isNotEmpty()) Text(previewError, color = Tv.Down, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             preview?.let { p ->
                 TvKv("Opłaty urzędowe", "${money(p.optString("fees"))} USD")
@@ -194,7 +220,14 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
                 TvKv("Razem z Twojego konta", "${money(p.optString("total"))} USD", Tv.Gold)
                 TvKv("Rejestracja", "ok. ${p.optInt("hours")} h gry")
                 TvKv("Czynsz", "${money(p.optString("rent_hour"))} USD/h")
-                if (form == "jdg") TvKv("ZUS właściciela", "${money(p.optString("zus_hour"))} USD/h na start, potem do ${money(p.optString("zus_hour_full"))}")
+                if (form == "jdg") {
+                    val now = p.optString("insurance_hour").toDoubleOrNull() ?: 0.0
+                    val full = p.optString("insurance_hour_full").toDoubleOrNull() ?: 0.0
+                    TvKv(p.optString("insurance_label"),
+                        if (full > 0) (if (full > now) "${fmtUsd(now)} USD/h na start, potem do ${fmtUsd(full)}" else "${fmtUsd(now)} USD/h")
+                        else "od zysku przy rozliczeniu")
+                }
+                TvKv("Wypłata dla właściciela", p.optString("dividend_label"))
                 TvKv("Płace / klienci", "×${p.optString("wage_mult")} / ×${p.optString("demand_mult")}")
                 TvKv("Maks. pracowników", p.optInt("max_employees").toString())
                 TvKv("Podatek", p.optString("tax_label"))
@@ -237,7 +270,7 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (step > 0) OutlinedButton(onClick = { step-- }, modifier = Modifier.weight(1f)) { Text("Wstecz", fontSize = 12.sp) }
         if (step < titles.size - 1) Button(onClick = { step++ }, modifier = Modifier.weight(1f),
-            enabled = step != 3 || name.trim().length in 3..60,
+            enabled = step != 4 || name.trim().length in 3..60,
             colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold)) {
             Text("Dalej", color = Color(0xFF181A20), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -266,7 +299,7 @@ fun FormalitiesCard(state: JSONObject, options: JSONObject?, busy: Boolean, onAc
     val obligations = state.optJSONArray("obligations").objects()
     TvCard {
         Text("Formalności i finanse firmy", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Text("${state.optString("seat_label")} · ${state.optString("premises_label")}" +
+        Text("${state.optString("country_flag")} ${state.optString("country_label")} · ${state.optString("seat_label")} · ${state.optString("premises_label")}" +
             state.optString("contract_label").let { if (it.isNotEmpty()) " · $it" else "" },
             color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
         if (obligations.isNotEmpty()) {
@@ -308,7 +341,12 @@ fun FormalitiesCard(state: JSONObject, options: JSONObject?, busy: Boolean, onAc
         if ((state.optString("tax_loss_carry").toDoubleOrNull() ?: 0.0) > 0)
             TvKv("Strata do odliczenia", "${money(state.optString("tax_loss_carry"))} USD")
         if (debt > 0) TvKv("Zaległy podatek (blokuje wypłaty i IPO)", "${fmtUsd(debt)} USD", Tv.Down)
-        TvKv("Czynsz + ZUS", "${money(state.optString("rent_hour"))} + ${money(state.optString("zus_hour"))} USD/h")
+        val insLabel = state.optString("insurance_label")
+        if (insLabel.isNotEmpty() && (state.optString("insurance_hour").toDoubleOrNull() ?: 0.0) > 0)
+            TvKv("Czynsz + $insLabel", "${money(state.optString("rent_hour"))} + ${money(state.optString("insurance_hour"))} USD/h")
+        else TvKv("Czynsz", "${money(state.optString("rent_hour"))} USD/h")
+        if ((state.optString("tax_last_insurance").toDoubleOrNull() ?: 0.0) > 0)
+            TvKv("Ostatnio $insLabel od zysku", "${money(state.optString("tax_last_insurance"))} USD")
         TvKv("Pracownicy / limit lokalu", "${state.optInt("employees")} / ${state.optInt("max_employees")}")
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { showPremises = !showPremises }, modifier = Modifier.weight(1f)) { Text("Zmień lokal", fontSize = 11.sp) }
@@ -336,8 +374,8 @@ fun FormalitiesCard(state: JSONObject, options: JSONObject?, busy: Boolean, onAc
             }
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Tv.Line)
         val rate = state.optString("withdraw_tax_rate").toDoubleOrNull() ?: 0.0
-        Text(if (rate > 0) "Dywidenda dla właściciela (podatek ${(rate * 100).toInt()}% potrąca urząd)"
-            else "Wypłata dla właściciela (JDG – bez dodatkowego podatku)", color = Color.White, fontSize = 12.sp)
+        Text(if (rate > 0) "Wypłata dla właściciela (podatek ${pctLabel(rate)} potrąca urząd)"
+            else "Wypłata dla właściciela (działalność jednoosobowa – bez dodatkowego podatku)", color = Color.White, fontSize = 12.sp)
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TvInput("", withdraw, { withdraw = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.replace(',', '.') },

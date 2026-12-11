@@ -429,8 +429,8 @@ class OfflineMarket(
     private fun privateBusinessPayload(id: String, state: JSONObject): JSONObject {
         Founding.ensure(state)
         val (revenue, baseCosts) = companyHourlyRates(state)
-        val (rentH, zusH) = Founding.fixedHour(state)
-        val costs = baseCosts.add(rentH).add(zusH)
+        val (rentH, insH) = Founding.fixedHour(state)
+        val costs = baseCosts.add(rentH).add(insH)
         val stage = state.optString("stage", "REGISTERING")
         val office = state.optInt("office_level")
         val research = state.optInt("research_level")
@@ -482,7 +482,7 @@ class OfflineMarket(
     @Synchronized
     private fun takenCompanyNames(): Set<String> = privateBusinesses.values
         .filter { it.optString("stage") != "LIQUIDATED" }
-        .map { Founding.normalizeName(it.optString("name")) }.toSet()
+        .map { Founding.registerKey(it.optString("country").ifEmpty { Founding.DEFAULT_COUNTRY }, it.optString("name")) }.toSet()
 
     @Synchronized
     fun foundingPreview(body: JSONObject): JSONObject = try {
@@ -910,8 +910,8 @@ class OfflineMarket(
             if (state !in live || state.optString("stage") !in listOf("OPERATING", "IPO_REVIEW", "PUBLIC")) continue
             val revenue = stateDecimal(state, "revenue_total").subtract(start.first)
             var expense = stateDecimal(state, "expense_total").subtract(start.second)
-            val (rentH, zusH) = Founding.fixedHour(state)
-            for ((kind, amount) in listOf("rent_paid_total" to rentH, "zus_paid_total" to zusH)) {
+            val (rentH, insH) = Founding.fixedHour(state)
+            for ((kind, amount) in listOf("rent_paid_total" to rentH, "insurance_paid_total" to insH)) {
                 val paid = amount.min(stateDecimal(state, "cash").max(BigDecimal.ZERO))
                 if (paid.signum() <= 0) continue
                 state.put("cash", stateDecimal(state, "cash").subtract(paid).toPlainString())

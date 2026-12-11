@@ -8,7 +8,7 @@ import org.junit.Test
 import pl.virtualexchange.local.Founding
 import java.math.BigDecimal
 
-/** Zakładanie firmy offline = serwer: wnioski, podglądy, 5 firm × 330 h gry z decyzjami (tools/founding_expected.py). */
+/** Zakładanie firmy offline = serwer: wnioski, podglądy, 11 firm z 5 krajów × 330 h gry z decyzjami (tools/founding_expected.py). */
 class FoundingTest {
     private val exp = JSONObject(javaClass.classLoader!!.getResource("founding_expected.json")!!.readText())
     private val taken = exp.getJSONArray("taken").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
@@ -47,7 +47,7 @@ class FoundingTest {
         val z = exp.getJSONArray("zus")
         for (i in 0 until z.length()) {
             val r = z.getJSONArray(i)
-            assertEquals("zus $r", r.getString(2), Founding.zusHour(r.getString(0), r.getInt(1)).toPlainString())
+            assertEquals("składka $r", r.getString(3), Founding.insuranceHour(r.getString(0), r.getString(1), r.getInt(2)).toPlainString())
         }
     }
 
@@ -72,6 +72,7 @@ class FoundingTest {
             val out = sim.getJSONObject("out")
             val ops = sim.getJSONObject("ops")
             val st = JSONObject().put("name", app.name).put("description", app.description).put("sector", app.sector)
+                .put("country", app.country)
                 .put("legal_form", app.legalForm).put("stage", "REGISTERING").put("employees", if (i == 3) 5 else 1)
                 .put("reputation", 50.0).put("operating_hours", 0).put("cash", "1000")
             val init = Founding.init(app)
