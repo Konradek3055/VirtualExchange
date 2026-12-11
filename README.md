@@ -116,6 +116,26 @@ adres i włącza tryb serwera publicznego (`VE_ENV=production`, `VE_PROXY=cloudf
 `https://<adres>/`. Stan: `cloudflare_tunnel.ps1 -Mode status`, wyłączenie: `cloudflare_tunnel.ps1 -Mode off`.
 Komputer z serwerem musi być włączony; logi tunelu: `backend\logs\cloudflared.log`.
 
+### Lista serwerów – aplikacja łączy się sama
+
+W trybie online aplikacja nie wymaga wpisywania adresu. Czyta listę [`public/servers.json`](public/servers.json)
+z tego repozytorium (najpierw gałąź `main`, potem `beta`; kopia jedzie też w APK) i łączy się z pierwszym
+serwerem, który odpowiada. Gdy serwer zmieni adres, wystarczy poprawić plik na GitHubie – telefony graczy
+przełączą się same przy następnym starcie albo po pierwszym błędzie połączenia, bez nowego APK.
+
+```json
+{ "format": 1, "servers": [ { "name": "Serwer główny", "url": "https://gra.twojadomena.dpdns.org/" } ] }
+```
+
+- Tylko adresy `https://` – lista prowadzi do serwerów w internecie.
+- Kilka wpisów = serwery zapasowe; gracz może też wybrać konkretny serwer w Ustawieniach.
+- Klucz konta jest przypięty do serwera (stały `server_id` z `/health`), więc nie trafi do innego serwera,
+  nawet gdyby ktoś podmienił adres na liście.
+- Własny adres (np. serwer w sieci domowej `192.168.1.20:8000`) wpisuje się w Ustawienia → Zaawansowane.
+
+Stały adres za darmo: domena z [DigitalPlat FreeDomain](https://domain.digitalplat.org/) (np. `*.dpdns.org`)
+dodana do darmowego konta Cloudflare i tryb „stały adres” w `cloudflare_tunnel.bat`.
+
 ### Kopie zapasowe
 
 Serwer sam robi kopię bazy co 6 h i trzyma 14 ostatnich (3,5 dnia) – domyślnie w folderze `backups` obok skryptu.

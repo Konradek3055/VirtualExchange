@@ -8,6 +8,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -22,6 +25,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class ApiError(raw: String, val code: Int) : Exception(friendly(raw))
@@ -38,8 +42,10 @@ private fun friendly(raw: String): String = try {
 }
 
 object Api {
-    // Emulator: 10.0.2.2 = komputer z backendem. Na telefonie zmień w zakładce Więcej -> Konto i serwer.
+    // Domyślnie adres z listy serwerów (public/servers.json); własny adres: Więcej → Zaawansowane.
+    // 10.0.2.2 = komputer z backendem widziany z emulatora (zostaje, gdy lista jest pusta).
     var baseUrl = "http://10.0.2.2:8000/"
+        private set
     var apiKey = "demo-token"
 
     /** true = tryb offline: lokalny silnik + boty na telefonie, bez serwera (domyślnie). */
@@ -65,7 +71,10 @@ object Api {
         appContext = context.applicationContext
         val p = context.getSharedPreferences("virtualexchange", Context.MODE_PRIVATE)
         prefs = p
-        baseUrl = p.getString("baseUrl", baseUrl) ?: baseUrl
+        // Dotychczasowi gracze z zapisanym adresem zostają przy nim (tryb ręczny); nowe instalacje łączą się same.
+        if (!p.contains("serverMode")) p.edit().putString("serverMode", if (p.contains("baseUrl")) "manual" else "auto").apply()
+        baseUrl = if (manualServer) p.getString("baseUrl", baseUrl) ?: baseUrl
+            else p.getString("autoUrl", null) ?: serverList().firstOrNull()?.url ?: baseUrl
         val enc = p.getString("apiKeyEnc", null)
         val decrypted = enc?.let { KeyVault.decrypt(it) }
         if (enc != null && decrypted == null) {
@@ -235,18 +244,209 @@ object Api {
         if (offline && !offlinePersistenceBlocked) persistOffline(localMarket())
     }
 
+    /**
+     * Zapis klucza konta (i adresu, gdy serwer jest wpisany ręcznie). W trybie automatycznym adres wybiera
+     * [ensureServer], więc [url] jest wtedy pomijany.
+     */
     fun save(url: String, key: String) {
         if (key.isNotBlank()) sessionLost = false
-        var u = url.trim()
-        if (!u.startsWith("http")) u = "http://$u"
-        if (!u.endsWith("/")) u += "/"
-        val changed = baseUrl != u || apiKey != key.trim()
-        if (baseUrl != u) v2Unsupported = false
+        var u = if (manualServer) normalizeManual(url) else baseUrl
+        if (u.isEmpty()) u = baseUrl
+        val urlChanged = baseUrl != u
+        val keyChanged = apiKey != key.trim()
+        if (urlChanged) {
+            v2Unsupported = false
+            lastProbeOk = false
+            currentServerId = ""
+        }
         baseUrl = u
         apiKey = key.trim()
-        prefs?.edit()?.putString("baseUrl", baseUrl)?.apply()
+        val e = prefs?.edit()
+        if (manualServer) e?.putString("baseUrl", baseUrl)
+        // Nowy klucz należy do serwera, z którym właśnie rozmawiamy (pusty = nieznany, przypnie go pierwsze sprawdzenie).
+        if (keyChanged) e?.putString("keyServerId", currentServerId)
+        e?.apply()
         storeKey()
-        if (changed && socket != null) reconnectNow()
+        if ((urlChanged || keyChanged) && socket != null) reconnectNow()
+    }
+
+    private fun normalizeManual(url: String): String {
+        var u = url.trim()
+        if (u.isEmpty()) return ""
+        if (!u.startsWith("http")) u = "http://$u"
+        if (!u.endsWith("/")) u += "/"
+        return u
+    }
+
+    // ---------------------------------------------------------------- wybór serwera online
+
+    /** Stan łączenia z serwerem online (Ustawienia pokazują go graczowi). */
+    data class ServerState(val phase: Phase = Phase.IDLE, val name: String = "", val url: String = "", val detail: String = "") {
+        enum class Phase { IDLE, SEARCHING, CONNECTED, NO_SERVERS, UNREACHABLE }
+    }
+
+    val serverState = MutableStateFlow(ServerState())
+
+    /** true = adres wpisany ręcznie (Zaawansowane); false = aplikacja sama wybiera serwer z listy. */
+    val manualServer: Boolean get() = prefs?.getString("serverMode", "auto") == "manual"
+
+    /** Serwer wybrany przez gracza z listy (null = pierwszy działający). */
+    val preferredServer: String? get() = prefs?.getString("preferredServer", null)
+
+    /** Identyfikator serwera, z którym rozmawiamy (z /health); pusty = jeszcze nie sprawdzony albo stara wersja serwera. */
+    @Volatile var currentServerId = ""
+        private set
+
+    private val serverMutex = Mutex()
+    @Volatile private var lastProbeAt = 0L
+    @Volatile private var lastProbeOk = false
+    @Volatile private var networkFailedAt = 0L
+    private val probeClient by lazy {
+        client.newBuilder().pingInterval(0, TimeUnit.SECONDS).connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
+    }
+
+    /** Lista serwerów: ostatnio pobrana z GitHuba, a bez niej kopia z APK. */
+    fun serverList(): List<ServerEntry> {
+        prefs?.getString("serverDirectory", null)?.let { ServerDirectory.parse(it) }?.let { return it }
+        return try {
+            appContext?.assets?.open("servers.json")?.bufferedReader()?.use { it.readText() }?.let { ServerDirectory.parse(it) }
+        } catch (_: Exception) { null } ?: emptyList()
+    }
+
+    /** Pobiera aktualną listę z repozytorium. Pierwsza niepusta wygrywa (main, potem beta). */
+    suspend fun refreshServerList(): Boolean = withContext(Dispatchers.IO) {
+        var fallback: String? = null
+        for (u in ServerDirectory.REMOTE) {
+            val text = fetchSmall(u, ServerDirectory.MAX_BYTES) ?: continue
+            val list = ServerDirectory.parse(text) ?: continue
+            if (list.isEmpty()) { if (fallback == null) fallback = text; continue }
+            fallback = text
+            break
+        }
+        val text = fallback ?: return@withContext false
+        prefs?.edit()?.putString("serverDirectory", text)?.putLong("serverDirectoryAt", System.currentTimeMillis())?.apply()
+        true
+    }
+
+    /** GET bez logowania, z limitem rozmiaru odpowiedzi (lista i /health są małe – większa odpowiedź to nie nasz serwer). */
+    private fun fetchSmall(url: String, maxBytes: Int): String? = try {
+        probeClient.newCall(Request.Builder().url(url).header("Cache-Control", "no-cache").build()).execute().use { r ->
+            val body = r.body
+            if (!r.isSuccessful || body == null || body.contentLength() > maxBytes) null
+            else {
+                val src = body.source()
+                if (src.request(maxBytes + 1L)) null else src.buffer.readUtf8()
+            }
+        }
+    } catch (_: Exception) { null }
+
+    /** Czy pod adresem działa serwer gry; zwraca jego identyfikator ("" u starszych serwerów) albo null. */
+    private suspend fun probe(url: String): String? = withContext(Dispatchers.IO) {
+        val text = fetchSmall(url + "health", 16 * 1024) ?: return@withContext null
+        try {
+            val o = JSONObject(text)
+            if (o.optBoolean("ok")) o.optString("server_id").take(64) else null
+        } catch (_: Exception) { null }
+    }
+
+    /**
+     * Klucz konta jest przypięty do serwera. Gdy pod adresem odpowiada inny serwer, klucz poprzedniego zostaje
+     * zaszyfrowany na telefonie (na wypadek powrotu), a do tego idzie tylko jego własny klucz – obcy serwer
+     * nigdy nie dostaje klucza z innego.
+     */
+    private fun adoptServer(serverId: String) {
+        currentServerId = serverId
+        if (serverId.isBlank()) return     // starszy serwer bez identyfikatora – nie ma czego sprawdzić
+        val p = prefs ?: return
+        val owner = p.getString("keyServerId", "") ?: ""
+        if (owner == serverId) return
+        if (owner.isBlank()) {             // pierwsze sprawdzenie po aktualizacji albo po wpisaniu klucza ręcznie
+            p.edit().putString("keyServerId", serverId).apply()
+            return
+        }
+        val e = p.edit()
+        p.getString("apiKeyEnc", null)?.let { e.putString("apiKeyEnc@$owner", it) }
+        val stored = p.getString("apiKeyEnc@$serverId", null)
+        e.remove("apiKeyEnc@$serverId").putString("keyServerId", serverId).apply()
+        apiKey = stored?.let { KeyVault.decrypt(it) } ?: ""
+        storeKey()
+        rememberRole("player")
+    }
+
+    /**
+     * Ustala serwer online: w trybie automatycznym pierwszy działający z listy (wybrany przez gracza, ostatnio
+     * działający, potem reszta), w ręcznym sprawdza wpisany adres. [force] = także pobierz świeżą listę.
+     */
+    suspend fun ensureServer(force: Boolean = false): Boolean {
+        if (offline) return true
+        return serverMutex.withLock {
+            val now = System.currentTimeMillis()
+            if (!force && lastProbeOk && now - lastProbeAt < 5 * 60_000 && networkFailedAt <= lastProbeAt) return@withLock true
+            val oldUrl = baseUrl
+            val oldKey = apiKey
+            val ok = if (manualServer) {
+                serverState.value = ServerState(ServerState.Phase.SEARCHING, "Własny adres", baseUrl)
+                val id = probe(baseUrl)
+                if (id != null) {
+                    adoptServer(id)
+                    serverState.value = ServerState(ServerState.Phase.CONNECTED, "Własny adres", baseUrl)
+                } else serverState.value = ServerState(ServerState.Phase.UNREACHABLE, "Własny adres", baseUrl,
+                    "Serwer nie odpowiada pod tym adresem. Sprawdź adres albo czy serwer jest włączony.")
+                id != null
+            } else {
+                serverState.value = ServerState(ServerState.Phase.SEARCHING)
+                val listAge = now - (prefs?.getLong("serverDirectoryAt", 0L) ?: 0L)
+                if (force || listAge > 10 * 60_000) refreshServerList()
+                val list = serverList()
+                var found: ServerEntry? = null
+                for (entry in ServerDirectory.order(list, preferredServer, prefs?.getString("autoUrl", null))) {
+                    val id = probe(entry.url) ?: continue
+                    if (baseUrl != entry.url) {
+                        baseUrl = entry.url
+                        v2Unsupported = false
+                        prefs?.edit()?.putString("autoUrl", entry.url)?.apply()
+                    }
+                    adoptServer(id)
+                    found = entry
+                    break
+                }
+                serverState.value = when {
+                    found != null -> ServerState(ServerState.Phase.CONNECTED, found.name, found.url, found.note)
+                    list.isEmpty() -> ServerState(ServerState.Phase.NO_SERVERS,
+                        detail = "Lista serwerów jest pusta – właściciel gry nie dodał jeszcze adresu. Możesz wpisać własny w Zaawansowanych.")
+                    else -> ServerState(ServerState.Phase.UNREACHABLE,
+                        detail = "Żaden serwer z listy nie odpowiada – pewnie jest wyłączony. Spróbuj za chwilę.")
+                }
+                found != null
+            }
+            lastProbeAt = System.currentTimeMillis()
+            lastProbeOk = ok
+            if ((baseUrl != oldUrl || apiKey != oldKey) && socket != null) reconnectNow()
+            ok
+        }
+    }
+
+    /** Po błędzie sieci (np. serwer zmienił adres) warto poszukać serwera od nowa – najwyżej co 20 s. */
+    fun shouldRecheckServer(): Boolean =
+        !offline && networkFailedAt > lastProbeAt && System.currentTimeMillis() - lastProbeAt > 20_000
+
+    /** Własny adres (Zaawansowane). Po nim wołamy [ensureServer], który sprawdzi serwer i jego klucz. */
+    fun useManualServer(url: String) {
+        val u = normalizeManual(url)
+        if (u.isEmpty()) return
+        prefs?.edit()?.putString("serverMode", "manual")?.commit()
+        save(u, apiKey)
+        lastProbeOk = false
+    }
+
+    /** Powrót do automatycznego wyboru z listy; [preferred] = konkretny serwer z listy albo null (pierwszy działający). */
+    fun useAutoServer(preferred: String? = preferredServer) {
+        val e = prefs?.edit() ?: return
+        e.putString("serverMode", "auto")
+        if (preferred == null) e.remove("preferredServer") else e.putString("preferredServer", preferred)
+        e.commit()
+        lastProbeOk = false
     }
 
     /** true, gdy klucza nie udało się bezpiecznie zapisać – działa tylko do zamknięcia aplikacji. */
@@ -298,10 +498,17 @@ object Api {
                 "DELETE" -> b.delete()
                 else -> b.post((data ?: JSONObject()).toString().toRequestBody(json))
             }
-            client.newCall(b.build()).execute().use { r ->
-                val body = r.body?.string().orEmpty()
-                if (!r.isSuccessful) throw ApiError(body, r.code)
-                body
+            try {
+                client.newCall(b.build()).execute().use { r ->
+                    val body = r.body?.string().orEmpty()
+                    // 502/503/530: tunel działa, ale serwer za nim nie – też powód, by poszukać go od nowa.
+                    if (r.code in setOf(502, 503, 530)) networkFailedAt = System.currentTimeMillis()
+                    if (!r.isSuccessful) throw ApiError(body, r.code)
+                    body
+                }
+            } catch (error: IOException) {
+                networkFailedAt = System.currentTimeMillis()
+                throw error
             }
         }
 

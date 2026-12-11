@@ -122,6 +122,18 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
     LaunchedEffect(Unit) {
         Api.ticks.collect { store.onSignal(it) }
     }
+    // Tryb online: serwer z listy (albo wpisany ręcznie) ustalamy przy starcie, a po błędach sieci szukamy go
+    // od nowa – po zmianie adresu serwera gracz nie musi nic wpisywać ani instalować nowego APK.
+    LaunchedEffect(Unit) {
+        if (!Api.offline && Api.ensureServer()) store.refreshAll()
+        while (true) {
+            kotlinx.coroutines.delay(10_000)
+            if (Api.shouldRecheckServer() && Api.ensureServer(force = true)) {
+                Api.connect(store.selected)
+                store.refreshAll()
+            }
+        }
+    }
     DisposableEffect(Unit) { onDispose { Api.disconnect(); Api.pauseBots() } }
 
     BackHandler(enabled = overlay != null || tab != Tab.HOME) {

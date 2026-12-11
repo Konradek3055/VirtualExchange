@@ -26,3 +26,20 @@ def test_portfolio():
     with TestClient(app) as c:
         r = c.get("/portfolio",headers={"X-API-Key":"demo-token"})
         assert r.status_code == 200
+
+
+def test_health_server_id_is_stable(tmp_path, monkeypatch):
+    from app import social
+    with TestClient(app) as c:
+        first = c.get("/health").json()["server_id"]
+        assert len(first) == 16 and first == c.get("/health").json()["server_id"]
+    # Restart procesu (pusta pamięć podręczna): ta sama baza = ten sam serwer.
+    social._SERVER_IDS.clear()
+    with TestClient(app) as c:
+        assert c.get("/health").json()["server_id"] == first
+    # Inna baza to inny serwer.
+    monkeypatch.setenv("VE_DB_PATH", str(tmp_path / "inny.sqlite3"))
+    with TestClient(app) as c:
+        assert c.get("/health").json()["server_id"] != first
+    # Identyfikator nie wycieka do ustawień serwera.
+    assert "server_id" not in social.all_settings()

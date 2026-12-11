@@ -137,6 +137,27 @@ def all_settings() -> dict:
     return out
 
 
+_SERVER_IDS: dict[str, str] = {}
+
+
+def server_id() -> str:
+    """Stały, jawny identyfikator tej bazy serwera (nie sekret). Aplikacja przypina do niego klucz konta,
+    więc po zmianie adresu serwera wie, że to nadal ten sam serwer, a klucza nie wyśle obcemu."""
+    from .db import db_path
+    path = str(db_path())
+    cached = _SERVER_IDS.get(path)
+    if cached:
+        return cached
+    with connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS server_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        # INSERT OR IGNORE: przy kilku procesach serwera (VE_WORKERS) wygrywa pierwszy, reszta czyta jego wartość.
+        db.execute("INSERT OR IGNORE INTO server_settings(key,value) VALUES('server_id',?)", (secrets.token_hex(8),))
+        db.commit()
+        value = db.execute("SELECT value FROM server_settings WHERE key='server_id'").fetchone()["value"]
+    _SERVER_IDS[path] = value
+    return value
+
+
 def set_setting(db, key: str, value: str) -> None:
     db.execute("INSERT INTO server_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                (key, value))

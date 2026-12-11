@@ -68,6 +68,10 @@ android {
         includeInBundle = false
     }
 
+    // Lista serwerów online (public/servers.json) jedzie w APK jako kopia na pierwszy start;
+    // aktualną aplikacja pobiera z GitHuba, więc zmiana adresu serwera nie wymaga nowego APK.
+    sourceSets["main"].assets.srcDir("../../public")
+
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

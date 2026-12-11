@@ -2,6 +2,9 @@ package pl.virtualexchange
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -103,6 +106,20 @@ class ScreenShots {
         }
         val dir = File("build/screens").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bmp!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun serverConnection() {
+        val s = store()
+        Api.serverState.value = Api.ServerState(Api.ServerState.Phase.CONNECTED, "Serwer główny", "https://gra.przyklad.dpdns.org/", "Europa · Polska")
+        shot("26-serwer-online") {
+            androidx.compose.foundation.layout.Column(
+                androidx.compose.ui.Modifier.background(pl.virtualexchange.ui.Tv.Bg).padding(16.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+            ) {
+                pl.virtualexchange.ui.ServerConnection(s, kotlinx.coroutines.MainScope(), manual = false)
+                pl.virtualexchange.ui.ManualServerControls(s, kotlinx.coroutines.MainScope(), manual = false) {}
+            }
+        }
     }
 
     @Test fun home() { val s = store(); shot("01-start") { TvHomeTab(s, {}, {}, {}, {}, {}) } }

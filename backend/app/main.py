@@ -214,7 +214,7 @@ def access_changed() -> None:
 
 @app.get("/health")
 def health():
-    return {"ok":True,"version":"1.1","features":["market","bots","mining","sentiment"]}
+    return {"ok":True,"version":"1.1","features":["market","bots","mining","sentiment"],"server_id":social.server_id()}
 
 @app.post("/accounts")
 def create_account(body:CreateAccount):

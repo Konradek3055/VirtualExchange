@@ -1022,7 +1022,7 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
     var ownerCode by remember { mutableStateOf("") }
     var devTaps by remember { mutableIntStateOf(0) }
     var devMode by remember { mutableStateOf(UiPrefs.flag(ctx, "dev_mode")) }
-    var url by remember { mutableStateOf(Api.baseUrl) }
+    var manualServer by remember { mutableStateOf(Api.manualServer) }
     var key by remember { mutableStateOf(Api.apiKey) }
     var username by remember { mutableStateOf("") }
     val openCount = store.orders.count(::isOpen)
@@ -1063,14 +1063,13 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                 }
                 Pill("Online · serwer", !offline) {
                     Api.setOffline(false); offline = false
-                    Api.connect(store.selected)
                     store.message = "Wybrano serwer online"
-                    scope.launch { store.refreshAll() }
+                    reconnectServer(store, scope)
                 }
             }
             Text(
                 if (offline) "Rynek, boty i gospodarka działają lokalnie na telefonie. Gracz i boty używają tego samego silnika dopasowania zleceń."
-                else "Wspólny rynek działa przez serwer podany niżej.",
+                else "Wspólny rynek na serwerze. Aplikacja sama znajduje serwer – nic nie trzeba wpisywać.",
                 color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
             )
         }
@@ -1104,11 +1103,7 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
             }, shape = RoundedCornerShape(6.dp)) { Text("Zacznij ten slot od nowa") }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvInput("Adres serwera", url, { url = it }, placeholder = "np. 192.168.1.20:8000 albo https://gra.domena.pl")
-                if (pl.virtualexchange.data.insecureRemote(url)) {
-                    Text("Połączenie bez szyfrowania: hasło i klucz idą jawnym tekstem. Do serwera w internecie użyj adresu https://.",
-                        color = Tv.Down, fontSize = 12.sp, lineHeight = 15.sp)
-                }
+                ServerConnection(store, scope, manualServer)
                 if (Api.loggedIn) {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Tv.Card).padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -1142,9 +1137,10 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                     TvInput("Hasło", password, { password = it }, secret = true, placeholder = "min. 8 znaków, litery i cyfry")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
-                            Api.save(url, "")
                             scope.launch {
                                 try {
+                                    Api.ensureServer()
+                                    Api.save(Api.baseUrl, "")
                                     val r = Api.login(username, password, ownerCode)
                                     key = Api.apiKey; password = ""
                                     store.message = if (r.optBoolean("must_change_password"))
@@ -1155,9 +1151,10 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                             }
                         }, shape = RoundedCornerShape(6.dp)) { Text("Zaloguj") }
                         OutlinedButton(onClick = {
-                            Api.save(url, "")
                             scope.launch {
                                 try {
+                                    Api.ensureServer()
+                                    Api.save(Api.baseUrl, "")
                                     val r = Api.registerAccount(username, password, ownerCode)
                                     key = Api.apiKey; password = ""
                                     store.message = if (r.optString("role") == "owner") "Konto utworzone – jesteś właścicielem serwera"
@@ -1169,13 +1166,14 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
                     }
                     Text("Role (administrator, developer) nadaje tylko właściciel serwera.", color = Tv.Muted, fontSize = 11.sp)
                 }
-                Text(if (showAdvanced) "Ukryj zaawansowane" else "Zaawansowane (klucz API)", color = Tv.Muted, fontSize = 12.sp,
+                Text(if (showAdvanced) "Ukryj zaawansowane" else "Zaawansowane (własny adres, klucz API)", color = Tv.Muted, fontSize = 12.sp,
                     modifier = Modifier.clickable { showAdvanced = !showAdvanced })
                 if (showAdvanced) {
+                    ManualServerControls(store, scope, manualServer) { manualServer = it }
                     if (!Api.loggedIn) TvInput("Kod właściciela (z konsoli serwera)", ownerCode, { ownerCode = it }, secret = true)
                     TvInput("Klucz API", key, { key = it }, secret = true)
-                    Button(onClick = { Api.save(url, key); Api.connect(store.selected); scope.launch { store.refreshAll() } },
-                        shape = RoundedCornerShape(6.dp)) { Text("Zapisz adres i klucz") }
+                    Button(onClick = { Api.save(Api.baseUrl, key); Api.connect(store.selected); scope.launch { store.refreshAll() } },
+                        shape = RoundedCornerShape(6.dp)) { Text("Zapisz klucz") }
                 }
             }
         }

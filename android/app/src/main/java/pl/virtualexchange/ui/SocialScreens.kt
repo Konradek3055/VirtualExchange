@@ -77,6 +77,7 @@ private val LOCAL_CHANGELOG = listOf(
         "Handel z wykresu: przyciski z cenami kupna i sprzedaży, panel zlecenia pod wykresem, linie zleceń i pozycji na wykresie",
         "Wersja serwera na Oracle Cloud: HTTPS, usługa systemowa, tryb produkcyjny, kopie zapasowe; ostrzeżenie przed http:// do internetu",
         "Kopalnia online pokazuje tylko dane z serwera – bez szacunków telefonu",
+        "Tryb online sam znajduje serwer z listy – po zmianie adresu serwera nie trzeba nic wpisywać; własny adres w Zaawansowanych",
     ),
     "0.8" to listOf(
         "Rynek w czasie rzeczywistym z realistycznymi świecami",
