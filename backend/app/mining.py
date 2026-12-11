@@ -20,6 +20,7 @@ import time
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 
 from .db import connect, transaction
+from . import supply
 from .engine import D, get_balance, set_balance, place_order
 from .schemas import OrderIn
 
@@ -96,6 +97,20 @@ HARDWARE = [
          note="Płyta HGX: 8 modułów SXM (H90/B100) spiętych NVLink – trening skaluje się prawie liniowo."),
 ]
 HW = {h["id"]: h for h in HARDWARE}
+
+# Ile sztuk towaru producenta zużywa jedno urządzenie (jak Hardware.units offline): karty – „gpu” Nerovii,
+# ASIC-e – „chips” Sileki. Ramy i obudowy serwerów AI to stal i blacha – bez ograniczeń dostaw.
+UNITS = {"nx2060": 0.15, "nx3070": 0.28, "nx3080": 0.42, "nx4080": 0.63, "nx4090": 0.9, "nv_l20": 1.3, "nv_v40": 2.8,
+         "nv_v80": 6.8, "nv_h90": 15.0, "nv_b100": 28.0, "hf_s9": 2.0, "hf_s19": 12.0, "hf_s21": 25.0}
+GOOD_OF = {"gpu": "gpu", "asic": "chips"}
+
+
+def goods_needed(hw: dict) -> dict[str, float]:
+    """Towary z łańcucha dostaw na jedną sztukę sprzętu ({} = bez ograniczeń)."""
+    if hw.get("parts"):
+        return dict(hw["parts"])
+    good = GOOD_OF.get(hw["kind"])
+    return {good: UNITS.get(hw["id"], 1.0)} if good else {}
 
 # Części serwera AI. feed = ile kart procesor nadąży karmić danymi; ram_gb – pamięć na offload; scale – skalowanie
 # między serwerami; disk_tb – miejsce na zbiory danych.
@@ -225,19 +240,46 @@ def _system_account(db, name: str) -> int:
     return cur.lastrowid
 
 
+def _supply(db) -> dict:
+    return supply.load(_meta(db, "supply", ""))
+
+
+def _save_supply(db, st: dict) -> None:
+    _set_meta(db, "supply", json.dumps(st))
+
+
 def _shop_state(db, now_min: float) -> dict:
-    """Stan magazynu hurtowni; dostawy dochodzą z upływem czasu gry (także między krokami kopalni)."""
+    """Stan magazynu hurtowni. Dostawy co dobę gry, ale tylko z tego, co wyprodukował łańcuch dostaw
+    (giganci i firmy graczy) – gdy brakuje wafli, karty i procesory nie dojeżdżają."""
     st = json.loads(_meta(db, "shop", "{}") or "{}")
     nxt = float(st.get("next_delivery", now_min + SHOP_DELIVERY_MINUTES))
     stock = st.get("stock", {})
     for h in HARDWARE:
         stock.setdefault(h["id"], stock_cap(h))
-    while now_min >= nxt:
-        for h in HARDWARE:
-            full = stock_cap(h)
-            stock[h["id"]] = min(full, int(stock[h["id"]]) + max(1, int(full * SHOP_RESTOCK_SHARE)))
-        nxt += SHOP_DELIVERY_MINUTES
-    st.update(stock=stock, next_delivery=nxt)
+    short = set(st.get("short", []))
+    if now_min >= nxt:
+        sup = _supply(db)
+        while now_min >= nxt:
+            short = set()
+            for h in HARDWARE:
+                full = stock_cap(h)
+                want = min(full - int(stock[h["id"]]), max(1, int(full * SHOP_RESTOCK_SHARE)))
+                need = goods_needed(h)
+                if want <= 0:
+                    continue
+                if need:
+                    possible = min(int(sup["pool"].get(g, 0.0) // q) for g, q in need.items())
+                    got = min(want, possible)
+                    for g, q in need.items():
+                        supply.take(sup, g, got * q)
+                    if got < want:
+                        short.add(h["id"])
+                else:
+                    got = want
+                stock[h["id"]] = int(stock[h["id"]]) + got
+            nxt += SHOP_DELIVERY_MINUTES
+        _save_supply(db, sup)
+    st.update(stock=stock, next_delivery=nxt, short=sorted(short))
     return st
 
 
@@ -614,6 +656,19 @@ def _farm_hour(db, account_id: int, farm: dict, hours: float, now_min: float, po
     return hashes
 
 
+def _supply_hours(db, now_min: float, game_minutes: float) -> None:
+    """Pełne godziny gry łańcucha dostaw (giganci produkują, psują się i wracają)."""
+    sup = _supply(db)
+    clock = float(sup.get("clock", now_min - game_minutes))
+    while now_min - clock >= 60.0:
+        for text in supply.hour(sup):
+            sup.setdefault("news", []).insert(0, {"t": _time_label(clock + 60.0), "text": text})
+            del sup["news"][10:]
+        clock += 60.0
+    sup["clock"] = clock
+    _save_supply(db, sup)
+
+
 def step(game_minutes: float) -> None:
     """Jeden krok kopalni dla całego serwera ([game_minutes] minut gry)."""
     hours = game_minutes / 60.0
@@ -627,6 +682,7 @@ def step(game_minutes: float) -> None:
         power_acc = _system_account(db, POWER_ACCOUNT)
         miners = _system_account(db, MINERS_ACCOUNT)
         nets = _networks(db)
+        _supply_hours(db, now_min, game_minutes)
         # Zablokowane konta nie kopią (ich farmy stoją, nie płacą i nie dostają nagród).
         farms = {r["account_id"]: _migrate(json.loads(r["state"])) for r in db.execute(
             "SELECT f.account_id, f.state FROM mining_farms f JOIN accounts a ON a.id=f.account_id WHERE a.banned=0")}
@@ -914,11 +970,14 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
                          segment=h.get("segment", "consumer"), vram=h.get("vram", 0), tflops=h.get("tflops", 0.0),
                          fabric=h.get("fabric", "risers" if h["kind"] == "rig" else ""), server_only=bool(h.get("sxm")),
                          sxm=bool(h.get("sxm")), bw=h.get("bw", 0.0), fp8=bool(h.get("fp8")),
-                         vendor={"gpu": "NRVA", "asic": "SLCA"}.get(h["kind"], ""), in_stock=stock > 0, stock=stock,
+                         vendor={"gpu": "NRVA", "asic": "SLCA", "cpu": "CRTX"}.get(h["kind"], ""), in_stock=stock > 0, stock=stock,
+                         short=h["id"] in sst.get("short", []),
                          stock_max=stock_cap(h), import_price=round(price * IMPORT_PREMIUM, 2),
                          import_hours=IMPORT_ETA_MINUTES / 60.0))
+    sup = _supply(db)
     shop_info = dict(next_delivery_hours=round(max(0.0, sst["next_delivery"] - now_min) / 60.0, 1),
-                     restock=SHOP_RESTOCK_SHARE)
+                     restock=SHOP_RESTOCK_SHARE, chain=supply.view(sup), chain_news=sup.get("news", [])[:5],
+                     litho_hours=round(supply.litho_hours_left(sup)))
     locations = [dict(id=l["id"], name=l["name"], slots=l["slots"], max_kw=l["max_kw"],
                       cooling_kw=l["cooling_kw"] * cooling_mult(int(farm["cooling"].get(l["id"], 0))), power_price=l["power"],
                       rent_day=l["rent_day"], price=l["price"], description=l["description"], owned=l["id"] in farm["owned"],

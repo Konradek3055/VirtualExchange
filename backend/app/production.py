@@ -1523,6 +1523,49 @@ def _acquire(db, m, buyer, book, good, need, active, books, contracts=None, by_i
     return got
 
 
+def _sell_to_hardware_shop(db, m: dict, active: list, books: dict) -> None:
+    """Hurtownia sprzętu (kopalnia) dokupuje od firm graczy karty, procesory, RAM i chipy, których zabrakło po
+    sprzedaży w sklepach – po cenie hurtowej, z własnej kasy, do pełnej puli dostaw. Tak gracz z fabryką
+    może zapełnić lukę, gdy giganci mają awarię."""
+    from . import mining, supply
+    mining.init_tables(db)
+    sup = mining._supply(db)
+    shop = mining._system_account(db, mining.SHOP_ACCOUNT)
+    bought_any = False
+    for good in supply.GOODS:
+        sup["bought"][good] = 0.0
+        room = supply.room(sup, good)
+        price = _price(m, good)
+        if room <= 1e-9 or price <= 0:
+            continue
+        for st in active:
+            stock = st["network"].get("stock", {})
+            have = stock.get(good, 0.0)
+            if have <= 1e-9:
+                continue
+            cash = get_balance(db, shop, "USD")[0]
+            qty = min(have, room, float(cash / price))
+            cost = (price * D(str(qty))).quantize(D("0.01"), rounding=ROUND_DOWN)
+            if qty <= 1e-9 or cost <= 0:
+                break
+            avail, locked = get_balance(db, shop, "USD")
+            set_balance(db, shop, "USD", avail - cost, locked)
+            _add(st, "cash", cost)
+            books[id(st)]["revenue"] += cost
+            books[id(st)]["sold"] += qty
+            stock[good] = have - qty
+            sup["pool"][good] = sup["pool"].get(good, 0.0) + qty
+            sup["bought"][good] += qty
+            room -= qty
+            _track(m, "sold", good, qty)
+            bought_any = True
+            if room <= 1e-9:
+                break
+    mining._save_supply(db, sup)
+    if bought_any:
+        log.info("Hurtownia sprzętu kupiła od firm graczy: %s", {g: round(q, 2) for g, q in sup["bought"].items() if q})
+
+
 def economy_hour() -> None:
     """Godzina gry dla wszystkich firm graczy: rejestracje, produkcja, sprzedaż, płace, IPO."""
     with transaction() as db:
@@ -1746,6 +1789,8 @@ def economy_hour() -> None:
                 st["network"]["stock"][gid] -= units
                 cap_left[id(st)] -= units
                 _track(m, "sold", gid, units)
+
+        _sell_to_hardware_shop(db, m, active, books)
 
         # Płace, reputacja, księgowość, IPO. Asystent AI gracza (Serwerownia AI) obniża płace jego firm.
         from . import ai_lab

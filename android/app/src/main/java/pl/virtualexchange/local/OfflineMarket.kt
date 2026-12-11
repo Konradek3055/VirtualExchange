@@ -68,6 +68,10 @@ class OfflineMarket(
             listOf("silicon_pit" to 3, "silicon_pit" to 3, "foundry" to 2), listOf(0 to 2, 1 to 2), "350000", mapOf("litho" to 0.2, "wafers" to 30.0)),
         GiantSpec("NRVA", "Nerovia", "Akceleratory AI dla centrów danych; bez wafli Formosy staje.",
             listOf("gpu_lab" to 2, "store" to 2), listOf(0 to 1), "250000", mapOf("wafers" to 20.0)),
+        GiantSpec("CRTX", "Coretex", "Procesory do komputerów i serwerów; tnie wafle Formosy.",
+            listOf("cpu_fab" to 2, "store" to 1), listOf(0 to 1), "200000", mapOf("wafers" to 15.0)),
+        GiantSpec("MMRA", "Memora", "Pamięć RAM z wafli Formosy i własnego krzemu.",
+            listOf("silicon_pit" to 2, "ram_fab" to 2, "store" to 1), listOf(0 to 1, 1 to 2), "150000", mapOf("wafers" to 10.0)),
     )
     private val giantSymbols = giants.map { it.symbol }.toSet()
     private val contracts = ArrayList<JSONObject>()
@@ -155,6 +159,8 @@ class OfflineMarket(
         Seed("LTHV", "Lithova Systems", "500", "680"),
         Seed("FRMS", "Formosa Foundry", "2400", "180"),
         Seed("NRVA", "Nerovia", "9500", "140"),
+        Seed("CRTX", "Coretex", "6000", "95"),
+        Seed("MMRA", "Memora", "5000", "60"),
         Seed("INTC", "Intel (symulacja)", "100000", "30"),
         Seed("JPM", "JPMorgan Chase (symulacja)", "100000", "225"),
         Seed("KO", "Coca-Cola (symulacja)", "100000", "63"),
@@ -2576,6 +2582,8 @@ class OfflineMarket(
         seed("SLCA", "LTHV", "chips", 1.0)
         seed("LTHV", "FRMS", "litho", 0.004)
         seed("FRMS", "NRVA", "wafers", 3.0)
+        seed("FRMS", "CRTX", "wafers", 2.0)
+        seed("FRMS", "MMRA", "wafers", 1.0)
     }
 
     private fun newContract(seller: String, buyer: String, good: String, qty: Double, price: BigDecimal,
