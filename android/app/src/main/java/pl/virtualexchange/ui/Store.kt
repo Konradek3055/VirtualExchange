@@ -45,6 +45,8 @@ class Store {
     var unread by mutableStateOf(0)
     var announcement by mutableStateOf("")
     var latestVersion by mutableStateOf("")
+    /** Nowsza wersja aplikacji z GitHuba (vxgra) albo null. */
+    var update by mutableStateOf<pl.virtualexchange.data.AppRelease?>(null)
     val isAdmin get() = (role == "owner" || role == "admin") && !Api.offline
     val isOwner get() = role == "owner" && !Api.offline
     var candles by mutableStateOf(listOf<Candle>())

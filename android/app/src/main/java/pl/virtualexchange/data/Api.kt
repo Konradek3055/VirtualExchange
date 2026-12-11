@@ -341,6 +341,22 @@ object Api {
         }
     } catch (_: Exception) { null }
 
+    /**
+     * Najnowsze wydanie z GitHuba (vxgra), sprawdzane najwyżej co 6 h – także w trybie offline, jeśli jest internet.
+     * Bez internetu albo przy limicie GitHuba zwraca ostatnio zapamiętane.
+     */
+    suspend fun latestRelease(): AppRelease? = withContext(Dispatchers.IO) {
+        val p = prefs
+        val cached = p?.getString("latestRelease", null)?.let { UpdateCheck.parse(it) }
+        val age = System.currentTimeMillis() - (p?.getLong("latestReleaseAt", 0L) ?: 0L)
+        if (cached != null && age < 6 * 3600_000L) return@withContext cached
+        val text = fetchSmall(UpdateCheck.LATEST_API, 256 * 1024)
+        val fresh = text?.let { UpdateCheck.parse(it) }
+        if (fresh != null) p?.edit()?.putString("latestRelease", text)?.putLong("latestReleaseAt", System.currentTimeMillis())?.apply()
+        else p?.edit()?.putLong("latestReleaseAt", System.currentTimeMillis() - 5 * 3600_000L)?.apply()  // ponowna próba za ok. godzinę
+        fresh ?: cached
+    }
+
     /** Czy pod adresem działa serwer gry; zwraca jego identyfikator ("" u starszych serwerów) albo null. */
     private suspend fun probe(url: String): String? = withContext(Dispatchers.IO) {
         val text = fetchSmall(url + "health", 16 * 1024) ?: return@withContext null

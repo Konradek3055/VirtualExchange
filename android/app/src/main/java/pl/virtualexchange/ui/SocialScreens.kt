@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,9 +54,15 @@ object UiPrefs {
     fun set(ctx: Context, key: String, value: Boolean = true) { p(ctx).edit().putBoolean(key, value).apply() }
 }
 
-const val APP_VERSION = "0.9"
+const val APP_VERSION = "0.10"
 
 private val LOCAL_CHANGELOG = listOf(
+    "0.10" to listOf(
+        "Informacja o nowej wersji z przyciskiem „Pobierz” (wydania na github.com/Konradek3055/vxgra)",
+        "Zakładanie firmy: kraje na zwartej liście z wyszukiwaniem i regionami",
+        "Płynniejsza krótka animacja startowa; dotknięcie ją pomija",
+        "Bezpieczniejszy serwer online: silniejsze hasła, limity zapytań, ochrona panelu administratora",
+    ),
     "0.9" to listOf(
         "Konta z hasłem, czat graczy i powiadomienia",
         "Panel administratora (w aplikacji i w przeglądarce) oraz panel diagnostyczny",
@@ -328,17 +335,10 @@ fun ChangelogScreen(store: Store) {
                 Text(if (Api.offline) "Tryb offline" else "Serwer: ${Api.baseUrl}", color = Tv.Muted, fontSize = 12.sp)
             }
         }
-        if (store.latestVersion.isNotBlank() && newer(store.latestVersion, APP_VERSION)) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Tv.Up.copy(alpha = 0.12f)).padding(12.dp)) {
-                Text("Dostępna nowa wersja ${store.latestVersion}", color = Tv.Up, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Pobierz najnowszy plik VirtualExchange-APK z GitHub Actions.", color = Tv.Light, fontSize = 12.sp)
-                Button(onClick = {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Konradek3055/VirtualExchange/actions")))
-                }, colors = ButtonDefaults.buttonColors(containerColor = Tv.Up), modifier = Modifier.padding(top = 8.dp)) {
-                    Text("Otwórz GitHub", color = Color.Black)
-                }
-            }
-        }
+        val release = store.update
+        if (release != null) UpdateBanner(release, dismissible = false)
+        else if (store.latestVersion.isNotBlank() && newer(store.latestVersion, APP_VERSION))
+            UpdateBanner(pl.virtualexchange.data.AppRelease(store.latestVersion, pl.virtualexchange.data.UpdateCheck.RELEASES_PAGE, null), dismissible = false)
         LOCAL_CHANGELOG.forEach { (v, items) ->
             TvCard {
                 Text("Wersja $v", color = Tv.Gold, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -350,6 +350,32 @@ fun ChangelogScreen(store: Store) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Pasek „Dostępna nowa wersja”: pobranie APK prosto z wydania w vxgra (Android sam zapyta o instalację). */
+@Composable
+fun UpdateBanner(release: pl.virtualexchange.data.AppRelease, dismissible: Boolean = true, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    var hidden by remember(release.version) { mutableStateOf(dismissible && UiPrefs.flag(ctx, "update_hidden_${release.version}")) }
+    if (hidden) return
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Tv.Up.copy(alpha = 0.12f)).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Dostępna nowa wersja ${release.version}", color = Tv.Up, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f))
+            if (dismissible) Text("Później", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.clickable {
+                UiPrefs.set(ctx, "update_hidden_${release.version}"); hidden = true
+            }.padding(4.dp))
+        }
+        Text("Masz wersję $APP_VERSION. Nowa instaluje się na obecną – postęp i konto zostają.", color = Tv.Light, fontSize = 12.sp)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.apk ?: release.page))) }
+            }, colors = ButtonDefaults.buttonColors(containerColor = Tv.Up)) { Text("Pobierz", color = Color.Black) }
+            if (release.apk != null) OutlinedButton(onClick = {
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.page))) }
+            }) { Text("Co nowego") }
         }
     }
 }

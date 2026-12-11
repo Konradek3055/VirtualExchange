@@ -124,6 +124,11 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
     }
     // Tryb online: serwer z listy (albo wpisany ręcznie) ustalamy przy starcie, a po błędach sieci szukamy go
     // od nowa – po zmianie adresu serwera gracz nie musi nic wpisywać ani instalować nowego APK.
+    // Nowa wersja aplikacji z GitHuba (co najwyżej co 6 h, działa też offline, gdy jest internet).
+    LaunchedEffect(Unit) {
+        Api.latestRelease()?.takeIf { pl.virtualexchange.data.UpdateCheck.newer(it.version, pl.virtualexchange.ui.APP_VERSION) }
+            ?.let { store.update = it }
+    }
     LaunchedEffect(Unit) {
         if (!Api.offline && Api.ensureServer()) store.refreshAll()
         while (true) {
