@@ -13,8 +13,9 @@
 param(
     [switch]$Setup,
     [ValidateSet("", "on", "off", "maintenance")][string]$Set = "",
-    [string]$Note = $null,
-    [string]$Notice = $null,
+    # Bez typu [string]: PowerShell zamieniłby brak wartości ($null) na "" i skrypt kasowałby notkę i ogłoszenie.
+    $Note = $null,
+    $Notice = $null,
     [switch]$WaitForServer,
     [switch]$Quiet
 )
@@ -59,9 +60,9 @@ function Set-Status([string]$value) {
     $json = $f.text | ConvertFrom-Json
     foreach ($s in @($json.servers)) {
         $s | Add-Member -NotePropertyName status -NotePropertyValue $value -Force
-        if ($null -ne $Note) { $s | Add-Member -NotePropertyName note -NotePropertyValue $Note.Trim() -Force }
+        if ($null -ne $Note) { $s | Add-Member -NotePropertyName note -NotePropertyValue "$Note".Trim() -Force }
     }
-    if ($null -ne $Notice) { $json | Add-Member -NotePropertyName notice -NotePropertyValue $Notice.Trim() -Force }
+    if ($null -ne $Notice) { $json | Add-Member -NotePropertyName notice -NotePropertyValue "$Notice".Trim() -Force }
     $newText = ($json | ConvertTo-Json -Depth 6) + "`n"
     Put-RepoFile "servers.json" $newText $f.sha "Status serwera: $($Labels[$value])"
     Say "Status serwera ustawiony: $($Labels[$value])" Green
