@@ -60,19 +60,13 @@ private val FT_TOKENS = listOf(0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0)
 private class AiActions(val busy: Boolean, val act: (String, JSONObject, String) -> Unit)
 
 /**
- * Serwerownia AI (tylko online). Serwery buduje się z obudowy i części, karty są wspólne z kopalnią.
+ * Serwerownia AI (online: serwer gry, offline: local/AiLab.kt – ten sam JSON). Serwery buduje się z obudowy i części,
+ * karty są wspólne z kopalnią.
  * Serwery w roli „trening” liczą pretrening, dostrajanie i badania; w roli „serwowanie” obsługują klientów API
- * i asystenta w firmach gracza. Wszystko liczy serwer gry, także gdy aplikacja jest zamknięta.
+ * i asystenta w firmach gracza. Online liczy serwer gry, także gdy aplikacja jest zamknięta.
  */
 @Composable
 fun AiLabPanel(store: Store, onFarm: () -> Unit) {
-    if (Api.offline) {
-        Column(Modifier.padding(16.dp)) {
-            EmptyState("Serwerownia AI działa online",
-                "Serwery, trening modeli i rynek dostępu do nich liczy serwer gry. Połącz się z serwerem w Ustawieniach.")
-        }
-        return
-    }
     val scope = rememberCoroutineScope()
     var view by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf("") }
@@ -766,7 +760,7 @@ private fun HowItWorks() {
         Text(if (open) "Jak to działa? ▲" else "Jak to działa? ▼", color = Tv.Gold, fontSize = 13.sp,
             modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 4.dp))
         if (open) Text(
-            "Koszt treningu to ok. 6 × parametry × tokeny operacji (LoRA ok. 4×). Jakość opisuje prawo skalowania Chinchilla: błąd maleje z rozmiarem modelu i ilością danych, a najlepiej wydać budżet na ok. 20 tokenów na parametr. Pełny trening potrzebuje ok. 16 bajtów pamięci kart na parametr; offload przenosi stan optymalizatora do RAM serwera (wolniej), LoRA potrzebuje ok. 2 bajtów. Karty profesjonalne lepiej wykorzystują moc; w serwerze PCIe każda kolejna karta traci na komunikacji, w HGX z NVLink prawie nie, a kilka serwerów łączy sieć. Serwowanie ogranicza głównie przepustowość pamięci kart. Klienci w trzech segmentach wybierają według jakości i ceny. Serwerownia ma limit mocy, PUE (narzut chłodzenia), cenę prądu i czynsz; bezczynne karty biorą ok. 15% mocy. Wszystko liczy serwer gry, także gdy aplikacja jest zamknięta.",
+            "Koszt treningu to ok. 6 × parametry × tokeny operacji (LoRA ok. 4×). Jakość opisuje prawo skalowania Chinchilla: błąd maleje z rozmiarem modelu i ilością danych, a najlepiej wydać budżet na ok. 20 tokenów na parametr. Pełny trening potrzebuje ok. 16 bajtów pamięci kart na parametr; offload przenosi stan optymalizatora do RAM serwera (wolniej), LoRA potrzebuje ok. 2 bajtów. Karty profesjonalne lepiej wykorzystują moc; w serwerze PCIe każda kolejna karta traci na komunikacji, w HGX z NVLink prawie nie, a kilka serwerów łączy sieć. Serwowanie ogranicza głównie przepustowość pamięci kart. Klienci w trzech segmentach wybierają według jakości i ceny. Serwerownia ma limit mocy, PUE (narzut chłodzenia), cenę prądu i czynsz; bezczynne karty biorą ok. 15% mocy. Online liczy serwer gry, także gdy aplikacja jest zamknięta.",
             color = Tv.Muted, fontSize = 12.sp)
     }
 }
