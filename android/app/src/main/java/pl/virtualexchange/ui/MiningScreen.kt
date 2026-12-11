@@ -375,20 +375,38 @@ private fun farmItems(
     }
 }
 
-/** Wentylator: obraca się, gdy sprzęt pracuje (szybciej, gdy jest gorąco). */
+/**
+ * Obrót wentylatora na sekundę zależnie od temperatury: spokojnie do 50°C, najszybciej od 85°C. Wcześniej stałe
+ * 0,4–0,8 s na obrót przy pięciu łopatkach migotało i wyglądało, jakby karty wyły nawet na zimno.
+ */
+private fun fanTurnsPerSecond(temp: Double, asic: Boolean = false): Float {
+    val heat = ((temp - 50.0) / 35.0).coerceIn(0.0, 1.0).toFloat()
+    val (slow, fast) = if (asic) 0.55f to 1.1f else 0.35f to 0.85f
+    return slow + (fast - slow) * heat
+}
+
+/** Wentylator: obraca się, gdy sprzęt pracuje, płynnie szybciej przy wyższej temperaturze. */
 @Composable
-private fun Fan(size: Dp, spinning: Boolean, color: Color, speedMs: Int = 900) {
-    val angle = if (spinning) {
-        val a by rememberInfiniteTransition(label = "fan").animateFloat(0f, 360f,
-            infiniteRepeatable(tween(speedMs, easing = LinearEasing), RepeatMode.Restart), label = "fanAngle")
-        a
-    } else 0f
+private fun Fan(size: Dp, spinning: Boolean, color: Color, turnsPerSecond: Float = 0.4f) {
+    // Kąt liczony z zegara klatek i czytany tylko przy rysowaniu – bez przebudowy ekranu, a zmiana temperatury
+    // zmienia tempo bez skoku (prędkość przechodzi płynnie, kąt się nie resetuje).
+    val angle = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val speed by androidx.compose.animation.core.animateFloatAsState(if (spinning) turnsPerSecond else 0f,
+        tween(1500), label = "fanSpeed")
+    val currentSpeed = androidx.compose.runtime.rememberUpdatedState(speed)
+    LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) androidx.compose.runtime.withFrameNanos { now ->
+            if (last != 0L) angle.floatValue = (angle.floatValue + currentSpeed.value * 360f * (now - last) / 1e9f) % 360f
+            last = now
+        }
+    }
     Canvas(Modifier.size(size)) {
         val r = this.size.minDimension / 2f
         val c = Offset(this.size.width / 2f, this.size.height / 2f)
         drawCircle(Color(0xFF0E1216), r, c)
         drawCircle(color.copy(alpha = 0.5f), r, c, style = Stroke(1.5.dp.toPx()))
-        rotate(angle, c) {
+        rotate(angle.floatValue, c) {
             for (i in 0 until 5) {
                 rotate(i * 72f, c) {
                     drawOval(color.copy(alpha = 0.85f), topLeft = Offset(c.x - r * 0.16f, c.y - r * 0.88f), size = Size(r * 0.32f, r * 0.78f))
@@ -449,8 +467,8 @@ private fun GpuTile(card: JSONObject, temp: Double, running: Boolean, modifier: 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Fan(26.dp, spin, color, if (temp > 75) 450 else 800)
-            Fan(26.dp, spin, color, if (temp > 75) 470 else 830)
+            Fan(26.dp, spin, color, fanTurnsPerSecond(temp))
+            Fan(26.dp, spin, color, fanTurnsPerSecond(temp) * 0.96f)
         }
         Text(card.optString("name").removePrefix("Nerovia "), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, modifier = Modifier.padding(top = 4.dp))
@@ -495,8 +513,8 @@ private fun AsicCard(a: JSONObject, temp: Double, running: Boolean, onDevice: (I
     ) {
         // Obudowa ASIC: dwa wentylatory na przodzie i z tyłu.
         Row(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF12161C)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Fan(36.dp, ok, color, if (temp > 75) 380 else 650)
-            Fan(36.dp, ok, color, if (temp > 75) 400 else 680)
+            Fan(36.dp, ok, color, fanTurnsPerSecond(temp, asic = true))
+            Fan(36.dp, ok, color, fanTurnsPerSecond(temp, asic = true) * 0.95f)
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(a.optString("name"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

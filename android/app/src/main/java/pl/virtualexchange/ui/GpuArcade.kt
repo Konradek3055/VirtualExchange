@@ -400,7 +400,7 @@ private fun BearBreaker() {
             frame++
         }
     }
-    val fanAngle = frame * 18f
+    val fanAngle = frame * 6f   // ok. 1 obrót na sekundę; 18° na klatkę przy 4 łopatkach migotało jak szalone
     Canvas(
         Modifier.fillMaxSize()
             .pointerInput(Unit) {
