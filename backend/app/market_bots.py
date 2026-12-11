@@ -14,6 +14,7 @@ import time
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 from typing import Iterable
 
+from . import bot_brain
 from .db import connect, transaction
 from .engine import D, get_balance, place_order, cancel_order, set_balance
 from .schemas import OrderIn
@@ -55,6 +56,10 @@ TRADER_PROFILES = (
 # Ostatnie transakcje botów i bazowa wartość portfela (do wyniku), trzymane w pamięci serwera.
 _recent_bot_trades: dict[int, list[dict]] = {}
 _base_equity: dict[int, float] = {}
+# Średnia cena zakupu pozycji botów (mózg: realizacja zysku / ucięcie straty) i ostatnia decyzja z powodem.
+# Po restarcie serwera koszt nieznanej pozycji = bieżący kurs (wynik od zera), więc nic się nie psuje.
+_avg_cost: dict[tuple[int, str], float] = {}
+_last_decision: dict[int, str] = {}
 
 _rnd = random.Random()
 
@@ -227,12 +232,20 @@ def _requote(maker_id: int, symbol: str) -> None:
                 pass
 
 
+def _reference(symbol: str, last: float, prices: list[float]) -> float:
+    """Wartość odniesienia inwestora: połowa ceny startowej, połowa średniej z ostatnich transakcji (dawniej na
+    zawsze cena startowa – po latach gry bot uznawał każdy kurs za „za drogi” albo „za tani”)."""
+    start = float(STARTER_REF_PRICES.get(symbol, D(str(last))))
+    mean = sum(prices) / len(prices) if prices else last
+    return 0.5 * start + 0.5 * mean
+
+
 def _signal_for(profile_idx: int, symbol: str) -> dict:
     with connect() as db:
         row = db.execute("SELECT last_price FROM assets WHERE symbol=?", (symbol,)).fetchone()
     last = float(row["last_price"]) if row and float(row["last_price"]) > 0 else float(STARTER_REF_PRICES.get(symbol, D("10")))
-    ref = float(STARTER_REF_PRICES.get(symbol, D(str(last))))
     prices = _recent_prices(symbol, 64)
+    ref = _reference(symbol, last, prices)
 
     def trend(window: int) -> float:
         if len(prices) < 2:
@@ -261,6 +274,7 @@ def _signal_for(profile_idx: int, symbol: str) -> dict:
         "long_trend": long_t,
         "value_gap": gap,
         "book_imbalance": imbalance,
+        "ref": ref,
     }
 
 
@@ -365,7 +379,23 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
         if price <= 0:
             price = STARTER_REF_PRICES.get(symbol, D("10"))
         usd_av, _ = get_balance(db, trader_id, "USD")
-        sym_av, _ = get_balance(db, trader_id, symbol)
+        sym_av, sym_locked = get_balance(db, trader_id, symbol)
+
+    # Mózg: najpierw istniejąca pozycja (zysk, strata, za duży udział), potem limit dokupowania.
+    held = float(sym_av + sym_locked)
+    equity = _equity(trader_id)[0]
+    weight = held * float(price) / equity if equity > 0 else 0.0
+    key = (trader_id, symbol)
+    avg = _avg_cost.get(key) or float(price)
+    mood = crypto_sentiment()["value"] if symbol in CRYPTO else None
+    managed = bot_brain.manage(profile_idx, float(price), avg, held, weight, sig.get("ref", 0.0), sig["short_trend"], mood)
+    if managed is not None and sym_av > 0:
+        qty = (sym_av * D(str(managed["fraction"]))).quantize(D("0.0001"), rounding=ROUND_DOWN)
+        if qty > 0:
+            return _execute(trader_id, symbol, "sell", qty, price, held, avg, managed["text"])
+    if side == "buy" and not bot_brain.allow_buy(profile_idx, weight):
+        _last_decision[trader_id] = f"{symbol}: pozycja to już {weight * 100:.0f}% portfela – nie dokupuję"
+        return None
 
     risk = D("0.04") if profile_idx == 3 or whale else D("0.015")
     cap = 80000.0 if whale else (40000.0 if profile_idx == 3 else 12000.0)
@@ -382,10 +412,21 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
         )
     if qty <= 0:
         return None
+    why = (f"{'Kupuję' if side == 'buy' else 'Sprzedaję'} {symbol}: sygnał {val * 100:+.2f}% "
+           f"(trend {sig['short_trend'] * 100:+.1f}%, wycena {sig['value_gap'] * 100:+.1f}%)")
+    return _execute(trader_id, symbol, side, qty, price, held, avg, why)
+
+
+def _execute(trader_id: int, symbol: str, side: str, qty: D, price: D, held: float, avg: float, why: str) -> str | None:
     try:
         res = place_order(trader_id, OrderIn(symbol=symbol, side=side, order_type="market", quantity=str(qty)))
-        if res.get("trades"):
-            _remember(trader_id, symbol, side, float(qty * price))
+        trades = res.get("trades") or []
+        if trades:
+            filled = sum(float(t["quantity"]) for t in trades)
+            fill_px = sum(float(t["quantity"]) * float(t["price"]) for t in trades) / filled if filled > 0 else float(price)
+            _avg_cost[(trader_id, symbol)] = bot_brain.update_cost(avg, held, side, filled, fill_px)
+            _remember(trader_id, symbol, side, filled * fill_px)
+            _last_decision[trader_id] = why
             return symbol
     except Exception:
         pass
@@ -488,6 +529,7 @@ def bot_overview() -> list[dict]:
             "pnl_pct": (equity / base - 1.0) * 100.0 if base > 0 else 0.0,
             "top": top,
             "recent": _recent_bot_trades.get(trader_id, []) if trader_id is not None else [],
+            "last_decision": _last_decision.get(trader_id, "") if trader_id is not None else "",
         })
     return out
 
