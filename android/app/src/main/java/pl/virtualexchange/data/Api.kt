@@ -177,6 +177,7 @@ object Api {
             prefs?.edit()?.putInt("offlineSlot", slot)?.commit()
         }
         applyMode()
+        persistFreshSlot()
     }
 
     /** Nowa symulacja od zera w bieżącym slocie (nowe saldo gracza, nowe boty i historia). */
@@ -191,6 +192,7 @@ object Api {
         }
 
         applyMode()
+        persistFreshSlot()
     }
 
     private fun applyMode() {
@@ -221,6 +223,16 @@ object Api {
 
     fun pauseBots() {
         stopBotsAndPersist()
+    }
+
+    /** Zapis gry offline teraz (aplikacja schodzi w tło – Android może ją potem zamknąć bez ostrzeżenia). */
+    fun persistNow() {
+        if (offline) market?.let { persistOffline(it) }
+    }
+
+    /** Nowa gra w slocie zapisuje się od razu – inaczej slot wyglądałby na pusty i przepadłby przy zamknięciu. */
+    private fun persistFreshSlot() {
+        if (offline && !offlinePersistenceBlocked) persistOffline(localMarket())
     }
 
     fun save(url: String, key: String) {

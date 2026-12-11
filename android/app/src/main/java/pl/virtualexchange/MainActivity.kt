@@ -59,6 +59,11 @@ import pl.virtualexchange.ui.TvTradeTab
 import pl.virtualexchange.ui.VeTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        super.onStop()
+        Api.persistNow()      // gra offline zapisana przy każdym zejściu w tło, nie tylko przy zamknięciu ekranu
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(applicationContext)
