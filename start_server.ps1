@@ -145,7 +145,11 @@ if ($env:VE_WORKERS -and [int]$env:VE_WORKERS -gt 1) {
 # Serwer działa niezależnie od telefonu. Gdyby proces padł, uruchamiamy go ponownie (Ctrl+C kończy na dobre).
 try {
     while ($true) {
+<<<<<<< HEAD
         & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host $bindHost --port 8000 --no-proxy-headers --no-server-header --no-acces-log --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 65536 --timeout-keep-alive 30 @workerArgs
+=======
+        & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host $bindHost --port 8000 --no-proxy-headers --no-server-header --no-access-log --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 65536 --timeout-keep-alive 30 @workerArgs
+>>>>>>> cc6585b (Disable Uvicorn access logs in server console)
         $code = $LASTEXITCODE
         if ($code -eq 0) { break }
         Write-Host "[VirtualExchange] Serwer zatrzymał się (kod $code) – restart za 3 s. Ctrl+C, aby zakończyć." -ForegroundColor Red
