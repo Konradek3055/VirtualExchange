@@ -231,7 +231,7 @@ Nowa aplikacja (v2):
 - Przy 50 graczach (na 2 rdzeniach dzielonych z klientami) CPU 82% średnio, świeżość p50 1,0 s.
 - Ograniczenie zapytań nie pogorszyło aktualności wykresu – poprawiło ją, bo serwer nie jest zapchany.
 - Jeden „błąd sieci” w trybie legacy (25 graczy): `RemoteProtocolError` na `/assets` – serwer zamknął bezczynne
-  połączenie keep-alive w chwili jego ponownego użycia (serwer testowy miał domyślne 5 s; `start_server.ps1`
+  połączenie keep-alive w chwili jego ponownego użycia (serwer testowy miał domyślne 5 s; `tools/serwer/start_server.ps1`
   używa 30 s, a OkHttp w aplikacji takie zapytanie ponawia sam).
 
 ## Etap 5 – przyrostowe świece (`?since=`)
@@ -350,14 +350,14 @@ Porównanie z v3 (etap 5) na tej samej bazie:
 
 ## Etap 8 – kopie zapasowe i przywracanie na Windows
 
-- Serwer robi kopie sam, gdy ustawiono `VE_BACKUP_DIR` (`start_server.ps1` ustawia domyślnie folder `backups`):
+- Serwer robi kopie sam, gdy ustawiono `VE_BACKUP_DIR` (`tools/serwer/start_server.ps1` ustawia domyślnie folder `backups`):
   co `VE_BACKUP_HOURS` (6) godzin, zostawia `VE_BACKUP_KEEP` (14) ostatnich. Po restarcie nie czeka pełnego okresu,
   jeśli ostatnia kopia jest stara, ani nie robi nowej, jeśli jest świeża; pierwsza kopia minutę po starcie.
   Kopia przez mechanizm kopii SQLite (spójna w trakcie zapisów), kontrola spójności, zapis przez plik tymczasowy;
   nieudana kopia (pełny dysk, odłączony dysk sieciowy) nie zatrzymuje gry – ponowna próba za godzinę.
 - Kopia to jeden samodzielny plik (tryb dziennika DELETE, bez `-wal`/`-shm` obok); serwer po przywróceniu sam wraca
   do WAL.
-- `python -m app.restore` / `restore_backup.bat`:
+- `python -m app.restore` / `VirtualExchange.bat` → 4:
   - `--check` – próba na kopii w katalogu tymczasowym: spójność, wymagane tabele, migracje jak przy starcie
     serwera (w osobnym procesie), porównanie liczby kont i transakcji przed i po – bieżąca baza nie jest ruszana;
   - przywrócenie odmawia, gdy serwer odpowiada na `/health` albo baza jest otwarta przez inny proces; obecna baza
@@ -377,8 +377,8 @@ działającym serwerze i przy bazie otwartej przez inny proces, harmonogram, pę
 | próba (`--check`) | 1,5 s | udana, liczby kont i transakcji zgodne po migracjach |
 | przywrócenie po zatrzymaniu serwera | 1,3 s | przywrócona, poprzednia baza w `przed-przywroceniem\20261210-200125` |
 
-Ta sama procedura **na Windowsie jest jeszcze do sprawdzenia** (tu nie ma Windowsa): `restore_backup.ps1 -Check`
-przy działającym serwerze, potem zatrzymanie serwera, `restore_backup.bat`, start serwera i zalogowanie się.
+Ta sama procedura **na Windowsie jest jeszcze do sprawdzenia** (tu nie ma Windowsa): `tools\serwer\restore_backup.ps1 -Check`
+przy działającym serwerze, potem zatrzymanie serwera, `VirtualExchange.bat` → 4, start serwera i zalogowanie się.
 Na Windowsie jest dodatkowa ochrona: otwartego pliku bazy nie da się przenieść, więc przywrócenie przy
 działającym serwerze zawiedzie także wtedy, gdyby sprawdzenie `/health` coś przeoczyło.
 
@@ -387,7 +387,7 @@ Przy okazji znaleziony błąd w samym narzędziu: sprawdzanie kopii zostawiało 
 
 ## Pomiar na komputerze właściciela (Windows 11, i7-13700F 16 rdzeni / 24 wątki, 64 GB, Python 3.14)
 
-`pomiar_wydajnosci.bat`, tryb v4 (stan po etapie 8), 40 s na rundę, limity zapytań na konto włączone:
+`VirtualExchange.bat pomiar`, tryb v4 (stan po etapie 8), 40 s na rundę, limity zapytań na konto włączone:
 
 | graczy | zapytań/s | na gracza | p50 / p95 / p99 ms | świeżość rynku p50 / p95 ms | CPU śr / maks | RAM MB | 5xx / 429 / błędy / zerwania WS |
 |---|---|---|---|---|---|---|---|
@@ -476,7 +476,7 @@ Piaskownica (2 rdzenie) po poprawkach: najdłuższe trzymanie blokady 264 ms (wc
 Jeden proces Pythona liczy tylko na jednym rdzeniu naraz (GIL), więc przy ~200 graczach i7-13700F miał wolne 15 rdzeni.
 Zamiast przepisywać serwer (np. na C++), serwer może teraz działać jako kilka procesów (`uvicorn --workers N`):
 
-- **Włączenie:** `setx VE_WORKERS 4`, nowe okno, `start_server.bat`. Domyślnie 1, czyli jak dotąd.
+- **Włączenie:** `setx VE_WORKERS 4`, nowe okno, `VirtualExchange.bat` → 1. Domyślnie 1, czyli jak dotąd.
 - **Jeden lider prac w tle** (`app/leader.py`): blokada pliku `<baza>.leader`. Boty, gospodarka, kopalnia, kopie
   i ogłoszenie kodu właściciela robi tylko proces, który ją trzyma. Gdy padnie, system zwalnia blokadę, a inny proces
   przejmuje ją w ciągu ~5 s. Start (migracje, seed) przechodzi po kolei pod `<baza>.init`.
@@ -498,5 +498,5 @@ Piaskownica (2 rdzenie), 100 graczy, 30 s, `run_all.py --workers 1` vs `--worker
 | 2 | 95 / 480 / 640 | 28 ms |
 
 Na 2 rdzeniach zysk jest mały. Na 16 rdzeniach powinien być dużo większy: zmierz u siebie
-`pomiar_wydajnosci.bat --workers 1` i `pomiar_wydajnosci.bat --workers 4`. Z ustawionym `VE_WORKERS` pomiar sam
+`VirtualExchange.bat pomiar --workers 1` i `VirtualExchange.bat pomiar --workers 4`. Z ustawionym `VE_WORKERS` pomiar sam
 bierze tę liczbę.

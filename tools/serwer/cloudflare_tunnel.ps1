@@ -1,12 +1,12 @@
 ﻿# Konfiguracja dostępu do serwera z internetu przez Cloudflare Tunnel (działa za CGNAT, bez otwierania portów).
 #
-#   cloudflare_tunnel.bat              menu
+#   VirtualExchange.bat → 2            menu
 #   cloudflare_tunnel.ps1 -Mode domain -Hostname gra.twojadomena.pl   stały adres (wymaga domeny dodanej do Cloudflare)
 #   cloudflare_tunnel.ps1 -Mode quick  tymczasowy adres *.trycloudflare.com (bez konta, zmienia się przy każdym starcie)
 #   cloudflare_tunnel.ps1 -Mode status sprawdzenie, czy serwer odpowiada pod publicznym adresem
-#   cloudflare_tunnel.ps1 -Mode off    wyłączenie tunelu (start_server przestaje go uruchamiać)
+#   cloudflare_tunnel.ps1 -Mode off    wyłączenie tunelu (start serwera przestaje go uruchamiać)
 #
-# Skrypt zapisuje ustawienie w pliku tunnel.json obok siebie. start_server.bat sam uruchamia wtedy tunel razem
+# Skrypt zapisuje ustawienie w pliku tunnel.json w głównym folderze. Start serwera sam uruchamia wtedy tunel razem
 # z serwerem (i zamyka go przy wyłączeniu serwera) oraz włącza tryb serwera publicznego:
 #   VE_ENV=production  – bez konta demo i dokumentacji API, limity zapytań zawsze włączone,
 #   VE_PROXY=cloudflare – prawdziwy adres gracza z nagłówka Cloudflare (limity działają na graczy, nie na tunel).
@@ -17,7 +17,8 @@ param(
     [int]$Port = 8000
 )
 $ErrorActionPreference = "Stop"
-$ConfigFile = Join-Path $PSScriptRoot "tunnel.json"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path   # główny folder VirtualExchange
+$ConfigFile = Join-Path $Root "tunnel.json"
 $TunnelName = "virtualexchange"
 $CfDir = Join-Path $env:USERPROFILE ".cloudflared"
 
@@ -136,7 +137,7 @@ function Setup-Domain([string]$exe) {
 
     Save-Config ([ordered]@{ mode = "domain"; hostname = $Hostname; config = $yml; port = $Port })
     Say ""
-    Say "Gotowe. Uruchom start_server.bat – tunel wystartuje razem z serwerem." Green
+    Say "Gotowe. Uruchom VirtualExchange.bat → 1 (start serwera) – tunel wystartuje razem z serwerem." Green
     Say "Adres serwera dla graczy: https://$Hostname/" Green
     Say "Żeby aplikacja graczy łączyła się sama: wpisz ten adres w pliku servers.json w repozytorium vxgra na GitHubie" Yellow
     Say "  (np. {`"name`": `"Serwer główny`", `"url`": `"https://$Hostname/`"}). Nowe APK nie jest potrzebne." Yellow
@@ -145,7 +146,7 @@ function Setup-Domain([string]$exe) {
 function Setup-Quick {
     Save-Config ([ordered]@{ mode = "quick"; port = $Port })
     Say ""
-    Say "Gotowe. Uruchom start_server.bat – po kilku sekundach pokaże adres https://...trycloudflare.com." Green
+    Say "Gotowe. Uruchom VirtualExchange.bat → 1 (start serwera) – po kilku sekundach pokaże adres https://...trycloudflare.com." Green
     Say "Uwaga: ten adres zmienia się przy każdym uruchomieniu (gracze muszą wpisać nowy), Cloudflare nie daje" Yellow
     Say "gwarancji działania i ogranicza go do 200 równoczesnych zapytań. Do stałej gry użyj własnej domeny." Yellow
 }
@@ -158,15 +159,15 @@ function Show-Status {
         $url = "https://$($cfg.hostname)/"
         Say "Adres: $url"
         if (Test-Public $url) { Say "Serwer odpowiada z internetu." Green }
-        else { Say "Brak odpowiedzi – czy działa start_server.bat? (DNS nowej subdomeny może potrzebować kilku minut)" Yellow }
+        else { Say "Brak odpowiedzi – czy działa VirtualExchange.bat → 1 (start serwera)? (DNS nowej subdomeny może potrzebować kilku minut)" Yellow }
     } else {
-        $log = Join-Path $PSScriptRoot "backend\logs\cloudflared.log"
+        $log = Join-Path $Root "backend\logs\cloudflared.log"
         $m = if (Test-Path $log) { Select-String -Path $log -Pattern "https://[a-z0-9-]+\.trycloudflare\.com" | Select-Object -Last 1 } else { $null }
         if ($m) {
             $url = $m.Matches[0].Value
             Say "Ostatni adres: $url"
             if (Test-Public $url) { Say "Serwer odpowiada z internetu." Green } else { Say "Brak odpowiedzi pod tym adresem." Yellow }
-        } else { Say "Adres pojawi się po uruchomieniu start_server.bat." }
+        } else { Say "Adres pojawi się po uruchomieniu VirtualExchange.bat → 1 (start serwera)." }
     }
 }
 
@@ -190,7 +191,7 @@ switch ($Mode) {
     "status" { Show-Status }
     "off" {
         if (Test-Path $ConfigFile) { Remove-Item $ConfigFile -Force }
-        Say "Tunel wyłączony – start_server.bat działa znowu tylko w sieci lokalnej." Green
+        Say "Tunel wyłączony – VirtualExchange.bat → 1 (start serwera) działa znowu tylko w sieci lokalnej." Green
         Say "(Tunel w koncie Cloudflare zostaje; usuniesz go w panelu: Zero Trust → Networks → Tunnels.)"
     }
 }

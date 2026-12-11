@@ -3,9 +3,9 @@
 # używaj tego tylko do zapowiedzi (np. „wraca o 18:00”, godziny działania). To, czy serwer działa, aplikacja
 # i odznaka w README vxgra sprawdzają same na żywo – bez żadnych commitów.
 #
-#   server_status.bat                         menu
-#   server_status.ps1 -Setup                  zapisanie tokenu GitHub (raz)
-#   server_status.ps1 -Set on|off|maintenance [-Note "wraca o 18:00"] [-Notice "Serwer działa 16–23"]
+#   VirtualExchange.bat → 3                   menu
+#   tools\serwer\server_status.ps1 -Setup                  zapisanie tokenu GitHub (raz)
+#   tools\serwer\server_status.ps1 -Set on|off|maintenance [-Note "wraca o 18:00"] [-Notice "Serwer działa 16–23"]
 #
 # Token: github.com → Settings → Developer settings → Fine-grained tokens → Generate new token,
 # Repository access: Only select repositories → vxgra, Permissions → Contents: Read and write.
@@ -54,7 +54,7 @@ function Put-RepoFile($name, $text, $sha, $message) {
 }
 
 function Set-Status([string]$value) {
-    if (-not (Get-Token)) { Say "Brak tokenu – uruchom server_status.ps1 -Setup" Yellow; return }
+    if (-not (Get-Token)) { Say "Brak tokenu – VirtualExchange.bat → 3 → 5 (zapisz token GitHub)" Yellow; return }
     # servers.json: status (i notka) każdego serwera z listy, opcjonalnie ogłoszenie dla wszystkich.
     $f = Get-RepoFile "servers.json"
     $json = $f.text | ConvertFrom-Json

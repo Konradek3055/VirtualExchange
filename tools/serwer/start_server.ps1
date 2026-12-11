@@ -1,5 +1,6 @@
 ﻿$ErrorActionPreference = "Stop"
-Set-Location "$PSScriptRoot\backend"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path   # główny folder VirtualExchange
+Set-Location "$Root\backend"
 
 if (-not (Test-Path ".venv\Scripts\python.exe")) {
     Write-Host "[VirtualExchange] Tworzenie środowiska .venv..." -ForegroundColor Cyan
@@ -24,7 +25,7 @@ $env:VE_ECONOMY_AUTOTICK_SECONDS = "15"
 # Kopie zapasowe bazy robi sam serwer (co 6 h, 14 ostatnich). Domyślnie folder "backups" obok skryptu;
 # lepiej wskazać inny dysk albo folder OneDrive/Google Drive (awaria dysku zabrałaby bazę razem z kopiami):
 #   setx VE_BACKUP_DIR "D:\Kopie\VirtualExchange"   (potem nowe okno PowerShell)
-if (-not $env:VE_BACKUP_DIR) { $env:VE_BACKUP_DIR = Join-Path $PSScriptRoot "backups" }
+if (-not $env:VE_BACKUP_DIR) { $env:VE_BACKUP_DIR = Join-Path $Root "backups" }
 
 # Wybór prawdziwego adresu IPv4 w sieci lokalnej (pomija vEthernet, WSL, Tailscale i link-local)
 $lanIp = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
@@ -55,7 +56,7 @@ if ($tailscaleIp) {
 Write-Host "  API Docs         : http://127.0.0.1:8000/docs" -ForegroundColor Cyan
 Write-Host "  Panel admina     : http://localhost:8000/admin/panel" -ForegroundColor Cyan
 Write-Host "  Role na serwerze : .venv\Scripts\python.exe -m app.manage list" -ForegroundColor Gray
-Write-Host "  Kopie bazy       : $env:VE_BACKUP_DIR (co 6 h; przywracanie: restore_backup.bat)" -ForegroundColor Gray
+Write-Host "  Kopie bazy       : $env:VE_BACKUP_DIR (co 6 h; przywracanie: VirtualExchange.bat → 4)" -ForegroundColor Gray
 Write-Host "====================================================" -ForegroundColor Green
 Write-Host ""
 
@@ -80,10 +81,10 @@ try {
     Write-Host "  (Nie udało się wyłączyć QuickEdit/uśpienia: $($_.Exception.Message))" -ForegroundColor DarkGray
 }
 
-# Dostęp z internetu przez Cloudflare Tunnel – gdy skonfigurowany (cloudflare_tunnel.bat zapisuje tunnel.json).
+# Dostęp z internetu przez Cloudflare Tunnel – gdy skonfigurowany (VirtualExchange.bat → 2 zapisuje tunnel.json).
 $tunnelProc = $null
 $bindHost = "0.0.0.0"
-$tunnelFile = Join-Path $PSScriptRoot "tunnel.json"
+$tunnelFile = Join-Path $Root "tunnel.json"
 if (Test-Path $tunnelFile) {
     $tcfg = Get-Content $tunnelFile -Raw | ConvertFrom-Json
     $cf = (Get-Command cloudflared -ErrorAction SilentlyContinue | Select-Object -First 1).Source
@@ -95,12 +96,12 @@ if (Test-Path $tunnelFile) {
         }
     }
     if (-not $cf) {
-        Write-Host "  Tunel: nie znaleziono cloudflared – uruchom cloudflare_tunnel.bat. Serwer działa tylko w sieci lokalnej." -ForegroundColor Red
+        Write-Host "  Tunel: nie znaleziono cloudflared – uruchom VirtualExchange.bat → 2. Serwer działa tylko w sieci lokalnej." -ForegroundColor Red
     } else {
         # Serwer publiczny: bez konta demo i dokumentacji API, limity zawsze; adres gracza z nagłówka Cloudflare.
         $env:VE_ENV = "production"
         $env:VE_PROXY = "cloudflare"
-        $logDir = Join-Path $PSScriptRoot "backend\logs"
+        $logDir = Join-Path $Root "backend\logs"
         New-Item -ItemType Directory -Force -Path $logDir | Out-Null
         $cfLog = Join-Path $logDir "cloudflared.log"
         $cfErr = Join-Path $logDir "cloudflared-console.log"

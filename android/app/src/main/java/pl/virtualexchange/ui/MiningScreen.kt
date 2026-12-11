@@ -147,7 +147,7 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
     if (!Api.offline && view == null && error.isNotEmpty()) {
         Column(Modifier.fillMaxSize().background(Tv.Bg).padding(16.dp)) {
             Text("Kopalnia", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            EmptyState("Serwer nie obsługuje jeszcze kopalni", "Zaktualizuj serwer (start_server) – nowa wersja ma wspólne sieci monet dla wszystkich graczy.")
+            EmptyState("Serwer nie obsługuje jeszcze kopalni", "Zaktualizuj serwer – nowa wersja ma wspólne sieci monet dla wszystkich graczy.")
         }
         return
     }

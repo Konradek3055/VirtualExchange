@@ -73,7 +73,7 @@ Obie uruchamiają ten sam kod gry, a różnią się sposobem uruchomienia i usta
 
 | | Lokalna (Windows) | Serwerowa (Oracle Cloud) |
 |---|---|---|
-| Start | `start_server.ps1` | `deploy/oracle/install.sh` (usługa systemd) |
+| Start | `VirtualExchange.bat` → 1 | `deploy/oracle/install.sh` (usługa systemd) |
 | Dostęp | sieć domowa albo Tailscale, `http://` | internet, `https://` (Caddy, Let's Encrypt) |
 | Tryb | rozwojowy: `/docs`, konto demo na żądanie | produkcyjny (`VE_ENV=production`): bez `/docs` i CORS, zawsze limity |
 | Kopie bazy | ręcznie | codziennie, 14 ostatnich |
@@ -84,10 +84,15 @@ Instrukcja dla Oracle krok po kroku: [`deploy/oracle/README.md`](deploy/oracle/R
 ## Szybki start: serwer na Windows
 
 ```powershell
-.\start_server.ps1
+.\VirtualExchange.bat
 ```
 
-Skrypt:
+Jedno menu do wszystkiego (skrypty leżą w `tools\serwer`): **1** start serwera, **2** dostęp z internetu
+(Cloudflare Tunnel), **3** zapowiedź dla graczy, **4** przywrócenie kopii bazy, **5** pomiar wydajności,
+**6** aktualizacja (`git pull`). Bez menu: `VirtualExchange.bat start` (np. do autostartu), `tunel`, `status`,
+`kopia`, `pomiar`, `aktualizuj`.
+
+Start serwera:
 - tworzy środowisko `.venv` i instaluje zależności,
 - włącza boty rynku i gospodarkę,
 - pokazuje adres serwera w sieci lokalnej i w Tailscale.
@@ -100,9 +105,7 @@ Serwer działa niezależnie od aplikacji: rynek, kopalnia i firmy idą dalej, ta
 
 Działa za CGNAT operatora, bez otwierania portów w routerze i bez uprawnień administratora:
 
-```powershell
-.\cloudflare_tunnel.bat
-```
+`VirtualExchange.bat` → **2**:
 
 1. **Stały adres z własną domeną (zalecane).** Potrzebna domena dodana do darmowego konta Cloudflare.
    Skrypt instaluje `cloudflared` (winget albo oficjalne wydanie Cloudflare ze sprawdzeniem podpisu), otwiera
@@ -111,9 +114,9 @@ Działa za CGNAT operatora, bez otwierania portów w routerze i bez uprawnień a
 2. **Szybki adres tymczasowy** `*.trycloudflare.com` – bez konta i domeny, do testów. Adres zmienia się przy każdym
    uruchomieniu, Cloudflare nie daje gwarancji działania i ogranicza go do 200 równoczesnych zapytań.
 
-Potem wystarczy `start_server.bat`: uruchamia tunel razem z serwerem (i zamyka go razem z nim), pokazuje publiczny
+Potem wystarczy start serwera (`VirtualExchange.bat` → 1): uruchamia tunel razem z serwerem (i zamyka go razem z nim), pokazuje publiczny
 adres i włącza tryb serwera publicznego (`VE_ENV=production`, `VE_PROXY=cloudflare`). Gracze wpisują w aplikacji
-`https://<adres>/`. Stan: `cloudflare_tunnel.ps1 -Mode status`, wyłączenie: `cloudflare_tunnel.ps1 -Mode off`.
+`https://<adres>/`. Stan i wyłączenie tunelu: w tym samym menu (2 → 3 albo 4).
 Komputer z serwerem musi być włączony; logi tunelu: `backend\logs\cloudflared.log`.
 
 ### Lista serwerów – aplikacja łączy się sama
@@ -135,25 +138,25 @@ następnym starcie albo po pierwszym błędzie połączenia, bez nowego APK.
 - Własny adres (np. serwer w sieci domowej `192.168.1.20:8000`) wpisuje się w Ustawienia → Zaawansowane.
 
 Status dla graczy: aplikacja (ekran główny, także w trybie offline) i odznaka w README vxgra sprawdzają serwer na
-żywo – bez commitów. `server_status.bat` dopisuje tylko zapowiedzi właściciela w `servers.json` vxgra: `status`
+żywo – bez commitów. `VirtualExchange.bat` → 3 dopisuje tylko zapowiedzi właściciela w `servers.json` vxgra: `status`
 (`on`, `off`, `maintenance`), `note` przy serwerze i `notice` dla wszystkich (np. godziny działania) – każda zmiana
 to jeden commit, więc tylko gdy jest coś do ogłoszenia.
 
 Stały adres za darmo: domena z [DigitalPlat FreeDomain](https://domain.digitalplat.org/) (np. `*.dpdns.org`)
-dodana do darmowego konta Cloudflare i tryb „stały adres” w `cloudflare_tunnel.bat`.
+dodana do darmowego konta Cloudflare i tryb „stały adres” w `VirtualExchange.bat` → 2.
 
 ### Kopie zapasowe
 
-Serwer sam robi kopię bazy co 6 h i trzyma 14 ostatnich (3,5 dnia) – domyślnie w folderze `backups` obok skryptu.
+Serwer sam robi kopię bazy co 6 h i trzyma 14 ostatnich (3,5 dnia) – domyślnie w folderze `backups` w głównym folderze.
 Lepiej wskazać inny dysk albo folder synchronizowany z chmurą, bo awaria dysku zabrałaby bazę razem z kopiami:
 
 ```powershell
-setx VE_BACKUP_DIR "D:\Kopie\VirtualExchange"     # potem nowe okno i start_server.bat
+setx VE_BACKUP_DIR "D:\Kopie\VirtualExchange"     # potem nowe okno i VirtualExchange.bat
 ```
 
-Przywracanie (przy **zatrzymanym** serwerze): `restore_backup.bat` – lista kopii, próba na kopii tymczasowej,
+Przywracanie (przy **zatrzymanym** serwerze): `VirtualExchange.bat` → 4 – lista kopii, próba na kopii tymczasowej,
 potwierdzenie słowem TAK. Obecna baza nie jest kasowana, tylko odkładana do `backend\przed-przywroceniem\<data>`.
-Raz na jakiś czas warto sprawdzić, czy kopie dają się przywrócić: `restore_backup.ps1 -Check` (nic nie zmienia).
+Raz na jakiś czas warto sprawdzić, czy kopie dają się przywrócić: `tools\serwer\restore_backup.ps1 -Check` (nic nie zmienia).
 
 ## Uruchomienie ręczne (Linux, macOS, Termux)
 
@@ -192,7 +195,7 @@ Tylko właściciel nadaje role administratora i developera, wymusza reset hasła
 | `VE_WS_PER_IP`, `VE_WS_TOTAL` | limit WebSocketów z jednego adresu / łącznie, domyślnie 50 / 2000 |
 | `VE_WS_PENDING_PER_IP`, `VE_WS_PENDING_TOTAL` | gniazda `/ws/v2` czekające na logowanie (najwyżej 5 s) z jednego adresu / łącznie, domyślnie 20 / 200 |
 | `VE_DEMO_ACCOUNT=1` | konto demo ze znanym kluczem, tylko do testów lokalnych |
-| `VE_ENV=production` | tryb serwera publicznego: bez konta demo i dokumentacji API, limity zapytań zawsze (ustawia go `start_server` przy tunelu) |
+| `VE_ENV=production` | tryb serwera publicznego: bez konta demo i dokumentacji API, limity zapytań zawsze (ustawia go start serwera przy tunelu) |
 | `VE_BACKUP_DIR`, `VE_BACKUP_HOURS`, `VE_BACKUP_KEEP` | kopie bazy robione przez serwer: folder, co ile godzin (domyślnie 6), ile ostatnich zostawić (14) |
 | `VE_PROXY=cloudflare` | serwer za tunelem Cloudflare: prawdziwy adres gracza z nagłówka `CF-Connecting-IP` (tylko od lokalnego `cloudflared`) – bez tego wszyscy gracze mają jeden adres i wspólne limity |
 
