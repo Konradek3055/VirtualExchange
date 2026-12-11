@@ -22,7 +22,7 @@ class OfflineFoundingTest {
         val total = m.economyTotal()
         val usd0 = m.engine.accounts.getValue(m.playerId).bal("USD").available
         val options = get(m, "founding/options")
-        assertEquals(5, options.getJSONArray("countries").length())
+        assertEquals(15, options.getJSONArray("countries").length())
         assertEquals(4, options.getJSONArray("countries").getJSONObject(0).getJSONArray("seats").length())
         val body = JSONObject().put("name", "Krótka Sp").put("description", "IT").put("sector", "technology")
             .put("legal_form", "sp_zoo").put("capital", "8000").put("seat", "sse").put("premises", "hala").put("contract", "s24")

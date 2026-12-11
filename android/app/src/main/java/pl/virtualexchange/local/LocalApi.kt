@@ -68,6 +68,8 @@ object LocalApi {
 
                 method == "GET" && route == "founding/options" -> Founding.options().toString()
                 method == "POST" && route == "founding/preview" -> m.foundingPreview(body ?: bad("Brak danych")).toString()
+                method == "POST" && route == "founding/compare" -> try { Founding.compare(body ?: JSONObject()).toString() }
+                    catch (e: Founding.Error) { bad(e.message ?: "Błędne dane") }
 
                 method == "POST" && parts[0] == "companies" && parts.size == 3 &&
                     parts[2] in setOf("withdraw", "amend", "submit", "premises", "tax_form") ->

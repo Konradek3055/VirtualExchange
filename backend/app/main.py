@@ -371,6 +371,11 @@ def founding_preview(body:dict, x_api_key:str|None=Header(default=None)):
     account_from_key(x_api_key)
     return production.founding_preview(body or {})
 
+@app.post("/founding/compare")
+def founding_compare(body:dict, x_api_key:str|None=Header(default=None)):
+    account_from_key(x_api_key)
+    return production.founding_compare(body or {})
+
 @app.post("/companies/private")
 def companies_found(body:dict, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)

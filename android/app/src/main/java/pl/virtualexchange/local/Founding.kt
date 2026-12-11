@@ -435,6 +435,8 @@ object Founding {
             }
             "distributed" -> return d("0")
         }
+        if (tf.has("zero_below_revenue") && dec(t, "year_revenue") <= d(tf.getString("zero_below_revenue")))
+            return d("0")                                 // ulga dla małych firm (np. ZEA do 3 mln AED przychodu)
         val profit = revenue.subtract(expense)
         val loss = dec(t, "loss_carry")
         if (profit.signum() <= 0) {
@@ -654,7 +656,7 @@ object Founding {
             val u = c.optJSONObject("ubo")
             val ins = c.getJSONObject("insurance")
             countries.put(JSONObject().put("id", c.getString("id")).put("label", c.getString("label")).put("flag", c.getString("flag"))
-                .put("note", c.getString("note")).put("wage", c.getString("wage")).put("rent", c.getString("rent"))
+                .put("region", c.getString("region")).put("note", c.getString("note")).put("wage", c.getString("wage")).put("rent", c.getString("rent"))
                 .put("demand", c.getString("demand")).put("forms", formsJson).put("seats", JSONArray(seats(c)))
                 .put("tax_forms", taxesJson).put("contracts", contractsJson)
                 .put("insurance", JSONObject().put("label", ins.getString("label")).put("note", ins.getString("note")))
@@ -663,5 +665,58 @@ object Founding {
                 .put("dividend_tax", c.getString("dividend_tax")).put("dividend_label", c.getString("dividend_label")))
         }
         return JSONObject().put("countries", countries).put("premises", JSONArray(DATA.getJSONArray("premises").toString()))
+    }
+
+    private val SAMPLE_LIMIT = d("1000000000")
+
+    /**
+     * Ten sam biznes w każdym kraju: opłaty, czas rejestracji, koszty stałe roku i podatek od przykładowego roku
+     * (jak founding.compare na serwerze).
+     */
+    fun compare(body: JSONObject): JSONArray {
+        val revenue: BigDecimal
+        val expense: BigDecimal
+        try {
+            revenue = pyDecimal(str(body, "sample_revenue", "30000")) ?: throw Error("Przykładowy przychód i koszt: od 0 do 1 000 000 000 USD")
+            expense = pyDecimal(str(body, "sample_expense", "20000")) ?: throw Error("Przykładowy przychód i koszt: od 0 do 1 000 000 000 USD")
+        } catch (_: NumberFormatException) { throw Error("Nieprawidłowy przykładowy przychód lub koszt") }
+        for (v in listOf(revenue, expense))
+            if (v.signum() < 0 || v > SAMPLE_LIMIT) throw Error("Przykładowy przychód i koszt: od 0 do 1 000 000 000 USD")
+        val rev = money(revenue)
+        val exp = money(expense)
+        val out = JSONArray()
+        for (c in COUNTRY_LIST) {
+            val form = choice(body, "legal_form", "jdg")
+            val b = JSONObject().put("name", "Porównanie").put("description", str(body, "description")).put("country", c.getString("id"))
+                .put("sector", choice(body, "sector", "services")).put("legal_form", form)
+                .put("premises", choice(body, "premises", "biuro")).put("seat", choice(body, "seat", "miasto"))
+            if (form in FORM_IDS) {
+                if (seat(c, b.getString("seat")) == null) b.put("seat", "miasto")
+                b.put("capital", forms(c).getJSONObject(form).getString("min_capital"))
+            }
+            val row = JSONObject().put("country", c.getString("id")).put("country_label", c.getString("label"))
+                .put("flag", c.getString("flag")).put("region", c.getString("region"))
+            val app = try { validate(b) } catch (e: Error) { out.put(row.put("error", e.message)); continue }
+            val pv = preview(app)
+            val st = JSONObject().put("country", c.getString("id")).put("sector", app.sector).put("legal_form", form)
+                .put("seat", app.seat).put("tax_form", app.taxForm)
+            val t = tax0().put("period_revenue", plain(rev)).put("period_expense", plain(exp)).put("year_revenue", plain(rev))
+            val insurance = periodInsurance(st, t)
+            val tax = periodTax(st, t)
+            val fixed = money(d(pv.getString("rent_hour")).add(d(pv.getString("insurance_hour"))).multiply(BigDecimal(TAX_YEAR)))
+            val u = c.optJSONObject("ubo")
+            out.put(row.put("legal_label", forms(c).getJSONObject(form).getString("label"))
+                .put("min_capital", forms(c).getJSONObject(form).getString("min_capital"))
+                .put("fees", pv.getString("fees")).put("hours", pv.getInt("hours")).put("rent_hour", pv.getString("rent_hour"))
+                .put("insurance_hour", pv.getString("insurance_hour")).put("insurance_label", pv.getString("insurance_label"))
+                .put("wage_mult", pv.getString("wage_mult")).put("demand_mult", pv.getString("demand_mult"))
+                .put("tax_label", pv.getString("tax_label")).put("sample_tax", plain(tax)).put("sample_insurance", plain(insurance))
+                .put("fixed_year", plain(fixed))
+                .put("first_year", plain(money(d(pv.getString("fees")).add(fixed).add(tax).add(insurance))))
+                .put("withdraw_tax", if (form == "sp_zoo") c.getString("dividend_tax") else "0")
+                .put("dividend_label", pv.getString("dividend_label"))
+                .put("ubo", if (u != null && form == "sp_zoo") u.getString("register") else ""))
+        }
+        return out
     }
 }

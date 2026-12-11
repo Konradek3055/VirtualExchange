@@ -423,6 +423,8 @@ def _period_tax(st: dict, t: dict) -> D:
         return money(revenue * rate)
     if tf["kind"] == "distributed":
         return D("0")
+    if "zero_below_revenue" in tf and _dec(t, "year_revenue") <= D(tf["zero_below_revenue"]):
+        return D("0")                                     # ulga dla małych firm (np. ZEA do 3 mln AED przychodu)
     profit = revenue - expense
     loss = _dec(t, "loss_carry")
     if profit <= 0:
@@ -621,7 +623,8 @@ def options() -> dict:
     for c in DATA["countries"]:
         u = c.get("ubo")
         out.append(dict(
-            id=c["id"], label=c["label"], flag=c["flag"], note=c["note"], wage=c["wage"], rent=c["rent"], demand=c["demand"],
+            id=c["id"], label=c["label"], flag=c["flag"], region=c["region"], note=c["note"], wage=c["wage"], rent=c["rent"],
+            demand=c["demand"],
             forms=[dict(id=k, label=f["label"], min_capital=f["min_capital"], note=f["note"], tax=f["tax"])
                    for k, f in c["forms"].items()],
             seats=[dict(s, sectors=list(s["sectors"])) for s in seats(c)],
@@ -633,3 +636,52 @@ def options() -> dict:
             ubo=dict(register=u["register"], deadline=u["deadline"], fine=u["fine"]) if u else None,
             dividend_tax=c["dividend_tax"], dividend_label=c["dividend_label"]))
     return dict(countries=out, premises=DATA["premises"])
+
+
+def compare(body: dict) -> list[dict]:
+    """Ten sam biznes w każdym kraju: opłaty, czas rejestracji, koszty stałe roku i podatek od przykładowego roku.
+
+    Z wniosku brane są branża, forma, lokal i siedziba (gdy kraj jej nie ma – duże miasto); forma opodatkowania
+    i umowa są domyślne dla kraju, kapitał co najmniej minimalny. Przykładowy rok: sample_revenue / sample_expense."""
+    try:
+        raw = [str(body.get("sample_revenue", "30000")), str(body.get("sample_expense", "20000"))]
+        if any("_" in r for r in raw):                   # jak przy kapitale: bez „1_000” (Kotlin też odrzuca)
+            raise ValueError(raw)
+        revenue, expense = D(raw[0]), D(raw[1])
+    except Exception:
+        raise FoundingError("Nieprawidłowy przykładowy przychód lub koszt")
+    for v in (revenue, expense):
+        if not v.is_finite() or v < 0 or v > D("1000000000"):
+            raise FoundingError("Przykładowy przychód i koszt: od 0 do 1 000 000 000 USD")
+    revenue, expense = money(revenue), money(expense)
+    out = []
+    for c in DATA["countries"]:
+        form = _choice(body, "legal_form", "jdg")
+        b = dict(name="Porównanie", description=str(body.get("description", "")), country=c["id"],
+                 sector=_choice(body, "sector", "services"), legal_form=form, premises=_choice(body, "premises", "biuro"),
+                 seat=_choice(body, "seat", "miasto"))
+        if form in FORM_IDS:
+            if _seat(c, b["seat"]) is None:
+                b["seat"] = "miasto"
+            b["capital"] = c["forms"][form]["min_capital"]
+        row = dict(country=c["id"], country_label=c["label"], flag=c["flag"], region=c["region"])
+        try:
+            app = validate(b)
+        except FoundingError as e:
+            out.append(dict(row, error=str(e)))
+            continue
+        pv = preview(app)
+        st = dict(country=c["id"], sector=app["sector"], legal_form=form, seat=app["seat"], tax_form=app["tax_form"])
+        t = dict(_tax0(), period_revenue=str(revenue), period_expense=str(expense), year_revenue=str(revenue))
+        insurance = _period_insurance(st, t)
+        tax = _period_tax(st, t)
+        fixed = money((D(pv["rent_hour"]) + D(pv["insurance_hour"])) * TAX_YEAR)
+        u = c.get("ubo")
+        out.append(dict(row, legal_label=c["forms"][form]["label"], min_capital=c["forms"][form]["min_capital"],
+                        fees=pv["fees"], hours=pv["hours"], rent_hour=pv["rent_hour"], insurance_hour=pv["insurance_hour"],
+                        insurance_label=pv["insurance_label"], wage_mult=pv["wage_mult"], demand_mult=pv["demand_mult"],
+                        tax_label=pv["tax_label"], sample_tax=str(tax), sample_insurance=str(insurance), fixed_year=str(fixed),
+                        first_year=str(money(D(pv["fees"]) + fixed + tax + insurance)),
+                        withdraw_tax=c["dividend_tax"] if form == "sp_zoo" else "0", dividend_label=pv["dividend_label"],
+                        ubo=u["register"] if u and form == "sp_zoo" else ""))
+    return out

@@ -48,7 +48,8 @@ def _total_usd():
 def test_options_and_preview(client):
     _, h = _player(client, "Planista")
     o = client.get("/founding/options").json()
-    assert [c["id"] for c in o["countries"]] == ["pl", "de", "uk", "us", "ee"]
+    assert [c["id"] for c in o["countries"]][:5] == ["pl", "de", "uk", "us", "ee"] and len(o["countries"]) == 15
+    assert {c["region"] for c in o["countries"]} == {"Europa", "Ameryka Północna", "Azja i Pacyfik", "Bliski Wschód"}
     pl = o["countries"][0]
     assert {s["id"] for s in pl["seats"]} == {"metropolia", "miasto", "male_miasto", "sse"} and pl["seats"][0]["label"] == "Metropolia (Warszawa)"
     assert {t["id"] for t in pl["tax_forms"]} == {"skala", "liniowy", "ryczalt", "cit"}
@@ -324,3 +325,35 @@ def test_conversion_needs_country_share_capital(client):
     c = client.get(f"/companies/{key}/development", headers=h).json()
     assert c["legal_form"] == "sp_zoo" and c["tax_form"] == "gmbh" and c["insurance_hour"] == "0"
     assert any(o["id"] == "transparenz" and o["status"] == "todo" for o in c["obligations"])
+
+
+def test_compare_countries_and_small_business_relief(client):
+    """Porównanie krajów dla tego samego biznesu i ulga dla małych firm w ZEA."""
+    _, h = _player(client, "Porownujacy")
+    rows = client.post("/founding/compare", json=dict(legal_form="sp_zoo", sector="technology", premises="biuro",
+                                                      sample_revenue="30000", sample_expense="20000"), headers=h).json()
+    by = {r["country"]: r for r in rows}
+    assert len(rows) == 15 and by["ee"]["sample_tax"] == "0" and by["ae"]["sample_tax"] == "0"
+    assert by["pl"]["sample_tax"] == "900.00" and by["ie"]["sample_tax"] == "1250.00" and by["sg"]["withdraw_tax"] == "0"
+    assert by["de"]["ubo"] == "Transparenzregister" and by["uk"]["ubo"] == ""
+    assert D(by["ch"]["first_year"]) == D(by["ch"]["fees"]) + D(by["ch"]["fixed_year"]) + D(by["ch"]["sample_tax"])
+    assert client.post("/founding/compare", json=dict(sample_revenue="abc"), headers=h).status_code == 400
+    assert client.post("/founding/compare", json={}).status_code == 401
+    # ZEA: do 3 mln AED przychodu (w grze ok. 302 000 USD) – 0%; powyżej 9% od zysku ponad próg.
+    st = dict(country="ae", sector="technology", seat="miasto", tax_form="ae_ct", legal_form="sp_zoo")
+    small = dict(founding._tax0(), period_revenue="300000", period_expense="0", year_revenue="300000")
+    assert founding._period_tax(st, small) == 0
+    big = dict(founding._tax0(), period_revenue="400000", period_expense="300000", year_revenue="400000")
+    assert founding._period_tax(st, big) == D("5598.00")                    # (100 000 − 37 800) × 9%
+    assert founding._period_tax(dict(st, seat="freezone"), dict(big)) == 0   # kwalifikowana firma ze strefy wolnej
+
+
+def test_new_countries_register_and_pay_their_taxes(client):
+    _, h = _player(client, "Swiatowy", usd="300000")
+    for cid, form, sector, prem in [("fr", "jdg", "services", "coworking"), ("jp", "sp_zoo", "technology", "biuro"),
+                                    ("ae", "jdg", "consumer", "lokal"), ("ie", "sp_zoo", "food", "lokal"), ("cz", "jdg", "industry", "hala")]:
+        r = client.post("/companies/private", json=dict(name=f"Firma {cid}", description=LONG, sector=sector, legal_form=form,
+                                                         capital="20000", country=cid, premises=prem), headers=h)
+        assert r.status_code == 200, r.text
+        c = register(client, h, r.json()["business_id"])
+        assert c["country"] == cid and c["stage"] == "OPERATING"

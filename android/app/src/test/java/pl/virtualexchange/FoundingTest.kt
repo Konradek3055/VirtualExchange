@@ -51,6 +51,14 @@ class FoundingTest {
         }
     }
 
+    @Test fun countryComparisonMatchesServer() {
+        val c = exp.getJSONArray("compares")
+        for (i in 0 until c.length()) {
+            val e = c.getJSONObject(i)
+            same("porównanie $i: ${e.getJSONObject("body")}", e.getJSONObject("out"), result { Founding.compare(e.getJSONObject("body")) })
+        }
+    }
+
     @Test fun legacyCompaniesMatchServer() {
         val l = exp.getJSONArray("legacy")
         for (i in 0 until l.length()) {

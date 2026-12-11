@@ -628,6 +628,13 @@ def founding_preview(body: dict) -> dict:
     return founding.preview(app)
 
 
+def founding_compare(body: dict) -> list[dict]:
+    try:
+        return founding.compare(body)
+    except founding.FoundingError as e:
+        raise HTTPException(400, str(e))
+
+
 def found_company(account_id: int, owner_name: str, body: dict) -> dict:
     """Wniosek o założenie firmy: wybory gracza (siedziba, lokal, podatki, umowa), opłaty z góry, potem formalności
     trwające godziny gry (founding.py). Kapitał trafia do kasy firmy, opłaty do gospodarki."""

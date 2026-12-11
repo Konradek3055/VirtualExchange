@@ -44,7 +44,11 @@ bodies = [OK, dict(OK, name="Żółw Sp. z o.o."), dict(OK, name="NOWA-FIRMA"), 
           dict(OK, country="de", legal_form="sp_zoo", capital="10000", contract="notariusz"),
           dict(OK, country="us", tax_form="liniowy"), dict(OK, country="ee", tax_form="ettevotluskonto"),
           dict(OK, country="ee", legal_form="sp_zoo", tax_form="ee_distributed"), dict(OK, country=None),
-          dict(OK, country="", legal_form="sp_zoo", capital="6000")]
+          dict(OK, country="", legal_form="sp_zoo", capital="6000"),
+          dict(OK, country="ae", seat="freezone", sector="technology"), dict(OK, country="ae", seat="freezone", sector="food"),
+          dict(OK, country="ch", legal_form="sp_zoo", capital="8999.99"), dict(OK, country="fr", tax_form="micro"),
+          dict(OK, country="jp", legal_form="sp_zoo"), dict(OK, country="cz", tax_form="pausal_60"),
+          dict(OK, country="ae", legal_form="sp_zoo", tax_form="ae_ct"), dict(OK, country="sg", seat="sse")]
 validate = [dict(body=b, out=v(b)) for b in bodies]
 
 APPS = [
@@ -61,6 +65,17 @@ APPS = [
     dict(OK, name="Tallinn Code", country="ee", legal_form="sp_zoo", sector="technology", premises="biuro"),
     dict(OK, name="Tartu Konto", country="ee", tax_form="ettevotluskonto", premises="dom", sector="services"),
     dict(OK, name="Kölner Laden", country="de", premises="lokal", sector="food", seat="male_miasto"),
+    dict(OK, name="Dubai Labs", country="ae", legal_form="sp_zoo", sector="technology", seat="freezone"),
+    dict(OK, name="Dublin Bakery", country="ie", premises="lokal", sector="food"),
+    dict(OK, name="Paris Conseil", country="fr", tax_form="micro", premises="coworking"),
+    dict(OK, name="Praha Kod", country="cz", legal_form="sp_zoo", sector="technology"),
+    dict(OK, name="Zurich Uhren", country="ch", legal_form="sp_zoo", capital="12000", sector="industry", premises="hala"),
+    dict(OK, name="Tokyo Ramen", country="jp", premises="lokal", sector="food", seat="metropolia"),
+    dict(OK, name="Lion City Tech", country="sg", legal_form="sp_zoo", sector="technology"),
+    dict(OK, name="Sydney Surf", country="au", premises="lokal", sector="consumer"),
+    dict(OK, name="Toronto Apps", country="ca", legal_form="sp_zoo", sector="technology"),
+    dict(OK, name="Rotterdam Haven", country="nl", premises="biuro", sector="services"),
+    dict(OK, name="Abu Dhabi Trade", country="ae", sector="consumer", premises="lokal"),
 ]
 apps = [F.validate(a, TAKEN) for a in APPS]
 previews = [F.preview(a) for a in apps]
@@ -115,7 +130,7 @@ def run(i, app):
             rec["fixed"] = [str(rent), str(zus)]
             rec["pay"] = str(F.tax_hour(st, rev, exp + rent + zus, cash))
         rec["eta"] = F.registration_hours_left(st)
-        if h % 24 == 0 or rec["ops"] or rec["fine"] != "0":
+        if h % 48 == 0 or rec["ops"] or rec["fine"] != "0":
             rec["view"] = F.view(st)
         out["hours"].append(rec)
     out["final"] = st
@@ -135,8 +150,25 @@ for st in [dict(legal_form="jdg", employees=3), dict(legal_form="sp_zoo", employ
     F.on_converted(conv)
     legacy.append(dict(before=before, ensured=st, converted=conv, view=F.view(st)))
 
+compare_bodies = [dict(legal_form="sp_zoo", sector="technology", premises="biuro"),
+                  dict(legal_form="jdg", sector="services", premises="coworking", sample_revenue="80000", sample_expense="20000"),
+                  dict(legal_form="jdg", sector="food", premises="lokal", seat="sse", sample_revenue="5000", sample_expense="9000"),
+                  dict(legal_form="sp_zoo", sector="industry", premises="hala", seat="freezone", sample_revenue="900000", sample_expense="100000"),
+                  dict(legal_form="sp_zoo", sector="services", premises="hala"), dict(legal_form="sa"),
+                  dict(sample_revenue="abc"), dict(sample_revenue="nan"), dict(sample_expense="-1"), dict(sample_revenue="1_000"),
+                  dict(sample_revenue=12345.5, sample_expense=0)]
+
+
+def cmp(b):
+    try:
+        return dict(ok=F.compare(b))
+    except F.FoundingError as e:
+        return dict(error=str(e))
+
+
+compares = [dict(body=b, out=cmp(b)) for b in compare_bodies]
 names = [[n, F.normalize_name(n)] for n in ["Żółw Sp. z o.o.", "ĄĆĘŁŃÓŚŹŻ", "spzoo", "Ala ma kota SP Z O O", "x-1_y"]]
 zus = [[c, f, h, str(F.insurance_hour(c, f, h))] for c in F.COUNTRIES for f in ("jdg", "sp_zoo") for h in (0, 143, 144, 719, 720)]
 
 print(json.dumps(dict(taken=TAKEN, validate=validate, previews=list(zip([a for a in apps], previews)), options=F.options(),
-                      sims=sims, legacy=legacy, names=names, zus=zus), ensure_ascii=False, default=str))
+                      sims=sims, legacy=legacy, names=names, zus=zus, compares=compares), ensure_ascii=False, default=str))
