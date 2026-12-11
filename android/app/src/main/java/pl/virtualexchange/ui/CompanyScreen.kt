@@ -35,12 +35,7 @@ import java.util.Locale
 
 @Composable
 fun TvCompanyTab(store: Store, scope: CoroutineScope) {
-    var name by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var startupCapital by remember { mutableStateOf("5000") }
-    var sector by remember { mutableStateOf("technology") }
-    var legalForm by remember { mutableStateOf("sp_zoo") }
-    var creating by remember { mutableStateOf(false) }
+    val foundingOptions = rememberFoundingOptions()
     var formOpen by remember { mutableStateOf<Boolean?>(null) }
     var privateCompanies by remember { mutableStateOf(listOf<JSONObject>()) }
     var developments by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
@@ -149,80 +144,12 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                     Text(if (open) "▲" else "▼", color = Tv.Gold, fontSize = 14.sp)
                 }
                 if (open) {
-                Spacer(Modifier.height(9.dp))
-                TvInput("Nazwa firmy", name, { name = it }, placeholder = "np. Nova Robotics")
-                Spacer(Modifier.height(8.dp))
-                TvInput("Opis działalności", description, { description = it }, placeholder = "Czym będzie zajmować się firma?")
-                Spacer(Modifier.height(8.dp))
-                TvInput("Kapitał startowy USD", startupCapital,
-                    { startupCapital = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.replace(',', '.') },
-                    keyboard = KeyboardType.Decimal, placeholder = "5000")
-                Text("Forma prawna", color = Tv.Muted, fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 5.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    OutlinedButton(onClick = { legalForm = "jdg" }, modifier = Modifier.weight(1f)) {
-                        Text(if (legalForm == "jdg") "✓ JDG" else "JDG", fontSize = 10.sp)
+                Spacer(Modifier.height(6.dp))
+                FoundingWizard(store, scope, foundingOptions, privateLimitReached) {
+                    scope.launch {
+                        try { privateCompanies = Api.getArray("companies/private", auth = true).objects() }
+                        catch (_: Exception) { store.message = "Wniosek złożony. Lista nie odświeżyła się — otwórz ponownie zakładkę Firmy." }
                     }
-                    OutlinedButton(onClick = { legalForm = "sp_zoo" }, modifier = Modifier.weight(1f)) {
-                        Text(if (legalForm == "sp_zoo") "✓ SP. Z O.O." else "SP. Z O.O.", fontSize = 10.sp)
-                    }
-                }
-                Text("Branża", color = Tv.Muted, fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 5.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf("technology" to "TECH", "industry" to "PRZEMYSŁ", "consumer" to "HANDEL",
-                        "food" to "ŻYWNOŚĆ", "services" to "USŁUGI").forEach { (key, label) ->
-                        OutlinedButton(
-                            onClick = { sector = key },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 3.dp, vertical = 7.dp),
-                        ) {
-                            Text(if (sector == key) "✓ $label" else label, fontSize = 8.sp)
-                        }
-                    }
-                }
-                Text(
-                    if (legalForm == "sp_zoo") "Minimalny kapitał: 5 000 USD • rejestracja: 400 USD"
-                    else "Minimalny kapitał: 1 500 USD • rejestracja: 150 USD",
-                    color = Tv.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp),
-                )
-                Button(
-                    onClick = {
-                        creating = true
-                        scope.launch {
-                            try {
-                                Api.post("companies/private", JSONObject()
-                                    .put("name", name.trim())
-                                    .put("description", description.trim())
-                                    .put("capital", startupCapital.trim())
-                                    .put("sector", sector)
-                                    .put("legal_form", legalForm))
-                                store.message = "Firma została zarejestrowana. Trwa przygotowanie do rozpoczęcia działalności."
-                                name = ""
-                                description = ""
-                                startupCapital = if (legalForm == "sp_zoo") "5000" else "1500"
-                                try {
-                                    privateCompanies = Api.getArray("companies/private", auth = true).objects()
-                                } catch (_: Exception) {
-                                    store.message = "Firma utworzona. Lista nie odświeżyła się — otwórz ponownie zakładkę Spółki."
-                                }
-                            } catch (error: Exception) {
-                                store.message = error.message ?: "Nie udało się zarejestrować firmy."
-                            } finally {
-                                creating = false
-                            }
-                        }
-                    },
-                    enabled = !creating && !privateLimitReached && name.trim().length in 3..60 &&
-                        (startupCapital.toBigDecimalOrNull()?.let {
-                            it >= if (legalForm == "sp_zoo") java.math.BigDecimal("5000") else java.math.BigDecimal("1500")
-                        } ?: false),
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Tv.Gold),
-                    shape = RoundedCornerShape(11.dp),
-                ) {
-                    Text(if (creating) "REJESTRACJA..." else if (privateLimitReached) "LIMIT WYKORZYSTANY" else "ZAREJESTRUJ FIRMĘ",
-                        color = Color(0xFF181A20), fontWeight = FontWeight.Bold)
                 }
                 if (store.message.isNotBlank()) Text(store.message, color = Tv.Muted, fontSize = 11.sp,
                     modifier = Modifier.padding(top = 8.dp))
@@ -271,6 +198,9 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
                         }
                     },
                 )
+                FormalitiesCard(business, foundingOptions, busyCompany == businessId) { op, body, ok ->
+                    runCompanyAction(businessId, op, body, ok)
+                }
                 if (business.optString("stage") == "OPERATING" || business.optString("stage") == "IPO_REVIEW") {
                     ProductionEntry { productionKey = businessId }
                 }
@@ -399,8 +329,10 @@ private fun PrivateBusinessCard(
         }
         when (stage) {
             "REGISTERING" -> Text(
-                "Trwa rejestracja i przygotowanie operacyjne. Pozostało około ${state.optInt("registration_hours_left")} godzin gry.",
-                color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
+                if (state.optInt("registration_hours_left") < 0) "Rejestracja wstrzymana: sąd wezwał do uzupełnienia wniosku – popraw opis w Formalnościach."
+                else "Trwa rejestracja (formalności poniżej). Pozostało około ${state.optInt("registration_hours_left")} godzin gry.",
+                color = if (state.optInt("registration_hours_left") < 0) Tv.Gold else Tv.Muted, fontSize = 11.sp,
+                modifier = Modifier.padding(top = 9.dp))
             "CONVERTING" -> Text(
                 "Trwa przekształcenie w spółkę z o.o. Pozostało około ${state.optInt("registration_hours_left")} godzin gry.",
                 color = Tv.Blue, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
@@ -433,6 +365,10 @@ private fun PrivateBusinessCard(
                         Text("Złóż wniosek o IPO", color = Color(0xFF181A20), fontWeight = FontWeight.SemiBold)
                     }
                 } else {
+                    val blockers = state.optJSONArray("ipo_blockers")
+                    if (blockers != null && blockers.length() > 0)
+                        Text("Przed IPO załatw: " + (0 until blockers.length()).joinToString(", ") { blockers.getString(it) },
+                            color = Tv.Gold, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
                     val remaining = (72 - state.optInt("operating_hours")).coerceAtLeast(0)
                     Text("Firma musi jeszcze prowadzić działalność i zbudować wyniki. Minimalna historia do IPO: 72 godziny gry; pozostało co najmniej $remaining h.",
                         color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
