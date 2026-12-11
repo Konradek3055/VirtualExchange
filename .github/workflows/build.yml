@@ -3,8 +3,15 @@ name: VirtualExchange Build
 on:
   push:
     branches: [main, beta, "feature/**"]
+    # Same zmiany w opisach nie budują APK od nowa.
+    paths-ignore: ["**.md", "public/**"]
   pull_request:
   workflow_dispatch:
+
+# Nowy push na tę samą gałąź przerywa poprzednie budowanie – nie płacimy za wynik, którego nikt nie użyje.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend:
@@ -115,7 +122,11 @@ jobs:
           if-no-files-found: error
 
   screens:
-    # Zrzuty ekranu interfejsu (Robolectric). Nie blokuje budowania APK.
+    # Zrzuty ekranu interfejsu (Robolectric). Nie blokuje budowania APK. Oszczędza minuty CI w prywatnym repo:
+    # tylko na main, ręcznie (Run workflow) albo gdy opis commita zawiera [zrzuty].
+    if: >-
+      github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[zrzuty]')
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

@@ -138,7 +138,7 @@ function Setup-Domain([string]$exe) {
     Say ""
     Say "Gotowe. Uruchom start_server.bat – tunel wystartuje razem z serwerem." Green
     Say "Adres serwera dla graczy: https://$Hostname/" Green
-    Say "Żeby aplikacja graczy łączyła się sama: wpisz ten adres w pliku public/servers.json w repozytorium na GitHubie" Yellow
+    Say "Żeby aplikacja graczy łączyła się sama: wpisz ten adres w pliku servers.json w repozytorium vxgra na GitHubie" Yellow
     Say "  (np. {`"name`": `"Serwer główny`", `"url`": `"https://$Hostname/`"}). Nowe APK nie jest potrzebne." Yellow
 }
 

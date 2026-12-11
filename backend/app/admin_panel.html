@@ -74,6 +74,9 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+// Wszystko z serwera (nazwy, czat, ustawienia) trafia do HTML przez esc() – żadnych znaczników z danych graczy.
+const esc = (v) => String(v ?? "").replace(/[&<>"'`]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "`": "&#96;" })[c]);
+const num = (v) => Number.isFinite(Number(v)) ? Number(v) : 0;
 // Klucz trzymamy tylko w pamięci karty: odświeżenie strony = ponowne logowanie.
 let key = "";
 let myRole = "";
@@ -93,24 +96,24 @@ async function load() {
   $("stats").innerHTML = [["Gracze", s.players], ["Online (15 min)", s.online_15min], ["Transakcje", s.trades], ["Transakcje 24 h", s.trades_24h],
     ["Otwarte zlecenia", s.open_orders], ["Aktywa", s.assets], ["Górnicy", s.miners], ["Wiadomości", s.chat_messages], ["USD w obiegu", fmt(s.usd_total)],
     ["Firmy (działa)", `${s.companies} (${s.companies_operating})`], ["Kasa firm", fmt(s.companies_cash)], ["Moc koparek firm", s.company_farm_hash + " MH/s"]]
-    .map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("") +
-    (s.economy_error ? `<div class="stat"><b class="banned">!</b><span>${s.economy_error.replace(/</g, "&lt;")}</span></div>` : "");
-  $("players").innerHTML = d.players.map((p, i) => `<tr>
-      <td>${i + 1}</td><td class="${p.banned ? "banned" : ""}">${p.username}${p.has_password ? "" : ' <span class="tag">bez hasła</span>'}</td>
-      <td class="${p.role === "admin" || p.role === "owner" ? "admin" : ""}">${p.role}</td><td class="num">${fmt(p.equity)}</td><td class="num">${fmt(p.usd)}</td><td>${ago(p.last_seen)}</td>
+    .map(([l, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("") +
+    (s.economy_error ? `<div class="stat"><b class="banned">!</b><span>${esc(s.economy_error)}</span></div>` : "");
+  $("players").innerHTML = d.players.map((p, i) => { const id = num(p.id); return `<tr>
+      <td>${i + 1}</td><td class="${p.banned ? "banned" : ""}">${esc(p.username)}${p.has_password ? "" : ' <span class="tag">bez hasła</span>'}</td>
+      <td class="${p.role === "admin" || p.role === "owner" ? "admin" : ""}">${esc(p.role)}</td><td class="num">${fmt(p.equity)}</td><td class="num">${fmt(p.usd)}</td><td>${ago(p.last_seen)}</td>
       <td><div class="row" style="margin:0">
-        <button onclick="grant(${p.id})">USD ±</button>
-        <button onclick="act(${p.id},'mute',{minutes:60})">Wycisz 1 h</button>
-        <button onclick="act(${p.id},'mute',{minutes:0})">Odcisz</button>
-        <button class="red" onclick="act(${p.id},'ban',{banned:${!p.banned}})">${p.banned ? "Odblokuj" : "Zablokuj"}</button>
-        ${myRole === "owner" && p.role !== "owner" ? `<select onchange="act(${p.id},'role',{role:this.value})"><option value="">rola…</option><option value="player">gracz</option><option value="developer">developer</option><option value="admin">admin</option></select>` : ""}
-        ${myRole === "owner" && p.role !== "owner" ? `<button onclick="resetpw(${p.id})">Wymuś reset hasła</button><button class="red" onclick="delacc(${p.id},'${p.username}')">Usuń konto</button>` : ""}</div></td></tr>`).join("");
-  $("settings").innerHTML = Object.entries(d.settings).map(([k, v]) => `<div class="row"><label style="width:170px" class="muted">${k}</label><input data-k="${k}" value="${String(v).replace(/"/g, "&quot;")}" style="flex:1"></div>`).join("");
-  $("asset").innerHTML = d.assets.map((a) => `<option value="${a.symbol}">${a.symbol} · ${a.last_price}</option>`).join("");
+        <button onclick="grant(${id})">USD ±</button>
+        <button onclick="act(${id},'mute',{minutes:60})">Wycisz 1 h</button>
+        <button onclick="act(${id},'mute',{minutes:0})">Odcisz</button>
+        <button class="red" onclick="act(${id},'ban',{banned:${!p.banned}})">${p.banned ? "Odblokuj" : "Zablokuj"}</button>
+        ${myRole === "owner" && p.role !== "owner" ? `<select onchange="act(${id},'role',{role:this.value})"><option value="">rola…</option><option value="player">gracz</option><option value="developer">developer</option><option value="admin">admin</option></select>` : ""}
+        ${myRole === "owner" && p.role !== "owner" ? `<button onclick="resetpw(${id})">Wymuś reset hasła</button><button class="red" data-name="${esc(p.username)}" onclick="delacc(${id},this.dataset.name)">Usuń konto</button>` : ""}</div></td></tr>`; }).join("");
+  $("settings").innerHTML = Object.entries(d.settings).map(([k, v]) => `<div class="row"><label style="width:170px" class="muted">${esc(k)}</label><input data-k="${esc(k)}" value="${esc(v)}" style="flex:1"></div>`).join("");
+  $("asset").innerHTML = d.assets.map((a) => `<option value="${esc(a.symbol)}">${esc(a.symbol)} · ${esc(a.last_price)}</option>`).join("");
   $("scale").textContent = "Czas kopalni: " + d.mining_time_scale + "× (minuta = " + (d.mining_time_scale / 60).toFixed(1) + " h gry)";
-  $("log").innerHTML = d.log.map((l) => `<tr><td>${new Date(l.created_at * 1000).toLocaleString("pl-PL")}</td><td>${l.admin}</td><td>${l.action}</td><td>${String(l.details).replace(/</g, "&lt;")}</td></tr>`).join("");
+  $("log").innerHTML = d.log.map((l) => `<tr><td>${new Date(num(l.created_at) * 1000).toLocaleString("pl-PL")}</td><td>${esc(l.admin)}</td><td>${esc(l.action)}</td><td>${esc(l.details)}</td></tr>`).join("");
   const chat = await api("GET", "chat?channel=global");
-  $("chat").innerHTML = chat.slice().reverse().map((m) => `<div><b class="${m.role === "admin" ? "admin" : ""}">${m.username}</b>: ${m.text.replace(/</g, "&lt;")} <button class="red" onclick="delmsg(${m.id})">usuń</button></div>`).join("") || '<span class="muted">Brak wiadomości</span>';
+  $("chat").innerHTML = chat.slice().reverse().map((m) => `<div><b class="${m.role === "admin" ? "admin" : ""}">${esc(m.username)}</b>: ${esc(m.text)} <button class="red" onclick="delmsg(${num(m.id)})">usuń</button></div>`).join("") || '<span class="muted">Brak wiadomości</span>';
 }
 async function act(id, op, body) { try { await api("POST", `admin/players/${id}/${op}`, body); toast("Zrobione"); load(); } catch (e) { toast(e.message); } }
 function grant(id) { const a = prompt("Kwota (ujemna odejmuje), np. 5000 albo 2 BTC:", "5000"); if (!a) return; const [amount, symbol] = a.trim().split(/\s+/); act(id, "grant", { amount, symbol: symbol || "USD" }); }
@@ -127,7 +130,7 @@ $("go").onclick = async () => {
 $("logout").onclick = () => { key = ""; location.reload(); };
 $("sendbc").onclick = async () => { try { await api("POST", "admin/broadcast", { text: $("bc").value }); $("bc").value = ""; toast("Wysłano"); load(); } catch (e) { toast(e.message); } };
 $("savesettings").onclick = async () => { const body = {}; document.querySelectorAll("#settings input").forEach((i) => body[i.dataset.k] = i.value); try { await api("POST", "admin/settings", body); toast("Zapisano"); load(); } catch (e) { toast(e.message); } };
-$("setprice").onclick = async () => { try { await api("POST", `admin/assets/${$("asset").value}/price`, { price: $("price").value }); toast("Cena ustawiona"); load(); } catch (e) { toast(e.message); } };
+$("setprice").onclick = async () => { try { await api("POST", `admin/assets/${encodeURIComponent($("asset").value)}/price`, { price: $("price").value }); toast("Cena ustawiona"); load(); } catch (e) { toast(e.message); } };
 $("step").onclick = async () => { try { await api("POST", "admin/mining/step", { hours: Number($("hours").value) }); toast("Kopalnia przewinięta"); load(); } catch (e) { toast(e.message); } };
 setInterval(() => { if (key) load().catch(() => {}); }, 15000);
 </script>

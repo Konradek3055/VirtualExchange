@@ -82,6 +82,7 @@ try {
 
 # Dostęp z internetu przez Cloudflare Tunnel – gdy skonfigurowany (cloudflare_tunnel.bat zapisuje tunnel.json).
 $tunnelProc = $null
+$bindHost = "0.0.0.0"
 $tunnelFile = Join-Path $PSScriptRoot "tunnel.json"
 if (Test-Path $tunnelFile) {
     $tcfg = Get-Content $tunnelFile -Raw | ConvertFrom-Json
@@ -111,6 +112,12 @@ if (Test-Path $tunnelFile) {
             $cfArgs = "tunnel --no-autoupdate --logfile `"$cfLog`" --url http://127.0.0.1:$port"
         }
         $tunnelProc = Start-Process -FilePath $cf -ArgumentList $cfArgs -WindowStyle Hidden -PassThru -RedirectStandardError $cfErr
+        # Z tunelem gracze wchodzą przez Cloudflare (HTTPS), więc serwer słucha tylko na tym komputerze – nikt w sieci
+        # lokalnej nie połączy się zwykłym http:// z pominięciem tunelu. Gra w domu po LAN: setx VE_LAN 1.
+        if ($env:VE_LAN -ne "1") {
+            $bindHost = "127.0.0.1"
+            Write-Host "  Sieć lokalna     : wyłączona (tylko przez tunel; włączenie: setx VE_LAN 1)" -ForegroundColor Gray
+        }
         if ($tcfg.mode -eq "domain") {
             Write-Host "  Internet (tunel) : https://$($tcfg.hostname)/" -ForegroundColor Green
         } else {
@@ -138,7 +145,7 @@ if ($env:VE_WORKERS -and [int]$env:VE_WORKERS -gt 1) {
 # Serwer działa niezależnie od telefonu. Gdyby proces padł, uruchamiamy go ponownie (Ctrl+C kończy na dobre).
 try {
     while ($true) {
-        & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 65536 --timeout-keep-alive 30 @workerArgs
+        & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host $bindHost --port 8000 --no-proxy-headers --no-server-header --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 65536 --timeout-keep-alive 30 @workerArgs
         $code = $LASTEXITCODE
         if ($code -eq 0) { break }
         Write-Host "[VirtualExchange] Serwer zatrzymał się (kod $code) – restart za 3 s. Ctrl+C, aby zakończyć." -ForegroundColor Red

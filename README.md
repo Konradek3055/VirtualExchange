@@ -118,10 +118,11 @@ Komputer z serwerem musi być włączony; logi tunelu: `backend\logs\cloudflared
 
 ### Lista serwerów – aplikacja łączy się sama
 
-W trybie online aplikacja nie wymaga wpisywania adresu. Czyta listę [`public/servers.json`](public/servers.json)
-z tego repozytorium (najpierw gałąź `main`, potem `beta`; kopia jedzie też w APK) i łączy się z pierwszym
-serwerem, który odpowiada. Gdy serwer zmieni adres, wystarczy poprawić plik na GitHubie – telefony graczy
-przełączą się same przy następnym starcie albo po pierwszym błędzie połączenia, bez nowego APK.
+W trybie online aplikacja nie wymaga wpisywania adresu. Czyta listę `servers.json` z publicznego repozytorium
+[vxgra](https://github.com/Konradek3055/vxgra) (tam są też APK do pobrania; kopia listy z
+[`public/servers.json`](public/servers.json) jedzie w APK) i łączy się z pierwszym serwerem, który odpowiada.
+Gdy serwer zmieni adres, wystarczy poprawić `servers.json` w vxgra – telefony graczy przełączą się same przy
+następnym starcie albo po pierwszym błędzie połączenia, bez nowego APK.
 
 ```json
 { "format": 1, "servers": [ { "name": "Serwer główny", "url": "https://gra.twojadomena.dpdns.org/" } ] }

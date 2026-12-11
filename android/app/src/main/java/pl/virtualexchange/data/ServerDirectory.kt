@@ -14,10 +14,9 @@ object ServerDirectory {
     const val MAX_BYTES = 64 * 1024
     private const val MAX_SERVERS = 20
 
-    /** Najpierw gałąź main, a gdy jej nie ma albo nie ma tam pliku – beta. */
+    /** Publiczne repozytorium vxgra (APK i lista serwerów); kod gry jest w osobnym, prywatnym. */
     val REMOTE = listOf(
-        "https://raw.githubusercontent.com/Konradek3055/VirtualExchange/main/public/servers.json",
-        "https://raw.githubusercontent.com/Konradek3055/VirtualExchange/beta/public/servers.json",
+        "https://raw.githubusercontent.com/Konradek3055/vxgra/main/servers.json",
     )
 
     private val HOST = Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$")

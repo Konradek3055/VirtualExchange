@@ -397,7 +397,8 @@ object Api {
             } else {
                 serverState.value = ServerState(ServerState.Phase.SEARCHING)
                 val listAge = now - (prefs?.getLong("serverDirectoryAt", 0L) ?: 0L)
-                if (force || listAge > 10 * 60_000) refreshServerList()
+                // Świeża lista najwyżej raz na minutę (np. przy przerwie technicznej 503 ponowne szukanie idzie co 20 s).
+                if ((force && listAge > 60_000) || listAge > 10 * 60_000) refreshServerList()
                 val list = serverList()
                 var found: ServerEntry? = null
                 for (entry in ServerDirectory.order(list, preferredServer, prefs?.getString("autoUrl", null))) {

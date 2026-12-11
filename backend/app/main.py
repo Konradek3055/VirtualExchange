@@ -148,6 +148,11 @@ _SECURITY_HEADERS = {
     "Cache-Control": "no-store",
 }
 
+# Panel administratora: skrypt tylko z tej strony, zapytania tylko do tego serwera. Nawet gdyby ktoś przemycił
+# w danych (np. w czacie) kod strony, klucz admina nie wyjdzie do obcego adresu (connect-src/img-src 'self').
+_PANEL_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+              "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     """Nagłówki bezpieczeństwa dla każdej odpowiedzi (panel administratora nie da się osadzić w ramce,
@@ -155,7 +160,81 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     for k, v in _SECURITY_HEADERS.items():
         response.headers.setdefault(k, v)
+    if request.url.path == "/admin/panel":
+        response.headers["Content-Security-Policy"] = _PANEL_CSP
+    if _PROD:
+        # Serwer publiczny działa tylko przez HTTPS (Cloudflare / Caddy) – przeglądarka ma nie próbować http://.
+        response.headers.setdefault("Strict-Transport-Security", "max-age=15552000")
     return response
+
+
+MAX_BODY_BYTES = int(os.environ.get("VE_MAX_BODY", str(256 * 1024)))
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+class BodyLimit:
+    """Limit rozmiaru treści zapytania (domyślnie 256 KB). Gra wysyła małe JSON-y; bez limitu jedno zapytanie
+    na kilkaset MB zajęłoby pamięć serwera. Działa też dla treści bez nagłówka Content-Length (chunked)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        for name, value in scope.get("headers", ()):
+            if name == b"content-length":
+                try:
+                    too_big = int(value) > MAX_BODY_BYTES
+                except ValueError:
+                    too_big = True
+                if too_big:
+                    return await self._reject(send)
+        seen = 0
+        started = False
+        exceeded = False
+
+        async def limited_receive():
+            nonlocal seen, exceeded
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > MAX_BODY_BYTES:
+                    exceeded = True
+                    raise _BodyTooLarge()
+            return message
+
+        async def tracking_send(message):
+            nonlocal started
+            if exceeded:
+                # FastAPI zamienia przerwany odczyt treści na 400 – graczowi odpowiadamy właściwym 413.
+                if message["type"] == "http.response.start" and not started:
+                    started = True
+                    await self._reject(send)
+                return
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except _BodyTooLarge:
+            if not started:
+                await self._reject(send)
+
+    @staticmethod
+    async def _reject(send):
+        body = '{"detail":"Za duże zapytanie"}'.encode()
+        await send({"type": "http.response.start", "status": 413, "headers": [
+            (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()),
+            (b"x-content-type-options", b"nosniff"), (b"cache-control", b"no-store"), (b"connection", b"close")]})
+        await send({"type": "http.response.body", "body": body})
+
+
+app.add_middleware(BodyLimit)   # dodany ostatni = warstwa zewnętrzna, przed limiterem i resztą
 
 
 _seen: dict[int, float] = {}
