@@ -577,7 +577,7 @@ class OfflineMarket(
             val cash = stateDecimal(state, "cash")
             if (cash < amount) throw EngineError("Za mało środków w kasie firmy")
             val tax = Founding.withdrawTax(state, amount)
-            state.put("cash", Founding.money(cash.subtract(amount)).toPlainString())
+            state.put("cash", cash.subtract(amount).toPlainString())
                 .put("withdrawn_total", Founding.money(stateDecimal(state, "withdrawn_total").add(amount)).toPlainString())
             if (tax.signum() > 0) {
                 householdPool = householdPool.add(tax)
@@ -595,7 +595,7 @@ class OfflineMarket(
         if (fee > cash) throw EngineError("Firma potrzebuje ${fee.toPlainString()} USD na przeprowadzkę (kasa: ${cash.toPlainString()} USD)")
         Founding.act(state, op, body)
         if (fee.signum() > 0) {
-            state.put("cash", Founding.money(cash.subtract(fee)).toPlainString())
+            state.put("cash", cash.subtract(fee).toPlainString())
                 .put("expense_total", stateDecimal(state, "expense_total").add(fee).stripTrailingZeros().toPlainString())
             householdPool = householdPool.add(fee)
         }
@@ -874,13 +874,15 @@ class OfflineMarket(
             val fine = Founding.hour(state).min(stateDecimal(state, "cash").max(BigDecimal.ZERO))
             if (wasRegistering && state.optString("stage") == "OPERATING") state.put("operating_since", simNow)
             if (fine.signum() > 0) {
-                state.put("cash", Founding.money(stateDecimal(state, "cash").subtract(fine)).toPlainString())
+                state.put("cash", stateDecimal(state, "cash").subtract(fine).toPlainString())
                     .put("expense_total", stateDecimal(state, "expense_total").add(fine).stripTrailingZeros().toPlainString())
                 householdPool = householdPool.add(fine)
             }
         }
         // Księga godziny: przychody i koszty z usług i produkcji (różnica sum), potem czynsz, ZUS i podatek.
-        val taxBooks = privateBusinesses.values.filter { it.optString("stage") in listOf("OPERATING", "IPO_REVIEW") }
+        // Także spółki po IPO założone przez graczy (jak na serwerze: notowana spółka dalej płaci czynsz i CIT).
+        val taxBooks = (privateBusinesses.values.filter { it.optString("stage") in listOf("OPERATING", "IPO_REVIEW") } +
+            companyDevelopment.values.filter { it.has("formalities") })
             .associateWith { stateDecimal(it, "revenue_total") to stateDecimal(it, "expense_total") }
 
         // Popyt i przychody są dzielone między wszystkie działające firmy.
@@ -902,22 +904,24 @@ class OfflineMarket(
 
     /** Czynsz, ZUS właściciela i księga podatkowa prywatnych firm za mijającą godzinę (jak production.economy_hour). */
     private fun settleFounding(books: Map<JSONObject, Pair<BigDecimal, BigDecimal>>) {
+        // Debiut kopiuje stan firmy do spółek giełdowych – rozliczamy tylko obiekty, które nadal są w grze.
+        val live = (privateBusinesses.values + companyDevelopment.values).toSet()
         for ((state, start) in books) {
-            if (state.optString("stage") !in listOf("OPERATING", "IPO_REVIEW")) continue
+            if (state !in live || state.optString("stage") !in listOf("OPERATING", "IPO_REVIEW", "PUBLIC")) continue
             val revenue = stateDecimal(state, "revenue_total").subtract(start.first)
             var expense = stateDecimal(state, "expense_total").subtract(start.second)
             val (rentH, zusH) = Founding.fixedHour(state)
             for ((kind, amount) in listOf("rent_paid_total" to rentH, "zus_paid_total" to zusH)) {
                 val paid = amount.min(stateDecimal(state, "cash").max(BigDecimal.ZERO))
                 if (paid.signum() <= 0) continue
-                state.put("cash", Founding.money(stateDecimal(state, "cash").subtract(paid)).toPlainString())
+                state.put("cash", stateDecimal(state, "cash").subtract(paid).toPlainString())
                     .put(kind, Founding.money(stateDecimal(state, kind).add(paid)).toPlainString())
                 householdPool = householdPool.add(paid)
                 expense = expense.add(paid)
             }
             val tax = Founding.taxHour(state, revenue, expense, stateDecimal(state, "cash"))
             if (tax.signum() > 0) {
-                state.put("cash", Founding.money(stateDecimal(state, "cash").subtract(tax)).toPlainString())
+                state.put("cash", stateDecimal(state, "cash").subtract(tax).toPlainString())
                 householdPool = householdPool.add(tax)
                 expense = expense.add(tax)
             }

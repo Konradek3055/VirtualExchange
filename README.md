@@ -49,7 +49,10 @@ produkcji i wprowadzają spółki na giełdę. Wszystkie pieniądze są wirtualn
 - Dane, licencje i pensje badaczy płaci się gospodarstwom domowym, a one płacą za dostęp do modeli – pieniądze krążą.
 
 **Firmy i gospodarka**
-- Rejestracja firmy, zakłady, łańcuchy dostaw od surowca do sklepu, drzewa rozwoju dla każdej branży.
+- Zakładanie firmy krok po kroku: forma prawna (JDG albo spółka z o.o.), siedziba (metropolia, miasto, małe miasto, specjalna strefa ekonomiczna), lokal (od mieszkania po halę), forma opodatkowania, a dla spółki umowa przez S24 albo u notariusza. Każdy wybór zmienia płace, czynsz, liczbę klientów i limit pracowników.
+- Formalności trwają godziny gry: CEIDG, ZUS, konto, najem albo umowa, konto spółki i KRS. Sąd może wezwać do uzupełnienia, a po wpisie trzeba zgłosić beneficjenta (CRBR), inaczej jest kara.
+- Podatki rozliczane co 24 h gry (skala, liniowy, ryczałt, CIT) z odliczaniem strat, zaległościami i odsetkami. Do tego czynsz i ZUS właściciela JDG. Wypłaty dla właściciela: z JDG bez podatku, ze spółki jako dywidenda z 19% podatku.
+- Zakłady, łańcuchy dostaw od surowca do sklepu, drzewa rozwoju dla każdej branży.
 - Rynek towarów z cenami z podaży i popytu. Umowy dostaw między firmami graczy, z karami za braki.
 - Przekształcenie w spółkę z o.o., IPO na giełdę i dywidendy dla akcjonariuszy.
 - Księgowość: bilans, rachunek zysków i strat, przepływy pieniężne. Pieniądze krążą między graczami, firmami i gospodarstwami domowymi, nie biorą się znikąd.
