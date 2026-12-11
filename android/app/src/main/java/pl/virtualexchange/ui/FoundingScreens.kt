@@ -119,7 +119,9 @@ private fun CountryComparison(form: String, sector: String, premises: String, se
             rows = Api.postArray("founding/compare", body).objects()
         } catch (e: Exception) { error = e.message ?: "Nie udało się porównać krajów" }
     }
-    TvCard(Modifier.padding(vertical = 4.dp).animateContentSize()) {
+    // Obramowany blok zamiast karty w karcie (kreator już leży na karcie – to samo tło dawało dziwne wcięcie).
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp))
+        .border(1.dp, Tv.Line, RoundedCornerShape(10.dp)).padding(10.dp).animateContentSize()) {
         Text("Porównanie krajów", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text("Ten sam biznes (branża i lokal z kreatora) – koszt pierwszego roku gry: opłaty, czynsz i składki przez rok oraz podatek od przykładowego roku.",
             color = Tv.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
@@ -143,7 +145,7 @@ private fun CountryComparison(form: String, sector: String, premises: String, se
         val list = rows
         if (list == null) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp), color = Tv.Gold, trackColor = Tv.Chip)
-            return@TvCard
+            return@Column
         }
         val sorted = if (sortByMarket) list.sortedByDescending { it.optString("demand_mult").toDoubleOrNull() ?: 0.0 }
             else list.sortedBy { it.optString("first_year").toDoubleOrNull() ?: Double.MAX_VALUE }
