@@ -32,9 +32,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -193,23 +200,44 @@ fun displayName(name: String): String = name.removeSuffix(" (symulacja)")
 @Composable
 fun TvTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, big: Boolean = false) {
     val scroll = rememberScrollState()
+    // Położenie zakładek w pasku – wybrana zakładka sama przewija się na ekran (np. ostatnia, ucięta przy krawędzi).
+    val lefts = remember(labels.size) { IntArray(labels.size) }
+    val widths = remember(labels.size) { IntArray(labels.size) }
+    var viewport by remember { mutableIntStateOf(0) }
+    val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }
+    LaunchedEffect(selected, viewport) {
+        if (selected !in labels.indices || viewport == 0) return@LaunchedEffect
+        val left = lefts[selected]
+        val right = left + widths[selected]
+        val target = when {
+            left - edge < scroll.value -> left - edge
+            right + edge > scroll.value + viewport -> right + edge - viewport
+            else -> null
+        }
+        if (target != null) scroll.animateScrollTo(target.coerceIn(0, scroll.maxValue))
+    }
     // Zakładki, które nie mieszczą się na ekranie, wygaszają się przy prawej krawędzi – widać, że można przewinąć.
-    Box(modifier) {
+    Box(modifier.onSizeChanged { viewport = it.width }) {
     Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(if (big) 20.dp else 18.dp)) {
         labels.forEachIndexed { i, label ->
             val sel = i == selected
+            val color by androidx.compose.animation.animateColorAsState(if (sel) Color.White else Tv.Muted,
+                androidx.compose.animation.core.tween(200), label = "zakładka")
+            val bar by androidx.compose.animation.core.animateDpAsState(if (sel) 16.dp else 0.dp,
+                androidx.compose.animation.core.spring(dampingRatio = 0.7f, stiffness = 600f), label = "podkreślenie")
             Column(
-                Modifier.clickable { onSelect(i) }.padding(vertical = 6.dp),
+                Modifier.onGloballyPositioned { c ->
+                    if (i < lefts.size) { lefts[i] = c.positionInParent().x.toInt(); widths[i] = c.size.width }
+                }.clickable { onSelect(i) }.padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    label, color = if (sel) Color.White else Tv.Muted,
+                    label, color = color,
                     fontSize = if (big) 17.sp else 14.sp,
                     fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1,
                 )
                 Box(
-                    Modifier.padding(top = 5.dp).width(16.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
-                        .background(if (sel) Tv.Gold else Color.Transparent)
+                    Modifier.padding(top = 5.dp).width(bar).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Tv.Gold)
                 )
             }
         }

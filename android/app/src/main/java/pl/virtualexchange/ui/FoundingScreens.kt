@@ -1,5 +1,17 @@
 package pl.virtualexchange.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,10 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +54,11 @@ private fun money(s: String): String = fmtUsd(s.toDoubleOrNull() ?: 0.0)
 /** „2.000” → „2”, „1.380” → „1.38”. */
 private fun mult(s: String): String = s.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: s
 
+/** Iloczyn mnożników („1.6” × „1.25” → „2”) do pokazania łącznego wpływu kraju i siedziby. */
+private fun times(a: String, b: String): String =
+    (a.toBigDecimalOrNull() ?: java.math.BigDecimal.ONE).multiply(b.toBigDecimalOrNull() ?: java.math.BigDecimal.ONE)
+        .stripTrailingZeros().toPlainString()
+
 /** 0.26375 → „26,375%”, 0.19 → „19%”. */
 private fun pctLabel(rate: Double): String =
     java.math.BigDecimal(rate * 100).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().replace('.', ',') + "%"
@@ -48,7 +67,7 @@ private fun pctLabel(rate: Double): String =
 @Composable
 private fun ChoiceCard(title: String, note: String, selected: Boolean, enabled: Boolean, extra: String = "", onClick: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp))
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).animateContentSize()
             .background(if (selected) Color(0xFF2A2410) else Tv.Chip)
             .border(1.dp, if (selected) Tv.Gold else Color.Transparent, RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, onClick = onClick).padding(12.dp),
@@ -80,6 +99,87 @@ fun rememberFoundingOptions(): JSONObject? {
     return options
 }
 
+/**
+ * Ten sam biznes we wszystkich krajach (founding/compare): koszt pierwszego roku przy przykładowych liczbach,
+ * opłaty, czas rejestracji, podatek i składki, podatek od wypłaty i wielkość rynku. Dotknięcie wiersza wybiera kraj.
+ */
+@Composable
+private fun CountryComparison(form: String, sector: String, premises: String, selected: String,
+                              onForm: (String) -> Unit, onPick: (String) -> Unit) {
+    var revenue by remember { mutableStateOf("30000") }
+    var expense by remember { mutableStateOf("20000") }
+    var rows by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var error by remember { mutableStateOf("") }
+    var sortByMarket by remember { mutableStateOf(false) }
+    LaunchedEffect(form, sector, premises, revenue, expense) {
+        error = ""
+        try {
+            val body = JSONObject().put("legal_form", form).put("sector", sector).put("premises", premises)
+                .put("sample_revenue", revenue.ifBlank { "0" }).put("sample_expense", expense.ifBlank { "0" })
+            rows = Api.postArray("founding/compare", body).objects()
+        } catch (e: Exception) { error = e.message ?: "Nie udało się porównać krajów" }
+    }
+    TvCard(Modifier.padding(vertical = 4.dp).animateContentSize()) {
+        Text("Porównanie krajów", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text("Ten sam biznes (branża i lokal z kreatora) – koszt pierwszego roku gry: opłaty, czynsz i składki przez rok oraz podatek od przykładowego roku.",
+            color = Tv.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("jdg" to "Jednoosobowa", "sp_zoo" to "Spółka").forEach { (id, label) ->
+                OutlinedButton(onClick = { onForm(id) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
+                    Text(if (form == id) "✓ $label" else label, fontSize = 11.sp)
+                }
+            }
+            OutlinedButton(onClick = { sortByMarket = !sortByMarket }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)) {
+                Text(if (sortByMarket) "Wg rynku" else "Wg kosztu", fontSize = 11.sp)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvInput("Przychód w roku (USD)", revenue, { revenue = it.filter(Char::isDigit).take(9) },
+                modifier = Modifier.weight(1f), keyboard = KeyboardType.Number)
+            TvInput("Koszty w roku (USD)", expense, { expense = it.filter(Char::isDigit).take(9) },
+                modifier = Modifier.weight(1f), keyboard = KeyboardType.Number)
+        }
+        if (error.isNotEmpty()) Text(error, color = Tv.Down, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+        val list = rows
+        if (list == null) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp), color = Tv.Gold, trackColor = Tv.Chip)
+            return@TvCard
+        }
+        val sorted = if (sortByMarket) list.sortedByDescending { it.optString("demand_mult").toDoubleOrNull() ?: 0.0 }
+            else list.sortedBy { it.optString("first_year").toDoubleOrNull() ?: Double.MAX_VALUE }
+        val cheapest = sorted.firstOrNull { !it.has("error") }?.optString("country")
+        sorted.forEach { r ->
+            val id = r.optString("country")
+            Column(
+                Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp))
+                    .background(if (id == selected) Color(0xFF2A2410) else Tv.Chip)
+                    .clickable(enabled = !r.has("error")) { onPick(id) }.padding(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${r.optString("flag")} ${r.optString("country_label")}", color = Color.White, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    if (r.has("error")) Text("niedostępne", color = Tv.Muted, fontSize = 11.sp)
+                    else Text("${money(r.optString("first_year"))} USD", color = if (id == cheapest && !sortByMarket) Tv.Up else Tv.Gold,
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (r.has("error")) {
+                    Text(r.optString("error"), color = Tv.Muted, fontSize = 10.sp)
+                } else {
+                    Text("${r.optString("legal_label")} · rejestracja ${r.optInt("hours")} h · opłaty ${money(r.optString("fees"))} USD",
+                        color = Tv.Muted, fontSize = 10.sp)
+                    val ins = r.optString("sample_insurance").toDoubleOrNull() ?: 0.0
+                    Text("podatek ${money(r.optString("sample_tax"))} USD" + (if (ins > 0) " + ${r.optString("insurance_label")} ${fmtUsd(ins)} USD" else "") +
+                        " · czynsz i stałe składki ${money(r.optString("fixed_year"))} USD/rok", color = Tv.Muted, fontSize = 10.sp)
+                    val wd = r.optString("withdraw_tax").toDoubleOrNull() ?: 0.0
+                    Text("klienci ×${mult(r.optString("demand_mult"))} · płace ×${mult(r.optString("wage_mult"))}" +
+                        (if (form == "sp_zoo") " · wypłata ${if (wd > 0) pctLabel(wd) else "0%"}" else "") +
+                        r.optString("ubo").let { if (it.isNotEmpty()) " · $it" else "" }, color = Tv.Muted, fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
 /** Kreator: forma i branża → siedziba i lokal → podatki (i umowa spółki) → dane → podsumowanie z kosztami. */
 @Composable
 fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, limitReached: Boolean, onCreated: () -> Unit) {
@@ -97,6 +197,7 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
     var preview by remember { mutableStateOf<JSONObject?>(null) }
     var previewError by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var showCompare by remember { mutableStateOf(false) }
 
     if (options == null) {
         Text("Wczytywanie opcji zakładania firmy…", color = Tv.Muted, fontSize = 12.sp)
@@ -130,13 +231,35 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
 
     val titles = listOf("Kraj", "Forma", "Miejsce", "Podatki", "Dane", "Podsumowanie")
     TvTabs(titles.mapIndexed { i, t -> "${i + 1}. $t" }, step, { step = it })
-    when (step) {
+    // Kroki przesuwają się w stronę, w którą idzie gracz (dalej – z prawej, wstecz – z lewej).
+    AnimatedContent(
+        targetState = step,
+        transitionSpec = {
+            val dir = if (targetState > initialState) 1 else -1
+            (slideInHorizontally(tween(260)) { it / 6 * dir } + fadeIn(tween(220))) togetherWith
+                (slideOutHorizontally(tween(200)) { -it / 6 * dir } + fadeOut(tween(160)))
+        },
+        label = "krok kreatora",
+    ) { current ->
+    Column {
+    when (current) {
         0 -> {
             StepTitle("Kraj rejestracji", "Prawo kraju decyduje o urzędach, podatkach, składkach właściciela i kosztach. Uproszczone, stan na 2026.")
-            countries.forEach { c ->
-                ChoiceCard("${c.optString("flag")} ${c.optString("label")}", c.optString("note"), countryId == c.optString("id"), true,
-                    "płace ×${c.optString("wage")} · czynsz ×${c.optString("rent")} · klienci ×${c.optString("demand")}") {
-                    countryId = c.optString("id")
+            OutlinedButton(onClick = { showCompare = !showCompare }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text(if (showCompare) "Ukryj porównanie krajów" else "Porównaj kraje dla tego biznesu", fontSize = 12.sp)
+            }
+            if (showCompare) CountryComparison(form, sector, premises, countryId, { form = it }) { id ->
+                countryId = id
+                showCompare = false
+            }
+            countries.groupBy { it.optString("region") }.forEach { (region, list) ->
+                Text(region.uppercase(), color = Tv.Gold, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+                list.forEach { c ->
+                    ChoiceCard("${c.optString("flag")} ${c.optString("label")}", c.optString("note"), countryId == c.optString("id"), true,
+                        "płace ×${c.optString("wage")} · czynsz ×${c.optString("rent")} · klienci ×${c.optString("demand")}") {
+                        countryId = c.optString("id")
+                    }
                 }
             }
         }
@@ -160,7 +283,8 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
             StepTitle("Siedziba", "Wpływa na płace, czynsz i liczbę klientów (razem z poziomem kosztów kraju).")
             seats.forEach { s ->
                 ChoiceCard(s.optString("label"), s.optString("note"), seat == s.optString("id"), seatOk(s),
-                    "płace ×${s.optString("wage")} · czynsz ×${s.optString("rent")} · klienci ×${s.optString("demand")}") {
+                    "płace ×${times(country.optString("wage"), s.optString("wage"))} · czynsz ×${times(country.optString("rent"), s.optString("rent"))}" +
+                        " · klienci ×${times(country.optString("demand"), s.optString("demand"))}") {
                     seat = s.optString("id")
                 }
             }
@@ -270,6 +394,8 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
             }
         }
     }
+    }
+    }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (step > 0) OutlinedButton(onClick = { step-- }, modifier = Modifier.weight(1f)) { Text("Wstecz", fontSize = 12.sp) }
         if (step < titles.size - 1) Button(onClick = { step++ }, modifier = Modifier.weight(1f),
@@ -300,7 +426,11 @@ fun FormalitiesCard(state: JSONObject, options: JSONObject?, busy: Boolean, onAc
     var showPremises by remember(id) { mutableStateOf(false) }
     var showTax by remember(id) { mutableStateOf(false) }
     val obligations = state.optJSONArray("obligations").objects()
-    TvCard {
+    // Pulsowanie statusów, które czekają na gracza (wezwanie sądu, zgłoszenie z terminem, spóźnienie).
+    val pulse by rememberInfiniteTransition(label = "obowiązki").animateFloat(
+        initialValue = 1f, targetValue = 0.45f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "puls")
+    TvCard(Modifier.animateContentSize()) {
         Text("Formalności i finanse firmy", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text("${state.optString("country_flag")} ${state.optString("country_label")} · ${state.optString("seat_label")} · ${state.optString("premises_label")}" +
             state.optString("contract_label").let { if (it.isNotEmpty()) " · $it" else "" },
@@ -314,8 +444,14 @@ fun FormalitiesCard(state: JSONObject, options: JSONObject?, busy: Boolean, onAc
                         Text(o.optString("label"), color = Color.White, fontSize = 12.sp)
                         if (o.optString("note").isNotEmpty()) Text(o.optString("note"), color = Tv.Muted, fontSize = 10.sp)
                     }
-                    Text(line, color = color, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    val status = o.optString("status")
+                    Text(line, color = color, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = if (status in listOf("notice", "todo", "late")) Modifier.alpha(pulse) else Modifier)
                 }
+                // Krok w urzędzie trwa – pasek „w toku”, żeby było widać, że gra go liczy.
+                if (o.optString("status") == "in_progress")
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 3.dp).height(2.dp),
+                        color = Tv.Blue, trackColor = Tv.Chip)
                 when (o.optString("status")) {
                     "notice" -> {
                         TvInput("Poprawiony opis działalności", amend, { amend = it.take(500) })

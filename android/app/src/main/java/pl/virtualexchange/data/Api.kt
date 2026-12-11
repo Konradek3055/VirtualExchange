@@ -310,6 +310,9 @@ object Api {
     suspend fun post(path: String, data: JSONObject, auth: Boolean = true) =
         JSONObject(call("POST", path, data, auth))
 
+    suspend fun postArray(path: String, data: JSONObject, auth: Boolean = true) =
+        JSONArray(call("POST", path, data, auth))
+
     suspend fun delete(path: String) = JSONObject(call("DELETE", path, null, true))
 
     /** Logowanie nazwą i hasłem: zapisuje klucz API konta na telefonie. */
