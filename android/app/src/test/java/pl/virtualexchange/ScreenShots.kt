@@ -54,7 +54,7 @@ class ScreenShots {
             m.miningAction("buy", JSONObject().put("model", "nx4090"))
             m.miningAction("buy", JSONObject().put("model", "hf_s19"))
             val id = m.foundPrivateCompany("Zielona Dolina", "Żywność z własnych pól", "food", "sp_zoo", BigDecimal("90000")).getString("business_id")
-            repeat(24) { now += 60_000L; m.step() }
+            repeat(60) { now += 60_000L; m.step() }
             m.completeTechForTest(id, "food")
             m.buildFacility(id, "farm", 24.0, 24.0)
             m.buildFacility(id, "food_plant", 264.0, 24.0)

@@ -383,10 +383,11 @@ class OfflineMarket(
             .add(BigDecimal(logistics).multiply(BigDecimal("0.06")))
         val demand = BigDecimal.ONE.add(BigDecimal(marketing).multiply(BigDecimal("0.11")))
             .add(BigDecimal.valueOf((reputation - 50.0) / 1000.0))
+        val place = Founding.modifiers(state)               // siedziba i lokal: klienci w okolicy i poziom płac
         val revenue = (BigDecimal("10").add(BigDecimal(employees).multiply(BigDecimal("1.4")))
             .add(BigDecimal(production).multiply(BigDecimal("5")))
             .add(BigDecimal(research).multiply(BigDecimal("1.8"))))
-            .multiply(productivity).multiply(demand).setScale(2, RoundingMode.HALF_UP)
+            .multiply(productivity).multiply(demand).multiply(place.demand).setScale(2, RoundingMode.HALF_UP)
         val sector = when (state.optString("sector", "general")) {
             "technology" -> BigDecimal("1.16")
             "industry" -> BigDecimal("1.04")
@@ -395,7 +396,7 @@ class OfflineMarket(
             "services" -> BigDecimal("1.10")
             else -> BigDecimal.ONE
         }
-        val costs = (BigDecimal(employees).multiply(BigDecimal("1.1"))
+        val costs = (BigDecimal(employees).multiply(BigDecimal("1.1")).multiply(place.wage)
             .add(BigDecimal(office).multiply(BigDecimal("1.3")))
             .add(BigDecimal(research).multiply(BigDecimal("2.2")))
             .add(BigDecimal(marketing).multiply(BigDecimal("1.5")))
@@ -418,6 +419,7 @@ class OfflineMarket(
 
     private fun privateBusinessEligible(state: JSONObject): Boolean {
         return state.optString("stage") == "OPERATING" &&
+            !Founding.hasTaxDebt(state) && Founding.openObligations(state).isEmpty() &&
             state.optInt("operating_hours") >= IPO_MIN_OPERATING_HOURS &&
             privateBusinessFinancialsEligible(state) &&
             state.optString("ipo_status", "PRIVATE") != "REVIEW" &&
@@ -425,7 +427,10 @@ class OfflineMarket(
     }
 
     private fun privateBusinessPayload(id: String, state: JSONObject): JSONObject {
-        val (revenue, costs) = companyHourlyRates(state)
+        Founding.ensure(state)
+        val (revenue, baseCosts) = companyHourlyRates(state)
+        val (rentH, zusH) = Founding.fixedHour(state)
+        val costs = baseCosts.add(rentH).add(zusH)
         val stage = state.optString("stage", "REGISTERING")
         val office = state.optInt("office_level")
         val research = state.optInt("research_level")
@@ -434,7 +439,13 @@ class OfflineMarket(
         val logistics = state.optInt("logistics_level")
         val levels = office + research + marketing + production + logistics
         fun next(level: Int) = if (level >= 10) 0L else 500L * (level + 1) * (level + 1)
-        return JSONObject(state.toString())
+        val out = JSONObject(state.toString())
+        val view = Founding.view(state)
+        view.keys().forEach { out.put(it, view.get(it)) }
+        val blockers = JSONArray()
+        if (Founding.hasTaxDebt(state)) blockers.put("zaległy podatek")
+        Founding.openObligations(state).forEach { blockers.put(it) }
+        return out
             .put("business_id", id)
             .put("symbol", id)
             .put("company_level", 1 + levels)
@@ -443,7 +454,9 @@ class OfflineMarket(
             .put("hourly_expenses", costs.toPlainString())
             .put("hourly_profit", revenue.subtract(costs).toPlainString())
             .put("product_quality", (40 + research * 4 + production * 6).coerceAtMost(100))
-            .put("registration_hours_left", state.optInt("registration_hours"))
+            .put("registration_hours_left",
+                if ((state.optJSONArray("formalities")?.length() ?: 0) > 0 && stage == "REGISTERING") Founding.registrationHoursLeft(state)
+                else state.optInt("registration_hours"))
             .put("operating_hours", state.optInt("operating_hours"))
             .put("ipo_hours_left", state.optInt("ipo_review_hours"))
             .put("ipo_eligible", privateBusinessEligible(state))
@@ -451,7 +464,8 @@ class OfflineMarket(
             .put("next_costs", JSONObject().put("office", next(office)).put("research", next(research))
                 .put("marketing", next(marketing)).put("production", next(production)).put("logistics", next(logistics)))
             .put("max_level", 10)
-            .put("max_employees", 200)
+            .put("max_employees", Founding.modifiers(state).maxEmployees)
+            .put("ipo_blockers", blockers)
             .put("stage", stage)
     }
 
@@ -466,52 +480,49 @@ class OfflineMarket(
     }
 
     @Synchronized
-    fun foundPrivateCompany(
-        rawName: String,
-        rawDescription: String,
-        sector: String,
-        legalForm: String,
-        capital: BigDecimal,
-        ownerId: Int = playerId,
-    ): JSONObject {
-        val name = rawName.trim()
-        val description = rawDescription.trim()
-        if (name.length !in 3..60) throw EngineError("Nazwa firmy musi mieć 3–60 znaków")
-        if (description.length > 500) throw EngineError("Opis może mieć maksymalnie 500 znaków")
-        if (sector !in setOf("technology", "industry", "consumer", "food", "services"))
-            throw EngineError("Nieznana branża firmy")
-        if (legalForm !in setOf("jdg", "sp_zoo")) throw EngineError("Wybierz JDG albo spółkę z o.o.")
-        if (capital.scale().coerceAtLeast(0) > 2 || capital.signum() <= 0 || capital > BigDecimal("1000000000"))
-            throw EngineError("Kapitał startowy musi wynosić od 0,01 do 1 000 000 000 USD")
-        val minimum = if (legalForm == "sp_zoo") BigDecimal("5000") else BigDecimal("1500")
-        val fee = if (legalForm == "sp_zoo") BigDecimal("400") else BigDecimal("150")
-        if (capital < minimum) throw EngineError("Minimalny kapitał dla tej formy działalności to $minimum USD")
+    private fun takenCompanyNames(): Set<String> = privateBusinesses.values
+        .filter { it.optString("stage") != "LIQUIDATED" }
+        .map { Founding.normalizeName(it.optString("name")) }.toSet()
+
+    @Synchronized
+    fun foundingPreview(body: JSONObject): JSONObject = try {
+        Founding.preview(Founding.validate(body, takenCompanyNames()))
+    } catch (e: Founding.Error) { throw EngineError(e.message ?: "Błędny wniosek") }
+
+    /**
+     * Wniosek o założenie firmy (jak production.found_company): wybory gracza z konsekwencjami, opłaty z góry,
+     * potem formalności trwające godziny gry (Founding.kt). Kapitał trafia do kasy firmy.
+     */
+    fun foundPrivateCompany(body: JSONObject, ownerId: Int = playerId): JSONObject {
+        val app = try { Founding.validate(body, takenCompanyNames()) }
+            catch (e: Founding.Error) { throw EngineError(e.message ?: "Błędny wniosek") }
         val account = engine.accounts[ownerId] ?: throw EngineError("Konto właściciela nie istnieje")
         val ownedPrivate = privateBusinesses.values.count { it.optInt("owner_id", -1) == ownerId }
         val ownedPublic = engine.assets.values.count { it.creatorId == ownerId }
         val maxCompanies = if (account.isBot) 3 else 5
         if (ownedPrivate + ownedPublic >= maxCompanies)
             throw EngineError("Limit firm tego właściciela został wykorzystany")
-
+        val capital = BigDecimal(app.capital)
+        val fee = Founding.feesDue(app)
         val total = capital.add(fee)
         if (account.bal(LocalEngine.USD).available < total)
-            throw EngineError("Potrzebujesz $total USD na kapitał startowy i rejestrację")
+            throw EngineError("Potrzebujesz ${total.toPlainString()} USD na kapitał startowy i opłaty rejestracyjne")
         engine.spendUsd(ownerId, total)
         governmentTreasury = governmentTreasury.add(fee)
 
         val id = "BIZ-${++privateBusinessSeq}"
-        val employees = if (legalForm == "sp_zoo") 2 else 1
+        val employees = if (app.legalForm == "sp_zoo") 2 else 1
         val state = JSONObject()
-            .put("name", name)
-            .put("description", description)
+            .put("name", app.name)
+            .put("description", app.description)
             .put("owner_id", ownerId)
             .put("owner_name", account.name)
-            .put("sector", sector)
-            .put("legal_form", legalForm)
+            .put("sector", app.sector)
+            .put("legal_form", app.legalForm)
             .put("stage", "REGISTERING")
             .put("ipo_status", "PRIVATE")
             .put("registered_at", simNow)
-            .put("registration_hours", REGISTRATION_HOURS)
+            .put("registration_hours", 0)
             .put("operating_since", 0L)
             .put("operating_hours", 0)
             .put("ipo_review_hours", 0)
@@ -534,8 +545,61 @@ class OfflineMarket(
             .put("reputation", 50.0)
             .put("customers", 0)
             .put("last_settlement", simNow)
+            .put("events", JSONArray().put("Złożono wniosek o rejestrację (opłaty ${fee.toPlainString()} USD)"))
+        val fields = Founding.init(app)
+        fields.keys().forEach { state.put(it, fields.get(it)) }
         privateBusinesses[id] = state
         return privateBusinessPayload(id, state)
+    }
+
+    /** Testy i zrzuty ekranu: wniosek z typowymi wyborami (notariusz – bez wezwań sądu, hala dla produkcji). */
+    internal fun foundPrivateCompany(name: String, description: String, sector: String, legalForm: String,
+                                     capital: BigDecimal, ownerId: Int = playerId): JSONObject =
+        foundPrivateCompany(JSONObject().put("name", name).put("description", description).put("sector", sector)
+            .put("legal_form", legalForm).put("contract", "notariusz").put("capital", capital.toPlainString())
+            .put("premises", if (sector == "services") "biuro" else "hala"), ownerId)
+
+    /** Decyzje gracza w formalnościach i prowadzeniu firmy: poprawka, zgłoszenie, lokal, podatek, wypłata. */
+    @Synchronized
+    fun privateFoundingAction(id: String, op: String, body: JSONObject, ownerId: Int = playerId): JSONObject {
+        val key = id.uppercase()
+        val state = privateBusinesses[key] ?: throw EngineError("Nie znaleziono prywatnej firmy")
+        if (state.optInt("owner_id", -1) != ownerId) throw EngineError("Nie jesteś właścicielem firmy")
+        settleEconomy()
+        Founding.ensure(state)
+        if (op == "withdraw") {
+            if (state.optString("stage") !in listOf("OPERATING", "IPO_REVIEW"))
+                throw EngineError("Wypłaty są możliwe, gdy firma działa (spółka notowana wypłaca dywidendę akcjonariuszom)")
+            val amount = body.optString("amount").toBigDecimalOrNull() ?: throw EngineError("Nieprawidłowa kwota")
+            if (amount.signum() <= 0 || amount > BigDecimal("1000000000") || amount.stripTrailingZeros().scale().coerceAtLeast(0) > 2)
+                throw EngineError("Kwota: od 0,01 do 1 000 000 000 USD, maks. 2 miejsca po przecinku")
+            if (Founding.hasTaxDebt(state)) throw EngineError("Najpierw spłać zaległy podatek – urząd zablokował wypłaty")
+            val cash = stateDecimal(state, "cash")
+            if (cash < amount) throw EngineError("Za mało środków w kasie firmy")
+            val tax = Founding.withdrawTax(state, amount)
+            state.put("cash", Founding.money(cash.subtract(amount)).toPlainString())
+                .put("withdrawn_total", Founding.money(stateDecimal(state, "withdrawn_total").add(amount)).toPlainString())
+            if (tax.signum() > 0) {
+                householdPool = householdPool.add(tax)
+                state.put("tax_dividend_total", Founding.money(stateDecimal(state, "tax_dividend_total").add(tax)).toPlainString())
+            }
+            engine.grantAsset(ownerId, LocalEngine.USD, amount.subtract(tax))
+            Founding.event(state, "Wypłata dla właściciela ${amount.toPlainString()} USD" +
+                if (tax.signum() > 0) " (podatek od dywidendy ${tax.toPlainString()} USD)" else "")
+            return privateBusinessPayload(key, state)
+        }
+        if (op !in listOf("amend", "submit", "premises", "tax_form")) throw EngineError("Nieznana operacja")
+        val fee = try { Founding.act(JSONObject(state.toString()), op, body) }   // najpierw na kopii
+            catch (e: Founding.Error) { throw EngineError(e.message ?: "Błąd") }
+        val cash = stateDecimal(state, "cash")
+        if (fee > cash) throw EngineError("Firma potrzebuje ${fee.toPlainString()} USD na przeprowadzkę (kasa: ${cash.toPlainString()} USD)")
+        Founding.act(state, op, body)
+        if (fee.signum() > 0) {
+            state.put("cash", Founding.money(cash.subtract(fee)).toPlainString())
+                .put("expense_total", stateDecimal(state, "expense_total").add(fee).stripTrailingZeros().toPlainString())
+            householdPool = householdPool.add(fee)
+        }
+        return privateBusinessPayload(key, state)
     }
 
     private fun privateBusinessForOwner(id: String, ownerId: Int): JSONObject {
@@ -583,7 +647,9 @@ class OfflineMarket(
         val employees = state.optInt("employees", 1)
         val cash = stateDecimal(state, "cash")
         if (action == "hire") {
-            if (employees + count > 200) throw EngineError("Limit zatrudnienia to 200 osób")
+            Founding.ensure(state)
+            val cap = Founding.modifiers(state).maxEmployees
+            if (employees + count > cap) throw EngineError("Lokal mieści $cap osób – przenieś firmę do większego (Formalności → Lokal)")
             val fee = BigDecimal(count * 75)
             if (cash < fee) throw EngineError("Firma potrzebuje $fee USD na rekrutację")
             state.put("employees", employees + count).put("cash", cash.subtract(fee).toPlainString())
@@ -602,6 +668,7 @@ class OfflineMarket(
     fun convertPrivateCompany(id: String): JSONObject {
         val state = privateBusinessForOwner(id, playerId)
         if (state.optString("legal_form") != "jdg") throw EngineError("Firma ma już formę spółki z o.o.")
+        if (Founding.hasTaxDebt(state)) throw EngineError("Najpierw spłać zaległy podatek")
         if (stateDecimal(state, "cash") < CONVERSION_FEE)
             throw EngineError("Firma potrzebuje $CONVERSION_FEE USD na przekształcenie")
         state.put("cash", stateDecimal(state, "cash").subtract(CONVERSION_FEE).toPlainString())
@@ -716,20 +783,29 @@ class OfflineMarket(
                 val bot = engine.accounts[botId] ?: return@forEachIndexed
                 if (bot.bal(LocalEngine.USD).available >= BigDecimal("6000") && rnd.nextDouble() < 0.025) {
                     try {
-                        foundPrivateCompany(
-                            names[index % names.size],
-                            "Przedsiębiorstwo prowadzone autonomicznie przez ${bot.name}.",
-                            sectors[index % sectors.size],
-                            "sp_zoo",
-                            BigDecimal("5500"),
-                            botId,
-                        )
+                        val sector = sectors[index % sectors.size]
+                        foundPrivateCompany(JSONObject()
+                            .put("name", names[index % names.size])
+                            .put("description", "Przedsiębiorstwo prowadzone autonomicznie przez ${bot.name}.")
+                            .put("sector", sector)
+                            .put("legal_form", "sp_zoo")
+                            .put("premises", if (sector == "services") "biuro" else "hala")
+                            .put("capital", "5500"), botId)
                     } catch (_: EngineError) { }
                 }
                 return@forEachIndexed
             }
 
             owned.forEach { (id, state) ->
+                // Bot pilnuje obowiązków urzędowych (CRBR) jak gracz – zgłasza, gdy przyjdzie termin.
+                Founding.ensure(state)
+                state.optJSONArray("formalities")?.let { f ->
+                    for (k in 0 until f.length()) {
+                        val step = f.getJSONObject(k)
+                        if (step.getString("status") in listOf("todo", "late"))
+                            try { Founding.act(state, "submit", JSONObject().put("step", step.getString("id"))) } catch (_: Founding.Error) { }
+                    }
+                }
                 if (state.optString("stage") != "OPERATING") return@forEach
                 botBuildChain(state)
                 val cash = stateDecimal(state, "cash")
@@ -778,16 +854,34 @@ class OfflineMarket(
     private fun economyHour() {
         // Rejestracja trwa kilka godzin symulacji. W tym czasie firma nie sprzedaje.
         privateBusinesses.values.toList().forEach { state ->
-            if (state.optString("stage") == "REGISTERING" || state.optString("stage") == "CONVERTING") {
+            if (state.optString("stage") == "LIQUIDATED" || state.optString("stage") == "PUBLIC") return@forEach
+            Founding.ensure(state)
+            val legacy = state.optString("stage") == "REGISTERING" && (state.optJSONArray("formalities")?.length() ?: 0) == 0
+            if (legacy || state.optString("stage") == "CONVERTING") {
                 val previousStage = state.optString("stage")
                 val left = (state.optInt("registration_hours", REGISTRATION_HOURS) - 1).coerceAtLeast(0)
                 state.put("registration_hours", left)
                 if (left == 0) {
-                    if (previousStage == "CONVERTING") state.put("legal_form", "sp_zoo")
+                    if (previousStage == "CONVERTING") {
+                        state.put("legal_form", "sp_zoo")
+                        Founding.onConverted(state)
+                    }
                     state.put("stage", "OPERATING").put("operating_since", simNow)
                 }
             }
+            // Formalności (rejestracja) i obowiązki po starcie; kara za spóźnienie z kasy firmy.
+            val wasRegistering = state.optString("stage") == "REGISTERING"
+            val fine = Founding.hour(state).min(stateDecimal(state, "cash").max(BigDecimal.ZERO))
+            if (wasRegistering && state.optString("stage") == "OPERATING") state.put("operating_since", simNow)
+            if (fine.signum() > 0) {
+                state.put("cash", Founding.money(stateDecimal(state, "cash").subtract(fine)).toPlainString())
+                    .put("expense_total", stateDecimal(state, "expense_total").add(fine).stripTrailingZeros().toPlainString())
+                householdPool = householdPool.add(fine)
+            }
         }
+        // Księga godziny: przychody i koszty z usług i produkcji (różnica sum), potem czynsz, ZUS i podatek.
+        val taxBooks = privateBusinesses.values.filter { it.optString("stage") in listOf("OPERATING", "IPO_REVIEW") }
+            .associateWith { stateDecimal(it, "revenue_total") to stateDecimal(it, "expense_total") }
 
         // Popyt i przychody są dzielone między wszystkie działające firmy.
         val publicKeys = companyDevelopment.keys.map { "P:$it" }
@@ -799,6 +893,39 @@ class OfflineMarket(
             botBusinessDecisions()
             return
         }
+        economyHourCompanies(keys)
+        productionHour()
+        settleFounding(taxBooks)
+        giantDecisions()
+        botBusinessDecisions()
+    }
+
+    /** Czynsz, ZUS właściciela i księga podatkowa prywatnych firm za mijającą godzinę (jak production.economy_hour). */
+    private fun settleFounding(books: Map<JSONObject, Pair<BigDecimal, BigDecimal>>) {
+        for ((state, start) in books) {
+            if (state.optString("stage") !in listOf("OPERATING", "IPO_REVIEW")) continue
+            val revenue = stateDecimal(state, "revenue_total").subtract(start.first)
+            var expense = stateDecimal(state, "expense_total").subtract(start.second)
+            val (rentH, zusH) = Founding.fixedHour(state)
+            for ((kind, amount) in listOf("rent_paid_total" to rentH, "zus_paid_total" to zusH)) {
+                val paid = amount.min(stateDecimal(state, "cash").max(BigDecimal.ZERO))
+                if (paid.signum() <= 0) continue
+                state.put("cash", Founding.money(stateDecimal(state, "cash").subtract(paid)).toPlainString())
+                    .put(kind, Founding.money(stateDecimal(state, kind).add(paid)).toPlainString())
+                householdPool = householdPool.add(paid)
+                expense = expense.add(paid)
+            }
+            val tax = Founding.taxHour(state, revenue, expense, stateDecimal(state, "cash"))
+            if (tax.signum() > 0) {
+                state.put("cash", Founding.money(stateDecimal(state, "cash").subtract(tax)).toPlainString())
+                householdPool = householdPool.add(tax)
+                expense = expense.add(tax)
+            }
+            state.put("expense_total", start.second.add(expense).stripTrailingZeros().toPlainString())
+        }
+    }
+
+    private fun economyHourCompanies(keys: List<String>) {
 
         if (consumerSpendRatePerHour.signum() > 0) {
             engine.accounts.values.toList().filter { it.isBot }.forEach { bot ->
@@ -876,9 +1003,6 @@ class OfflineMarket(
                 }
             }
         }
-        productionHour()
-        giantDecisions()
-        botBusinessDecisions()
     }
 
     /** Zegar giełdy (prawdziwy czas): wykresy, transakcje i statystyki 24 h. */
@@ -2167,7 +2291,7 @@ class OfflineMarket(
                         // Towary dostarczone do sklepu trafiają na półki (magazyn), sklep określa moc sprzedaży.
                         box.forEach { (g, q) -> net.stock[g] = (net.stock[g] ?: 0.0) + q }
                         box.clear()
-                        val cap = f.storeCapacity * mult * logistics * energyRatio * fx.retail
+                        val cap = f.storeCapacity * mult * logistics * energyRatio * fx.retail * Founding.modifiers(state).demand.toDouble()
                         book.retailCapacity += cap
                         rep.efficiency = min(1.0, staffing * energyRatio)
                         rep.status = if (cap > 0) "Sprzedaż do ${cap.r3()} szt./h" else "Brak personelu lub prądu"
@@ -2309,7 +2433,8 @@ class OfflineMarket(
             // Asystent AI gracza obniża płace w jego firmach (jak production.py: ai_cut).
             val aiCut = if (state.optInt("owner_id", -1) == playerId) 1.0 - aiLab.wageDiscount() else 1.0
             val wages = ProdCatalog.WAGE.multiply(BigDecimal(state.optInt("employees", 1)))
-                .multiply(BigDecimal.valueOf(officeDiscount * aiCut)).setScale(2, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(officeDiscount * aiCut)).multiply(Founding.modifiers(state).wage)
+                .setScale(2, RoundingMode.HALF_UP)
             val cash = stateDecimal(state, "cash")
             val paid = wages.min(cash.max(BigDecimal.ZERO))
             if (paid.signum() > 0) {

@@ -92,7 +92,7 @@ class ProductionEconomyTest {
         market.engine.grantAsset(market.playerId, "USD", bd("50000"))
         val id = market.foundPrivateCompany("Agro Test", "Test", "food", "sp_zoo", bd("40000"))
             .getString("business_id")
-        repeat(24) { advance(); market.step() }   // rejestracja trwa kilka godzin gry
+        repeat(60) { advance(); market.step() }   // formalności (umowa, bank, KRS) trwają kilkanaście godzin gry
         return Pair(market, id)
     }
 
@@ -165,7 +165,7 @@ class SupplyChainTest {
         val m = OfflineMarket(seed = 5, wallClock = { now })
         m.engine.grantAsset(m.playerId, "USD", bd("300000"))
         val id = m.foundPrivateCompany("Chip Test", "Test", "technology", "sp_zoo", bd("250000")).getString("business_id")
-        repeat(24) { now += OfflineMarket.HOUR_MS; m.step() }
+        repeat(60) { now += OfflineMarket.HOUR_MS; m.step() }
         m.completeTechForTest(id, "ai")
         m.buildFacility(id, "gpu_lab", 0.0, 0.0)
         m.manageCompanyStaff(id, "hire", 12)
@@ -261,7 +261,7 @@ class TechTreeTest {
         val m = OfflineMarket(seed = 51, wallClock = { now })
         m.engine.grantAsset(m.playerId, "USD", bd("100000"))
         val id = m.foundPrivateCompany("Huta Test", "Test", "industry", "sp_zoo", bd("60000")).getString("business_id")
-        repeat(24) { now += OfflineMarket.HOUR_MS; m.step() }
+        repeat(60) { now += OfflineMarket.HOUR_MS; m.step() }
         try {
             m.buildFacility(id, "smelter", 0.0, 0.0)
             org.junit.Assert.fail("huta wymaga Metalurgii")

@@ -11,6 +11,7 @@ Czas gry płynie razem z kopalnią (VE_MINING_TIME_SCALE): godzina gry = jedna g
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -23,6 +24,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from . import founding
 from .db import connect, transaction
 from .engine import D, get_balance, set_balance
 
@@ -244,6 +246,7 @@ def _load(db, key: str) -> tuple[int, dict]:
         raise HTTPException(404, "Nie znaleziono firmy")
     st = json.loads(row["state"])
     st["owner_id"] = row["owner_id"]
+    founding.ensure(st)
     return row["id"], st
 
 
@@ -534,9 +537,10 @@ def _hourly_rates(st: dict) -> tuple[Decimal, Decimal]:
     reputation = min(100.0, max(0.0, float(st.get("reputation", 50.0))))
     productivity = 1 + o * 0.035 + r * 0.09 + p * 0.16 + l * 0.06
     demand = (1 + m * 0.11) * (0.5 + reputation / 100.0)
-    revenue = (10 + employees * 1.4 + p * 5 + r * 1.8) * productivity * demand
+    place = founding.modifiers(st)                 # siedziba i lokal: klienci w okolicy i poziom płac
+    revenue = (10 + employees * 1.4 + p * 5 + r * 1.8) * productivity * demand * float(place["demand"])
     sector = {"technology": 1.16, "industry": 1.04, "consumer": 1.08, "food": 0.98, "services": 1.10}.get(st.get("sector"), 1.0)
-    costs = (employees * 1.1 + o * 1.3 + r * 2.2 + m * 1.5 + p * 2.5 + l * 1.4 + 2) * (1.08 if st.get("sector") == "industry" else 1.0)
+    costs = (employees * 1.1 * float(place["wage"]) + o * 1.3 + r * 2.2 + m * 1.5 + p * 2.5 + l * 1.4 + 2) * (1.08 if st.get("sector") == "industry" else 1.0)
     return _money(revenue * sector), _money(costs)
 
 
@@ -553,7 +557,13 @@ def _eligible(st: dict) -> bool:
     return (st.get("legal_form") == "sp_zoo" and _dec(st, "revenue_total") >= 500
             and _dec(st, "revenue_total") - _dec(st, "expense_total") >= 200 and _dec(st, "cash") >= 1000
             and float(st.get("reputation", 0)) >= 45 and st.get("stage") == "OPERATING"
-            and int(st.get("operating_hours", 0)) >= IPO_MIN_OPERATING_HOURS and st.get("ipo_status") not in ("REVIEW", "PUBLIC"))
+            and int(st.get("operating_hours", 0)) >= IPO_MIN_OPERATING_HOURS and st.get("ipo_status") not in ("REVIEW", "PUBLIC")
+            and not founding.has_tax_debt(st) and not _open_obligations(st))
+
+
+def _open_obligations(st: dict) -> list[str]:
+    """Niezałatwione obowiązki urzędowe (np. CRBR) – blokują IPO."""
+    return [s["label"] for s in st.get("formalities", []) if s["status"] != "done"]
 
 
 def _payload(cid: int, st: dict) -> dict:
@@ -562,14 +572,19 @@ def _payload(cid: int, st: dict) -> dict:
     nxt = lambda lvl: 0 if lvl >= 10 else 500 * (lvl + 1) * (lvl + 1)
     out = {k: v for k, v in st.items() if k not in ("network", "research")}
     key = f"BIZ-{cid}"
+    fixed = sum(founding.fixed_hour(st), D("0"))
+    out.update(founding.view(st))
     out.update(business_id=key, symbol=st.get("ipo_symbol") or key, company_level=1 + o + r + m + p + l,
                development_index=100 + o * 18 + r * 28 + m * 22 + p * 32 + l * 16,
-               hourly_revenue=str(revenue), hourly_expenses=str(costs), hourly_profit=str(revenue - costs),
-               product_quality=min(100, 40 + r * 4 + p * 6), registration_hours_left=int(st.get("registration_hours", 0)),
+               hourly_revenue=str(revenue), hourly_expenses=str(costs + fixed), hourly_profit=str(revenue - costs - fixed),
+               product_quality=min(100, 40 + r * 4 + p * 6),
+               registration_hours_left=founding.registration_hours_left(st) if st.get("formalities") and st.get("stage") == "REGISTERING"
+               else int(st.get("registration_hours", 0)),
                operating_hours=int(st.get("operating_hours", 0)), ipo_hours_left=int(st.get("ipo_review_hours", 0)),
                ipo_eligible=_eligible(st), can_convert_to_sp_zoo=st.get("legal_form") == "jdg",
                next_costs={"office": nxt(o), "research": nxt(r), "marketing": nxt(m), "production": nxt(p), "logistics": nxt(l)},
-               max_level=10, max_employees=200, facilities=len(st.get("network", {}).get("nodes", [])))
+               max_level=10, max_employees=founding.modifiers(st)["max_employees"], facilities=len(st.get("network", {}).get("nodes", [])),
+               ipo_blockers=(["zaległy podatek"] if founding.has_tax_debt(st) else []) + _open_obligations(st))
     return out
 
 
@@ -585,53 +600,66 @@ def list_companies(account_id: int) -> list:
         init_tables(db)
         rows = db.execute("SELECT id,state FROM player_companies WHERE owner_id=? ORDER BY id", (account_id,)).fetchall()
     # Po debiucie firma jest spółką notowaną (lista „Twoje spółki”, pod tickerem) – nie dublujemy jej tutaj.
-    return [_payload(r["id"], st) for r in rows if (st := json.loads(r["state"])).get("stage") != "PUBLIC"]
+    out = []
+    for r in rows:
+        st = json.loads(r["state"])
+        founding.ensure(st)
+        if st.get("stage") != "PUBLIC":
+            out.append(_payload(r["id"], st))
+    return out
+
+
+def _taken_names(db) -> set[str]:
+    names = set()
+    for r in db.execute("SELECT name,state FROM player_companies").fetchall():
+        if json.loads(r["state"]).get("stage") != "LIQUIDATED":
+            names.add(founding.normalize_name(r["name"] or ""))
+    return names
+
+
+def founding_preview(body: dict) -> dict:
+    with transaction() as db:
+        init_tables(db)
+        try:
+            app = founding.validate(body, _taken_names(db))
+        except founding.FoundingError as e:
+            raise HTTPException(400, str(e))
+    return founding.preview(app)
 
 
 def found_company(account_id: int, owner_name: str, body: dict) -> dict:
+    """Wniosek o założenie firmy: wybory gracza (siedziba, lokal, podatki, umowa), opłaty z góry, potem formalności
+    trwające godziny gry (founding.py). Kapitał trafia do kasy firmy, opłaty do gospodarki."""
     with transaction() as db:
         init_tables(db)
-    name = str(body.get("name", "")).strip()
-    description = str(body.get("description", "")).strip()
-    sector = str(body.get("sector", "services"))
-    legal = str(body.get("legal_form", "jdg"))
-    if not 3 <= len(name) <= 60:
-        raise HTTPException(400, "Nazwa firmy musi mieć 3–60 znaków")
-    if len(description) > 500:
-        raise HTTPException(400, "Opis może mieć maksymalnie 500 znaków")
-    if sector not in SECTOR_NAMES:
-        raise HTTPException(400, "Nieznana branża firmy")
-    if legal not in ("jdg", "sp_zoo"):
-        raise HTTPException(400, "Wybierz JDG albo spółkę z o.o.")
-    try:
-        capital = D(str(body.get("capital", "0")))
-    except Exception:
-        raise HTTPException(400, "Nieprawidłowy kapitał")
-    if not capital.is_finite() or capital <= 0 or capital > D("1000000000") or capital != capital.quantize(D("0.01")):
-        raise HTTPException(400, "Kapitał startowy: od 0,01 do 1 000 000 000 USD, maks. 2 miejsca po przecinku")
-    minimum, fee = (D("5000"), D("400")) if legal == "sp_zoo" else (D("1500"), D("150"))
-    if capital < minimum:
-        raise HTTPException(400, f"Minimalny kapitał dla tej formy działalności to {minimum} USD")
-    with transaction() as db:
+        try:
+            app = founding.validate(body, _taken_names(db))
+        except founding.FoundingError as e:
+            raise HTTPException(400, str(e))
         owned = db.execute("SELECT COUNT(*) FROM player_companies WHERE owner_id=?", (account_id,)).fetchone()[0]
         if owned >= MAX_COMPANIES:
             raise HTTPException(400, f"Limit {MAX_COMPANIES} firm na gracza")
+        capital, fee = D(app["capital"]), founding.fees_due(app)
         av, lk = get_balance(db, account_id, "USD")
         if av < capital + fee:
-            raise HTTPException(400, f"Potrzebujesz {capital + fee} USD na kapitał startowy i rejestrację")
+            raise HTTPException(400, f"Potrzebujesz {capital + fee} USD na kapitał startowy i opłaty rejestracyjne")
         set_balance(db, account_id, "USD", av - capital - fee, lk)
-        _pay_households(db, fee)
+        if fee > 0:
+            _pay_households(db, fee)
+        legal = app["legal_form"]
         st = {
-            "name": name, "description": description, "owner_name": owner_name, "sector": sector, "legal_form": legal,
-            "stage": "REGISTERING", "ipo_status": "PRIVATE", "registered_at": int(time.time()),
-            "registration_hours": REGISTRATION_HOURS, "operating_hours": 0, "ipo_review_hours": 0, "ipo_symbol": "", "ipo_supply": "",
+            "name": app["name"], "description": app["description"], "owner_name": owner_name, "sector": app["sector"],
+            "legal_form": legal, "stage": "REGISTERING", "ipo_status": "PRIVATE", "registered_at": int(time.time()),
+            "registration_hours": 0, "operating_hours": 0, "ipo_review_hours": 0, "ipo_symbol": "", "ipo_supply": "",
             "employees": 2 if legal == "sp_zoo" else 1, "office_level": 0, "research_level": 0, "marketing_level": 0,
             "production_level": 0, "logistics_level": 0, "invested": str(capital), "cash": str(capital), "revenue_total": "0",
             "expense_total": "0", "dividends_total": "0", "last_revenue": "0", "last_expense": "0", "reputation": 50.0,
             "customers": 0, "network": {"seq": 0, "nodes": [], "links": [], "stock": {}}, "research": {"levels": {"base": 1}},
+            "events": [f"Złożono wniosek o rejestrację (opłaty {fee} USD)"],
         }
+        st.update(founding.init(app))
         cur = db.execute("INSERT INTO player_companies(owner_id,name,state,created_at) VALUES(?,?,?,?)",
-                         (account_id, name, json.dumps(st), int(time.time())))
+                         (account_id, app["name"], json.dumps(st), int(time.time())))
         return _payload(cur.lastrowid, st)
 
 
@@ -660,8 +688,9 @@ def company_action(key: str, account_id: int, op: str, body: dict) -> dict:
                 raise HTTPException(400, "Nieprawidłowa operacja kadrowa")
             emp = int(st.get("employees", 1))
             if action == "hire":
-                if emp + count > 200:
-                    raise HTTPException(400, "Limit zatrudnienia to 200 osób")
+                cap = founding.modifiers(st)["max_employees"]
+                if emp + count > cap:
+                    raise HTTPException(400, f"Lokal mieści {cap} osób – przenieś firmę do większego (Formalności → Lokal)")
                 fee = D(count * 75)
                 _spend(st, fee, "rekrutacja")
                 st["employees"] = emp + count
@@ -689,11 +718,27 @@ def company_action(key: str, account_id: int, op: str, body: dict) -> dict:
             st[k] = lvl + 1
         elif op == "dividend":
             _pay_dividend(db, st, body)
+        elif op in ("amend", "submit", "premises", "tax_form"):
+            try:
+                fee = founding.act(copy.deepcopy(st), op, body)   # najpierw sprawdzenie na kopii (bez zmian przy błędzie)
+            except founding.FoundingError as e:
+                raise HTTPException(400, str(e))
+            if fee > _dec(st, "cash"):
+                raise HTTPException(400, f"Firma potrzebuje {fee} USD na przeprowadzkę (kasa: {_dec(st, 'cash')} USD)")
+            fee = founding.act(st, op, body)
+            if fee > 0:
+                _add(st, "cash", -fee)
+                _add(st, "expense_total", fee)
+                _pay_households(db, fee)
+        elif op == "withdraw":
+            _withdraw(db, st, body)
         elif op == "convert":
             if st.get("legal_form") != "jdg" or st.get("stage") != "OPERATING":
                 raise HTTPException(400, "Przekształcić można tylko działającą JDG")
             _spend(st, CONVERSION_FEE, "przekształcenie")
             _pay_households(db, CONVERSION_FEE)
+            if founding.has_tax_debt(st):
+                raise HTTPException(400, "Najpierw spłać zaległy podatek")
             st["stage"], st["registration_hours"] = "CONVERTING", CONVERSION_HOURS
         elif op == "ipo":
             if not _eligible(st):
@@ -720,6 +765,31 @@ def company_action(key: str, account_id: int, op: str, body: dict) -> dict:
             raise HTTPException(404, "Nieznana operacja")
         _save(db, cid, st)
         return _payload(cid, st)
+
+
+def _withdraw(db, st: dict, body: dict) -> None:
+    """Wypłata dla właściciela prywatnej firmy: z JDG bez podatku, ze spółki dywidenda z 19% podatku."""
+    if st.get("stage") not in ("OPERATING", "IPO_REVIEW"):
+        raise HTTPException(400, "Wypłaty są możliwe, gdy firma działa (spółka notowana wypłaca dywidendę akcjonariuszom)")
+    try:
+        amount = D(str(body.get("amount", "0")))
+    except Exception:
+        raise HTTPException(400, "Nieprawidłowa kwota")
+    if not amount.is_finite() or amount <= 0 or amount > D("1000000000") or amount != amount.quantize(D("0.01")):
+        raise HTTPException(400, "Kwota: od 0,01 do 1 000 000 000 USD, maks. 2 miejsca po przecinku")
+    if founding.has_tax_debt(st):
+        raise HTTPException(400, "Najpierw spłać zaległy podatek – urząd zablokował wypłaty")
+    if _dec(st, "cash") < amount:
+        raise HTTPException(400, "Za mało środków w kasie firmy")
+    tax = founding.withdraw_tax(st, amount)
+    _add(st, "cash", -amount)
+    _add(st, "withdrawn_total", amount)
+    if tax > 0:
+        _pay_households(db, tax)
+        _add(st, "tax_dividend_total", tax)
+    av, lk = get_balance(db, st["owner_id"], "USD")
+    set_balance(db, st["owner_id"], "USD", av + amount - tax, lk)
+    st.setdefault("events", []).insert(0, f"Wypłata dla właściciela {amount} USD" + (f" (podatek od dywidendy {tax} USD)" if tax > 0 else ""))
 
 
 def _pay_dividend(db, st: dict, body: dict) -> None:
@@ -1442,13 +1512,21 @@ def economy_hour() -> None:
             st["_ownerless"] = bool(r["deleted"])
             comps.append(st)
         for st in comps:
-            if st.get("stage") in ("REGISTERING", "CONVERTING"):
+            founding.ensure(st)
+            if st.get("stage") == "CONVERTING" or (st.get("stage") == "REGISTERING" and not st.get("formalities")):
                 left = max(0, int(st.get("registration_hours", REGISTRATION_HOURS)) - 1)
                 st["registration_hours"] = left
                 if left == 0:
                     if st["stage"] == "CONVERTING":
                         st["legal_form"] = "sp_zoo"
+                        founding.on_converted(st)
                     st["stage"] = "OPERATING"
+            # Formalności (rejestracja) i obowiązki po starcie; kara za spóźnienie z kasy firmy.
+            fine = min(founding.hour(st), max(D("0"), _dec(st, "cash")))
+            if fine > 0:
+                _add(st, "cash", -fine)
+                _add(st, "expense_total", fine)
+                _pay_households(db, fine)
         active = [st for st in comps if st.get("stage") in ("OPERATING", "IPO_REVIEW", "PUBLIC")]
         _rnd.shuffle(active)
         books = {id(st): {"revenue": D("0"), "expense": D("0"), "sold": 0.0, "shortage": False, "retail": 0.0, "hashrate": 0.0}
@@ -1530,7 +1608,7 @@ def economy_hour() -> None:
                     for g, q in box.items():
                         stock[g] = stock.get(g, 0.0) + q
                     box.clear()
-                    cap = f["store_capacity"] * mult * logistics * e_ratio * fx["retail"]
+                    cap = f["store_capacity"] * mult * logistics * e_ratio * fx["retail"] * float(founding.modifiers(st)["demand"])
                     book["retail"] += cap
                     rep["efficiency"] = min(1.0, staffing * e_ratio)
                     rep["status"] = f"Sprzedaż do {round(cap, 1)} szt./h" if cap > 0 else "Brak personelu lub prądu"
@@ -1642,7 +1720,8 @@ def economy_hour() -> None:
             if st.get("network", {}).get("nodes"):
                 office_discount = max(0.8, 1.0 - 0.02 * int(st.get("office_level", 0)))
                 ai_cut = 1.0 - ai_discount.get(st.get("owner_id"), 0.0)
-                wages = _money(WAGE * int(st.get("employees", 1)) * D(str(office_discount * effects(st)["costs"] * ai_cut)))
+                wages = _money(WAGE * int(st.get("employees", 1)) * D(str(office_discount * effects(st)["costs"] * ai_cut))
+                               * founding.modifiers(st)["wage"])
                 paid = min(wages, max(D("0"), _dec(st, "cash")))
                 _add(st, "cash", -paid)
                 _pay_households(db, paid)
@@ -1651,6 +1730,19 @@ def economy_hour() -> None:
             else:
                 delta = 0.04 if b["revenue"] >= b["expense"] else -0.04
             st["reputation"] = min(100.0, max(0.0, float(st.get("reputation", 50.0)) + delta))
+            # Czynsz i ZUS właściciela, potem księga podatkowa (podatek od przychodów i kosztów tej godziny).
+            for kind, amount in zip(("rent_paid_total", "zus_paid_total"), founding.fixed_hour(st)):
+                paid = min(amount, max(D("0"), _dec(st, "cash")))
+                if paid > 0:
+                    _add(st, "cash", -paid)
+                    _add(st, kind, paid)
+                    _pay_households(db, paid)
+                    b["expense"] += paid
+            tax = founding.tax_hour(st, b["revenue"], b["expense"], _dec(st, "cash"))
+            if tax > 0:
+                _add(st, "cash", -tax)
+                _pay_households(db, tax)
+                b["expense"] += tax
             _add(st, "revenue_total", b["revenue"])
             _add(st, "expense_total", b["expense"])
             st["last_revenue"], st["last_expense"] = str(b["revenue"]), str(b["expense"])

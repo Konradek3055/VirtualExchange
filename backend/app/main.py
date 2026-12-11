@@ -6,7 +6,7 @@ from .schemas import CreateAccount,OrderIn,AssetCreate
 from .engine import place_order,cancel_order,seed
 from .assets import asset_info, create_user_asset, report_asset
 from .economy.api import router as economy_router
-from . import production
+from . import production, founding
 from .economy import scheduler as economy_scheduler
 from . import market_bots
 from . import ai_lab
@@ -362,6 +362,15 @@ def companies_private(x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
     return production.list_companies(account["id"])
 
+@app.get("/founding/options")
+def founding_options():
+    return founding.options()
+
+@app.post("/founding/preview")
+def founding_preview(body:dict, x_api_key:str|None=Header(default=None)):
+    account_from_key(x_api_key)
+    return production.founding_preview(body or {})
+
 @app.post("/companies/private")
 def companies_found(body:dict, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
@@ -387,7 +396,7 @@ def company_op(symbol:str, op:str, body:dict|None=None, x_api_key:str|None=Heade
             return production.start_research(symbol, account["id"], str(body.get("tech", "")), bool(body.get("speedup")))
         if op == "contracts":
             return production.propose_contract(symbol, account["id"], body)
-        if op not in ("capital", "staff", "upgrade", "convert", "ipo", "dividend"):
+        if op not in ("capital", "staff", "upgrade", "convert", "ipo", "dividend", "withdraw", "amend", "submit", "premises", "tax_form"):
             raise HTTPException(404, "Nieznana operacja")
         return production.company_action(symbol, account["id"], op, body)
     if op == "upgrade":

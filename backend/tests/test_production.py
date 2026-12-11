@@ -17,14 +17,31 @@ def _player(client, name, usd="100000"):
     return p, {"X-API-Key": p["api_key"]}
 
 
-def _company(client, h, legal="sp_zoo", capital="60000"):
-    r = client.post("/companies/private", json={"name": "Kopalnia Test", "description": "x", "sector": "technology",
-                                                 "legal_form": legal, "capital": capital}, headers=h)
+_names = iter(range(1, 10_000))
+
+
+def _company(client, h, legal="sp_zoo", capital="60000", name=None, crbr=True):
+    name = name or f"Kopalnia Test {next(_names)}"
+    r = client.post("/companies/private", json={"name": name, "description": "Koparki i serwery dla sieci VXC, usługi IT",
+                                                 "sector": "technology", "legal_form": legal, "capital": capital,
+                                                 "premises": "hala"}, headers=h)
     assert r.status_code == 200, r.text
     key = r.json()["business_id"]
-    for _ in range(production.REGISTRATION_HOURS):
+    register(client, h, key)
+    if crbr and legal == "sp_zoo":                                       # obowiązek po wpisie do KRS
+        assert client.post(f"/companies/{key}/submit", json={"step": "crbr"}, headers=h).status_code == 200
         production.economy_hour()
     return key
+
+
+def register(client, h, key, limit=30):
+    """Godziny gry, aż formalności się skończą (wezwania sądu poprawia jak gracz)."""
+    for _ in range(limit):
+        production.economy_hour()
+        c = client.get(f"/companies/{key}/development", headers=h).json()
+        if c["stage"] == "OPERATING":
+            return c
+    raise AssertionError(f"Rejestracja nie skończyła się w {limit} h: {c['obligations']}")
 
 
 def _unlock(key, *facilities):
@@ -112,8 +129,12 @@ def get_balance_households():
 
 def test_ipo_then_listed_company_pays_dividend(client):
     p, h = _player(client, "Debiutant")
-    key = _company(client, h)
+    key = _company(client, h, crbr=False)
     cid = int(key.split("-")[1])
+    blocked = client.get(f"/companies/{key}/development", headers=h).json()
+    assert any("CRBR" in x for x in blocked["ipo_blockers"])                # spółka musi zgłosić beneficjenta
+    assert client.post(f"/companies/{key}/submit", json={"step": "crbr"}, headers=h).status_code == 200
+    production.economy_hour()
     with transaction() as db:
         st = json.loads(db.execute("SELECT state FROM player_companies WHERE id=?", (cid,)).fetchone()["state"])
         st.update(revenue_total="5000", expense_total="1000", reputation=60.0, operating_hours=100)

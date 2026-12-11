@@ -63,16 +63,15 @@ object LocalApi {
                 method == "GET" && route == "companies/private" ->
                     m.listPrivateCompanies().toString()
 
-                method == "POST" && route == "companies/private" -> {
-                    val b = body ?: bad("Brak danych")
-                    m.foundPrivateCompany(
-                        b.optString("name"),
-                        b.optString("description"),
-                        b.optString("sector", "services"),
-                        b.optString("legal_form", "jdg"),
-                        dec(b.optString("capital"), "Kapitał startowy"),
-                    ).toString()
-                }
+                method == "POST" && route == "companies/private" ->
+                    m.foundPrivateCompany(body ?: bad("Brak danych")).toString()
+
+                method == "GET" && route == "founding/options" -> Founding.options().toString()
+                method == "POST" && route == "founding/preview" -> m.foundingPreview(body ?: bad("Brak danych")).toString()
+
+                method == "POST" && parts[0] == "companies" && parts.size == 3 &&
+                    parts[2] in setOf("withdraw", "amend", "submit", "premises", "tax_form") ->
+                    m.privateFoundingAction(parts[1], parts[2], body ?: bad("Brak danych")).toString()
 
                 method == "POST" && parts[0] == "companies" && parts.size == 3 && parts[2] == "ipo" -> {
                     val b = body ?: bad("Brak danych")
