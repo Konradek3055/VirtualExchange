@@ -52,21 +52,47 @@ object MiningCatalog {
         val hash: Map<String, Double>,
         /** Ile jednostek towaru z gospodarki zużywa produkcja (karty: „gpu” Nerovii, ASIC: „chips” Sileki). */
         val units: Double = 0.0,
-        /** Rama koparki: liczba gniazd i moc zasilacza w W. */
+        /** Rama koparki / serwer AI: liczba gniazd i moc zasilacza w W. */
         val slots: Int = 0,
         val psu: Double = 0.0,
         val note: String = "",
+        // Parametry AI (jak HARDWARE w backend/app/mining.py): pamięć GB, TFLOPS FP16, przepustowość TB/s, FP8, moduł SXM.
+        val segment: String = "consumer",
+        val vram: Int = 0,
+        val tflops: Double = 0.0,
+        val bw: Double = 0.0,
+        val fp8: Boolean = false,
+        val sxm: Boolean = false,
+        // Serwer AI: pobór obudowy, połączenie kart (pcie / nvlink), czy przyjmuje moduły SXM.
+        val baseWatts: Double = 0.0,
+        val fabric: String = "",
+        val sxmHost: Boolean = false,
     )
 
     val hardware = listOf(
         Hardware("nx2060", "gpu", "Nerovia NX 2060", 280.0, 130.0, mapOf("VexHash" to 28.0, "KryoHash" to 18.0), 0.15,
-            note = "Tania na start, słaba sprawność."),
+            note = "Tania na start, słaba sprawność.", vram = 6, tflops = 26.0, bw = 0.34),
         Hardware("nx3070", "gpu", "Nerovia NX 3070", 520.0, 140.0, mapOf("VexHash" to 62.0, "KryoHash" to 40.0), 0.28,
-            note = "Najlepszy stosunek mocy do prądu na VexHash."),
+            note = "Najlepszy stosunek mocy do prądu na VexHash.", vram = 8, tflops = 40.0, bw = 0.45),
         Hardware("nx3080", "gpu", "Nerovia NX 3080", 780.0, 230.0, mapOf("VexHash" to 98.0, "KryoHash" to 70.0), 0.42,
-            note = "Mocna, ale grzeje i ciągnie prąd."),
+            note = "Mocna, ale grzeje i ciągnie prąd.", vram = 10, tflops = 60.0, bw = 0.76),
+        Hardware("nx4080", "gpu", "Nerovia NX 4080 (16 GB)", 1150.0, 280.0, mapOf("VexHash" to 112.0, "KryoHash" to 98.0), 0.63,
+            note = "Dużo pamięci jak na kartę do gier; sensowna pod małe modele AI.", vram = 16, tflops = 98.0, bw = 0.72, fp8 = true),
         Hardware("nx4090", "gpu", "Nerovia NX 4090", 1650.0, 320.0, mapOf("VexHash" to 135.0, "KryoHash" to 128.0), 0.9,
-            note = "Flagowiec; najlepsza na KryoHash."),
+            note = "Flagowiec; najlepsza na KryoHash i najlepsza konsumencka do AI.", vram = 24, tflops = 165.0, bw = 1.0, fp8 = true),
+        // Karty profesjonalne: dużo pamięci i mocy do AI, drogie, kopanie się nimi nie zwraca.
+        Hardware("nv_l20", "gpu", "Nerovia L20 (24 GB)", 2400.0, 75.0, mapOf("VexHash" to 40.0, "KryoHash" to 30.0), 1.3,
+            note = "Mała karta do serwowania modeli: 75 W, ale wolna pamięć.", segment = "pro", vram = 24, tflops = 120.0, bw = 0.3, fp8 = true),
+        Hardware("nv_v40", "gpu", "Nerovia V40 (48 GB)", 5200.0, 300.0, mapOf("VexHash" to 110.0, "KryoHash" to 95.0), 2.8,
+            note = "Karta stacji roboczej: 48 GB pamięci, pasywne chłodzenie.", segment = "pro", vram = 48, tflops = 150.0, bw = 0.86),
+        Hardware("nv_v80", "gpu", "Nerovia V80 (80 GB)", 12500.0, 400.0, mapOf("VexHash" to 150.0, "KryoHash" to 140.0), 6.8,
+            note = "Akcelerator centrum danych, 80 GB HBM.", segment = "pro", vram = 80, tflops = 312.0, bw = 2.0),
+        Hardware("nv_h90", "gpu", "Nerovia H90 SXM (94 GB)", 28000.0, 700.0, mapOf("VexHash" to 190.0, "KryoHash" to 180.0), 15.0,
+            note = "Akcelerator AI w module SXM – tylko w serwerze HGX z NVLink.", segment = "pro", vram = 94, tflops = 990.0, bw = 3.35,
+            fp8 = true, sxm = true),
+        Hardware("nv_b100", "gpu", "Nerovia B100 SXM (180 GB)", 52000.0, 1000.0, mapOf("VexHash" to 240.0, "KryoHash" to 230.0), 28.0,
+            note = "Najnowsza generacja: ponad dwa razy więcej mocy i pamięci niż H90. Moduł SXM.", segment = "pro", vram = 180,
+            tflops = 2250.0, bw = 8.0, fp8 = true, sxm = true),
         Hardware("hf_s9", "asic", "Hashforge S9", 180.0, 1350.0, mapOf("SHA-256" to 14.0), 2.0,
             note = "Stary ASIC z drugiej ręki. Opłaca się tylko przy bardzo tanim prądzie."),
         Hardware("hf_s19", "asic", "Hashforge S19", 1900.0, 3250.0, mapOf("SHA-256" to 95.0), 12.0,
@@ -77,7 +103,20 @@ object MiningCatalog {
             note = "Otwarta rama, riser-y, zasilacz 80+ Gold."),
         Hardware("rig6p", "rig", "Rama 6×GPU + zasilacz 1600 W", 260.0, 0.0, emptyMap(), slots = 6, psu = 1600.0,
             note = "Mocniejszy zasilacz pod NX 3080/4090."),
+        // Obudowy serwerów AI (stoją w serwerowni, nie w kopalni); części wybiera się w Serwerowni AI.
+        Hardware("ws4", "server", "Stacja robocza AI (4× PCIe)", 1800.0, 0.0, emptyMap(), slots = 4, psu = 2200.0,
+            note = "Wieża na biurko: 4 karty PCIe (do gier albo profesjonalne). Dobra na start.", segment = "pro", baseWatts = 120.0, fabric = "pcie"),
+        Hardware("srv4u8", "server", "Serwer 4U 8× PCIe", 6500.0, 0.0, emptyMap(), slots = 8, psu = 5500.0,
+            note = "Serwer do szafy: 8 kart PCIe połączonych przez magistralę PCIe 4.0.", segment = "pro", baseWatts = 250.0, fabric = "pcie"),
+        Hardware("hgx8", "server", "Serwer HGX 8× SXM z NVLink", 24000.0, 0.0, emptyMap(), slots = 8, psu = 10500.0,
+            note = "Płyta HGX: 8 modułów SXM (H90/B100) spiętych NVLink – trening skaluje się prawie liniowo.", segment = "pro",
+            baseWatts = 500.0, fabric = "nvlink", sxmHost = true),
     )
+
+    /** Moduł SXM (H90, B100) tylko do serwera HGX, a HGX przyjmuje tylko moduły SXM (jak mining.fits). */
+    fun fits(card: Hardware, host: Hardware) = card.sxm == host.sxmHost
+    fun fitError(card: Hardware, host: Hardware) =
+        if (card.sxm) "${card.name} to moduł SXM – zamontujesz go tylko w serwerze HGX" else "${host.name} przyjmuje tylko moduły SXM (H90, B100)"
     fun hw(id: String) = hardware.firstOrNull { it.id == id }
 
     class Location(
@@ -153,13 +192,19 @@ class MiningDevice(
     var coin: String = "",       // rama i ASIC: kopana moneta
     var broken: Boolean = false,
     var hours: Double = 0.0,
+    /** Serwer AI: rola (train / serve / off) i części (cpu, ram, net, disk). */
+    var role: String = "train",
+    var cfg: MutableMap<String, String>? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("model", model).put("rig", rig).put("installed", installed)
         .put("condition", condition).put("mode", mode).put("coin", coin).put("broken", broken).put("hours", hours)
+        .also { o -> if (MiningCatalog.hw(model)?.kind == "server") o.put("role", role).put("cfg", JSONObject((cfg ?: emptyMap<String, String>()) as Map<*, *>)) }
 
     companion object {
         fun from(o: JSONObject) = MiningDevice(o.optInt("id"), o.optString("model"), o.optInt("rig"), o.optBoolean("installed"),
-            o.optDouble("condition", 100.0), o.optString("mode", "std"), o.optString("coin"), o.optBoolean("broken"), o.optDouble("hours", 0.0))
+            o.optDouble("condition", 100.0), o.optString("mode", "std"), o.optString("coin"), o.optBoolean("broken"), o.optDouble("hours", 0.0),
+            o.optString("role", "train"),
+            o.optJSONObject("cfg")?.let { c -> val m = LinkedHashMap<String, String>(); c.keys().forEach { k -> m[k] = c.getString(k) }; m })
     }
 }
 
@@ -240,6 +285,12 @@ class MiningState {
     fun coolingKw(): Double = loc().coolingKw * MiningCatalog.coolingMult(cooling[location] ?: 0)
     fun usedSlots(): Int = devices.count { it.installed }
     fun gpusOn(rigId: Int) = devices.filter { it.rig == rigId && MiningCatalog.hw(it.model)?.kind == "gpu" }
+    fun serverIds(): Set<Int> = devices.filter { MiningCatalog.hw(it.model)?.kind == "server" }.map { it.id }.toSet()
+    /** Serwer AI albo karta w serwerze AI – zarządza nimi serwerownia, nie kopalnia (jak mining.in_datacenter). */
+    fun inDatacenter(d: MiningDevice, servers: Set<Int> = serverIds()): Boolean {
+        val kind = MiningCatalog.hw(d.model)?.kind
+        return kind == "server" || (kind == "gpu" && d.rig != 0 && d.rig in servers)
+    }
 
     /** Jednostka pracująca w gnieździe: rama z kartami albo ASIC. */
     class RunUnit(val device: MiningDevice, val watts: Double, val hash: Double, val algo: String, val coin: String, val status: String)

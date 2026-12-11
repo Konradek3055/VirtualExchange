@@ -7,6 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import pl.virtualexchange.local.AiBank
 import pl.virtualexchange.local.AiLab
+import pl.virtualexchange.local.MiningCatalog
+import pl.virtualexchange.local.MiningDevice
 import java.math.BigDecimal
 
 /**
@@ -31,18 +33,16 @@ class AiLabTest {
         }
     }
 
-    private fun dev(id: Int, model: String, rig: Int = 0, cfg: JSONObject? = null, role: String? = null) =
-        JSONObject().put("id", id).put("model", model).put("rig", rig).put("condition", 100.0).put("broken", false).also {
-            if (cfg != null) it.put("cfg", cfg); if (role != null) it.put("role", role)
-        }
+    private fun dev(id: Int, model: String, rig: Int = 0, cfg: Map<String, String>? = null, role: String = "train") =
+        MiningDevice(id, model, rig = rig, role = role, cfg = cfg?.toMutableMap())
 
     private fun labWithFarm(): AiLab {
-        val devices = JSONArray().put(dev(1, "ws4", role = "train")).put(dev(2, "nx4090", 1)).put(dev(3, "nx4080", 1))
-            .put(dev(4, "srv4u8", cfg = JSONObject().put("cpu", "c16").put("ram", "r512").put("net", "e25").put("disk", "d30"), role = "train"))
-        repeat(6) { devices.put(dev(5 + it, "nv_v80", 4)) }
-        devices.put(dev(20, "hgx8", role = "serve"))
-        repeat(8) { devices.put(dev(21 + it, "nv_h90", 20)) }
-        return AiLab().also { it.farm = JSONObject().put("seq", 40).put("devices", devices) }
+        val devices = mutableListOf(dev(1, "ws4"), dev(2, "nx4090", 1), dev(3, "nx4080", 1),
+            dev(4, "srv4u8", cfg = mapOf("cpu" to "c16", "ram" to "r512", "net" to "e25", "disk" to "d30")))
+        repeat(6) { devices.add(dev(5 + it, "nv_v80", 4)) }
+        devices.add(dev(20, "hgx8", role = "serve"))
+        repeat(8) { devices.add(dev(21 + it, "nv_h90", 20)) }
+        return AiLab().also { it.hardware = { devices } }
     }
 
     @Test fun formulasMatchServer() {
@@ -85,8 +85,10 @@ class AiLabTest {
             .put("tokens_b", 2).put("offload", true), train), "est_ft")
     }
 
-    /** Pieniądze offline: gracz, gospodarstwa i gospodarka – suma się nie zmienia. */
+    /** Pieniądze offline: gracz, gospodarstwa i gospodarka – suma się nie zmienia. Sprzęt jak w kopalni offline. */
     private class Bank(var player: BigDecimal, var hh: BigDecimal, var economy: BigDecimal = BigDecimal("100000")) : AiBank {
+        val hw = mutableListOf<MiningDevice>()
+        var seq = 0
         override fun cash() = player.toDouble()
         override fun pay(amount: BigDecimal, to: String) {
             player = player.subtract(amount); if (to == "households") hh = hh.add(amount) else economy = economy.add(amount)
@@ -97,13 +99,21 @@ class AiLabTest {
             if (amount > economy) return false
             economy = economy.subtract(amount); player = player.add(amount); return true
         }
+        override fun devices() = hw
+        override fun price(hw: MiningCatalog.Hardware) = hw.price
+        override fun stock(hw: MiningCatalog.Hardware) = 10
+        override fun buy(hw: MiningCatalog.Hardware, qty: Int, target: Int, storage: Boolean, extra: (MiningDevice) -> Unit) =
+            (1..qty).map {
+                pay(BigDecimal(hw.price.toString()), "economy")
+                MiningDevice(++seq, hw.id, rig = if (hw.kind == "gpu") target else 0).also { d -> extra(d); this.hw.add(d) }
+            }
         fun total() = player.add(hh).add(economy)
     }
 
     @Test fun fullGameOfflineTrainsDeploysEarnsAndConservesMoney() {
         val bank = Bank(BigDecimal("200000"), BigDecimal("500000"))
         val total = bank.total()
-        val ai = AiLab()
+        val ai = AiLab().also { it.hardware = { bank.hw } }
         var v = ai.action(bank, "location", JSONObject().put("location", "colo"), 0.0, "d1")
         v = ai.action(bank, "buy_server", JSONObject().put("model", "srv4u8"), 0.0, "d1")
         val sid = v.getJSONArray("servers").getJSONObject(0).getInt("id")

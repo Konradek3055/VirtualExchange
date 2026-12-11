@@ -14,48 +14,11 @@ import kotlin.math.pow
  * Serwerownia AI w grze offline – przeniesiona 1:1 z backend/app/ai_lab.py (wzory, rynek modeli, format JSON
  * odpowiedzi GET /ai i POST /ai/{op}). Zmiana wzorów na serwerze wymaga zmiany tutaj (test: AiLabTest).
  *
- * Różnice offline (prostsze, bo gra jednoosobowa w telefonie):
- *  - własny magazyn serwerów i kart serwerowni (kopalnia offline ma osobny sprzęt),
- *  - hurtownia bez stanów magazynowych i importu: zakup od razu po cenie katalogowej, sprzęt się nie zużywa,
- *  - rabat asystenta na płace firm jest liczony, ale firmy offline go jeszcze nie stosują.
+ * Sprzęt jest wspólny z kopalnią offline (MiningState.devices), jak na serwerze: serwery i karty kupuje się tą samą
+ * drogą co w kopalni (dostawcy z gospodarki offline; brak towaru = import z dopłatą), karty z magazynu kopalni
+ * można włożyć do serwera, a karty w serwerach nie kopią.
  */
 object AiCatalog {
-    class Hw(
-        val id: String, val kind: String, val name: String, val price: Double, val watts: Double,
-        val segment: String = "consumer", val vram: Int = 0, val tflops: Double = 0.0, val bw: Double = 0.0,
-        val fp8: Boolean = false, val sxm: Boolean = false, val stockCap: Int = 40,
-        val slots: Int = 0, val baseWatts: Double = 0.0, val fabric: String = "", val sxmHost: Boolean = false,
-        val note: String = "",
-    )
-
-    val hardware = listOf(
-        Hw("nx2060", "gpu", "Nerovia NX 2060", 280.0, 130.0, vram = 6, tflops = 26.0, bw = 0.34, note = "Tania na start, słaba sprawność."),
-        Hw("nx3070", "gpu", "Nerovia NX 3070", 520.0, 140.0, vram = 8, tflops = 40.0, bw = 0.45, note = "Najlepszy stosunek mocy do prądu na VexHash."),
-        Hw("nx3080", "gpu", "Nerovia NX 3080", 780.0, 230.0, vram = 10, tflops = 60.0, bw = 0.76, note = "Mocna, ale grzeje i ciągnie prąd."),
-        Hw("nx4080", "gpu", "Nerovia NX 4080 (16 GB)", 1150.0, 280.0, vram = 16, tflops = 98.0, bw = 0.72, fp8 = true,
-            note = "Dużo pamięci jak na kartę do gier; sensowna pod małe modele AI."),
-        Hw("nx4090", "gpu", "Nerovia NX 4090", 1650.0, 320.0, vram = 24, tflops = 165.0, bw = 1.0, fp8 = true,
-            note = "Flagowiec; najlepsza na KryoHash i najlepsza konsumencka do AI."),
-        Hw("nv_l20", "gpu", "Nerovia L20 (24 GB)", 2400.0, 75.0, "pro", 24, 120.0, 0.3, fp8 = true, stockCap = 16,
-            note = "Mała karta do serwowania modeli: 75 W, ale wolna pamięć."),
-        Hw("nv_v40", "gpu", "Nerovia V40 (48 GB)", 5200.0, 300.0, "pro", 48, 150.0, 0.86, stockCap = 12,
-            note = "Karta stacji roboczej: 48 GB pamięci, pasywne chłodzenie."),
-        Hw("nv_v80", "gpu", "Nerovia V80 (80 GB)", 12500.0, 400.0, "pro", 80, 312.0, 2.0, stockCap = 8,
-            note = "Akcelerator centrum danych, 80 GB HBM."),
-        Hw("nv_h90", "gpu", "Nerovia H90 SXM (94 GB)", 28000.0, 700.0, "pro", 94, 990.0, 3.35, fp8 = true, sxm = true, stockCap = 8,
-            note = "Akcelerator AI w module SXM – tylko w serwerze HGX z NVLink."),
-        Hw("nv_b100", "gpu", "Nerovia B100 SXM (180 GB)", 52000.0, 1000.0, "pro", 180, 2250.0, 8.0, fp8 = true, sxm = true, stockCap = 4,
-            note = "Najnowsza generacja: ponad dwa razy więcej mocy i pamięci niż H90. Moduł SXM."),
-        Hw("ws4", "server", "Stacja robocza AI (4× PCIe)", 1800.0, 0.0, "pro", stockCap = 20, slots = 4, baseWatts = 120.0, fabric = "pcie",
-            note = "Wieża na biurko: 4 karty PCIe (do gier albo profesjonalne). Dobra na start."),
-        Hw("srv4u8", "server", "Serwer 4U 8× PCIe", 6500.0, 0.0, "pro", stockCap = 10, slots = 8, baseWatts = 250.0, fabric = "pcie",
-            note = "Serwer do szafy: 8 kart PCIe połączonych przez magistralę PCIe 4.0."),
-        Hw("hgx8", "server", "Serwer HGX 8× SXM z NVLink", 24000.0, 0.0, "pro", stockCap = 5, slots = 8, baseWatts = 500.0,
-            fabric = "nvlink", sxmHost = true,
-            note = "Płyta HGX: 8 modułów SXM (H90/B100) spiętych NVLink – trening skaluje się prawie liniowo."),
-    )
-    val hw = hardware.associateBy { it.id }
-
     class Part(val id: String, val slot: String, val name: String, val price: Double, val watts: Double,
                val feed: Int = 0, val ramGb: Int = 0, val scale: Double = 0.0, val diskTb: Int = 0) {
         fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("price", price).put("watts", watts).also {
@@ -84,9 +47,6 @@ object AiCatalog {
         "hgx8" to mapOf("cpu" to "c2x96", "ram" to "r2t", "net" to "ib400", "disk" to "d30"),
     )
 
-    fun fits(card: Hw, host: Hw) = card.sxm == host.sxmHost
-    fun fitError(card: Hw, host: Hw) =
-        if (card.sxm) "${card.name} to moduł SXM – zamontujesz go tylko w serwerze HGX" else "${host.name} przyjmuje tylko moduły SXM (H90, B100)"
 }
 
 /** Pieniądze gry offline – implementuje OfflineMarket (bilans pieniądza w gospodarce się zgadza). */
@@ -99,6 +59,13 @@ interface AiBank {
     fun fromHouseholds(amount: BigDecimal)
     /** Odkup sprzętu przez rynek (z puli gospodarki); false, gdy nie ma kupców. */
     fun sellToMarket(amount: BigDecimal): Boolean
+    /** Sprzęt kopalni (wspólny z serwerownią). */
+    fun devices(): MutableList<MiningDevice>
+    /** Zakup tą samą drogą co w kopalni; [target] – serwer dla kart, [storage] – karty do magazynu. */
+    fun buy(hw: MiningCatalog.Hardware, qty: Int, target: Int, storage: Boolean, extra: (MiningDevice) -> Unit): List<MiningDevice>
+    fun price(hw: MiningCatalog.Hardware): Double
+    /** Sztuki dostępne od ręki u dostawcy (reszta przyjdzie z importu). */
+    fun stock(hw: MiningCatalog.Hardware): Int
 }
 
 class AiLab {
@@ -211,19 +178,21 @@ class AiLab {
 
         fun fmt0(x: Double) = String.format(java.util.Locale.US, "%.0f", x)
         fun fmt1(x: Double) = String.format(java.util.Locale.US, "%.1f", x)
+        fun fmt2(x: Double) = String.format(java.util.Locale.US, "%.2f", x)
         fun g(x: Double): String = if (x == Math.floor(x) && kotlin.math.abs(x) < 1e15) x.toLong().toString() else x.toString()
     }
 
     var lab: JSONObject = new()
-    /** Sprzęt serwerowni: {seq, devices: [{id, model, rig, cfg, role, condition, broken}]}. */
-    var farm: JSONObject = JSONObject().put("seq", 0).put("devices", JSONArray())
+    /** Sprzęt kopalni, na którym pracuje serwerownia (ustawia OfflineMarket; w testach – własna lista). */
+    var hardware: () -> MutableList<MiningDevice> = { ArrayList() }
 
-    fun toJson(): JSONObject = JSONObject().put("lab", lab).put("farm", farm)
-    fun load(o: JSONObject?) {
-        if (o == null) return
+    fun toJson(): JSONObject = JSONObject().put("lab", lab)
+
+    /** Wczytuje stan; zwraca sprzęt z zapisu sprzed wspólnego magazynu (do przeniesienia do kopalni) albo null. */
+    fun load(o: JSONObject?): JSONArray? {
+        if (o == null) return null
         lab = fix(o.optJSONObject("lab") ?: new())
-        farm = o.optJSONObject("farm") ?: farm
-        if (farm.optJSONArray("devices") == null) farm.put("devices", JSONArray())
+        return o.optJSONObject("farm")?.optJSONArray("devices")?.takeIf { it.length() > 0 }
     }
 
     private fun new(): JSONObject = JSONObject().put("seq", 0).put("job", JSONObject.NULL).put("models", JSONArray())
@@ -249,12 +218,12 @@ class AiLab {
 
     private fun models(): List<JSONObject> = lab.getJSONArray("models").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
     private fun research(): List<String> = lab.getJSONArray("research").let { a -> (0 until a.length()).map { a.getString(it) } }
-    private fun devices(): List<JSONObject> = farm.getJSONArray("devices").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    private fun devices(): List<MiningDevice> = hardware()
     private fun job(): JSONObject? = lab.optJSONObject("job")
     private fun dc() = lab.getJSONObject("dc")
     private fun assist() = lab.getJSONObject("assist")
     private fun loc() = DC.getValue(dc().getString("location"))
-    private fun hwOf(d: JSONObject) = AiCatalog.hw.getValue(d.getString("model"))
+    private fun hwOf(d: MiningDevice) = MiningCatalog.hw(d.model)!!
 
     private fun event(label: String, text: String, tone: String = "info") {
         val ev = lab.getJSONArray("events")
@@ -268,44 +237,43 @@ class AiLab {
         for (i in 0 until a.length()) if (a.opt(i) === item) { a.remove(i); return }
     }
 
-    fun servers(): List<JSONObject> = devices().filter { hwOf(it).kind == "server" }.sortedBy { it.getInt("id") }
-    fun gpusOn(serverId: Int) = devices().filter { it.optInt("rig") == serverId && hwOf(it).kind == "gpu" }
-    fun cards(serverId: Int) = gpusOn(serverId).filter { !it.optBoolean("broken") }
+    fun servers(): List<MiningDevice> = devices().filter { MiningCatalog.hw(it.model)?.kind == "server" }.sortedBy { it.id }
+    fun gpusOn(serverId: Int) = devices().filter { it.rig == serverId && MiningCatalog.hw(it.model)?.kind == "gpu" }
+    fun cards(serverId: Int) = gpusOn(serverId).filter { !it.broken }
 
-    private fun part(d: JSONObject, slot: String): AiCatalog.Part {
-        val def = AiCatalog.defaultCfg.getValue(d.getString("model"))
-        val cfg = d.optJSONObject("cfg")
-        return AiCatalog.part[cfg?.optString(slot)] ?: AiCatalog.part.getValue(def.getValue(slot))
+    private fun part(d: MiningDevice, slot: String): AiCatalog.Part {
+        val def = AiCatalog.defaultCfg.getValue(d.model)
+        return AiCatalog.part[d.cfg?.get(slot)] ?: AiCatalog.part.getValue(def.getValue(slot))
     }
 
-    private fun serverPower(d: JSONObject, load: Double): Double =
-        hwOf(d).baseWatts + AiCatalog.slots.sumOf { part(d, it).watts } + cards(d.getInt("id")).sumOf { hwOf(it).watts } * load
+    private fun serverPower(d: MiningDevice, load: Double): Double =
+        hwOf(d).baseWatts + AiCatalog.slots.sumOf { part(d, it).watts } + cards(d.id).sumOf { hwOf(it).watts } * load
 
-    private fun nameplateW(d: JSONObject) = serverPower(d, 1.0)
+    private fun nameplateW(d: MiningDevice) = serverPower(d, 1.0)
 
     private fun condMult(c: Double) = if (c >= 60.0) 1.0 else 0.7 + 0.5 * c / 100.0
 
     /** Moc, pamięć i dyski grupy serwerów (jak pool w Pythonie). Pusty, gdy żaden serwer nie ma kart. */
-    fun pool(servers: List<JSONObject>, fp8: Boolean, serving: Boolean = false): JSONObject {
+    fun pool(servers: List<MiningDevice>, fp8: Boolean, serving: Boolean = false): JSONObject {
         class Node(val cards: Int, val flops: Double, val peak: Double, val vram: Int, val bw: Double, val ram: Int, val disk: Int,
                    val net: AiCatalog.Part, val fabric: String, val cpuLimited: Boolean)
         val nodes = mutableListOf<Node>()
         for (d in servers) {
-            val cs = cards(d.getInt("id"))
+            val cs = cards(d.id)
             if (cs.isEmpty()) continue
             val hw = hwOf(d)
             var flops = 0.0
             for (c in cs) {
                 val ch = hwOf(c)
                 val boost = if (fp8 && ch.fp8) 1.6 else 1.0
-                flops += ch.tflops * MFU.getValue(ch.segment) * condMult(c.optDouble("condition", 100.0)) * boost
+                flops += ch.tflops * MFU.getValue(ch.segment) * condMult(c.condition) * boost
             }
             val n = cs.size
             val feed = part(d, "cpu").feed
             val util = min(1.0, feed.toDouble() / n).pow(0.5)
             val scale = 1.0 / (1.0 + FABRIC_PENALTY.getValue(hw.fabric) * (n - 1))
             nodes.add(Node(n, flops * util * scale, cs.sumOf { hwOf(it).tflops }, cs.sumOf { hwOf(it).vram },
-                cs.sumOf { hwOf(it).bw * condMult(it.optDouble("condition", 100.0)) }, part(d, "ram").ramGb, part(d, "disk").diskTb,
+                cs.sumOf { hwOf(it).bw * condMult(it.condition) }, part(d, "ram").ramGb, part(d, "disk").diskTb,
                 part(d, "net"), hw.fabric, n > feed))
         }
         if (nodes.isEmpty()) return JSONObject()
@@ -398,13 +366,13 @@ class AiLab {
         val res = research()
         // 1) Zasilanie
         val statuses = JSONObject()
-        val powered = mutableListOf<JSONObject>()
+        val powered = mutableListOf<MiningDevice>()
         var budget = loc.maxKw * 1000.0
         for (d in servers()) {
-            val role = d.optString("role", "train")
-            if (role == "off") { statuses.put(d.getInt("id").toString(), "Wyłączony"); continue }
+            val role = d.role
+            if (role == "off") { statuses.put(d.id.toString(), "Wyłączony"); continue }
             val w = nameplateW(d)
-            if (w > budget) { statuses.put(d.getInt("id").toString(), "Za mało mocy w serwerowni"); continue }
+            if (w > budget) { statuses.put(d.id.toString(), "Za mało mocy w serwerowni"); continue }
             budget -= w
             powered.add(d)
         }
@@ -414,11 +382,11 @@ class AiLab {
         dc().put("no_power", noPower)
         if (noPower) {
             if (!was) event(label, "Brak środków na prąd – serwery wyłączone.", "bad")
-            powered.forEach { statuses.put(it.getInt("id").toString(), "Brak środków na prąd") }
+            powered.forEach { statuses.put(it.id.toString(), "Brak środków na prąd") }
             powered.clear()
         }
-        val train = powered.filter { it.optString("role", "train") == "train" }
-        val serve = powered.filter { it.optString("role") == "serve" }
+        val train = powered.filter { it.role == "train" }
+        val serve = powered.filter { it.role == "serve" }
         val trainPool = pool(train, "fp8" in res)
         val servePool = pool(serve, false, serving = true)
         var trainLoad = IDLE_LOAD
@@ -561,27 +529,33 @@ class AiLab {
         lab.put("models", JSONArray(list))
     }
 
+    /** Rabat na płace w firmach gracza od asystenta AI (jak ai_lab.wage_discounts). */
+    fun wageDiscount(): Double {
+        val d = assist().optDouble("discount", 0.0)
+        return if (d.isFinite() && d > 0) min(ASSIST_MAX_DISCOUNT, d) else 0.0
+    }
+
     // ------------------------------------------------------------------ widok
 
-    private fun resale(d: JSONObject): Double {
-        val cfg = d.optJSONObject("cfg")
-        val parts = if (cfg != null) AiCatalog.slots.sumOf { AiCatalog.part[cfg.optString(it)]?.price ?: 0.0 } else 0.0
-        val c = d.optDouble("condition", 100.0)
-        return r((hwOf(d).price + parts) * 0.5 * (if (d.optBoolean("broken")) 0.2 else c / 100.0), 2)
+    /** Odsprzedaż jak mining._resale: połowa ceny obudowy z częściami, według stanu. */
+    private fun resale(d: MiningDevice): Double {
+        val parts = d.cfg?.values?.sumOf { AiCatalog.part[it]?.price ?: 0.0 } ?: 0.0
+        return r((hwOf(d).price + parts) * 0.5 * (if (d.broken) 0.2 else d.condition / 100.0), 2)
     }
 
-    private fun hwCard(c: JSONObject): JSONObject {
+    private fun hwCard(c: MiningDevice): JSONObject {
         val h = hwOf(c)
-        return JSONObject().put("id", c.getInt("id")).put("model", h.id).put("name", h.name).put("vram", h.vram).put("tflops", h.tflops)
+        return JSONObject().put("id", c.id).put("model", h.id).put("name", h.name).put("vram", h.vram).put("tflops", h.tflops)
             .put("bw", h.bw).put("fp8", h.fp8).put("sxm", h.sxm).put("watts", h.watts).put("segment", h.segment)
-            .put("condition", r(c.optDouble("condition", 100.0), 1)).put("broken", c.optBoolean("broken")).put("resale", resale(c))
+            .put("condition", r(c.condition, 1)).put("broken", c.broken).put("resale", resale(c))
     }
 
-    private fun shopItem(h: AiCatalog.Hw) = JSONObject().put("id", h.id).put("kind", h.kind).put("name", h.name).put("price", h.price)
-        .put("import_price", r(h.price * IMPORT_PREMIUM, 2)).put("stock", h.stockCap).put("stock_max", h.stockCap).put("note", h.note)
+    private fun shopItem(bank: AiBank, h: MiningCatalog.Hardware) = JSONObject().put("id", h.id).put("kind", h.kind).put("name", h.name)
+        .put("price", bank.price(h)).put("import_price", r(bank.price(h) * IMPORT_PREMIUM, 2)).put("stock", bank.stock(h))
+        .put("stock_max", bank.stock(h)).put("note", h.note)
         .put("segment", h.segment).put("vram", h.vram).put("tflops", h.tflops).put("bw", h.bw).put("fp8", h.fp8).put("sxm", h.sxm)
         .put("watts", h.watts).put("slots", h.slots).put("fabric", h.fabric).put("sxm_host", h.sxmHost).put("base_watts", h.baseWatts)
-        .put("default_cfg", JSONObject(AiCatalog.defaultCfg[h.id] ?: emptyMap<String, String>()))
+        .put("default_cfg", JSONObject((AiCatalog.defaultCfg[h.id] ?: emptyMap<String, String>()) as Map<*, *>))
 
     fun view(bank: AiBank, nowMin: Double, owner: String = "Ty"): JSONObject {
         val res = research()
@@ -589,9 +563,9 @@ class AiLab {
         val loc = loc()
         val statuses = dc().optJSONObject("statuses") ?: JSONObject()
         val serversOut = JSONArray()
-        val train = mutableListOf<JSONObject>(); val serve = mutableListOf<JSONObject>()
+        val train = mutableListOf<MiningDevice>(); val serve = mutableListOf<MiningDevice>()
         for (d in servers()) {
-            val hw = hwOf(d); val id = d.getInt("id"); val role = d.optString("role", "train")
+            val hw = hwOf(d); val id = d.id; val role = d.role
             val one = pool(listOf(d), "fp8" in res)
             val status = statuses.optString(id.toString(), "").ifEmpty {
                 when { role == "off" -> "Wyłączony"; cards(id).isEmpty() -> "Brak kart"; role == "train" -> "Trening"; else -> "Serwowanie" }
@@ -605,7 +579,9 @@ class AiLab {
                 .put("disk_tb", part(d, "disk").diskTb).put("resale", resale(d)))
             if (statuses.optString(id.toString(), "").isEmpty()) when (role) { "train" -> train.add(d); "serve" -> serve.add(d) }
         }
-        val storage = devices().filter { hwOf(it).kind == "gpu" && it.optInt("rig") == 0 }.map { hwCard(it) }
+        val serverIds = servers().map { it.id }.toSet()
+        val storage = devices().filter { hwOf(it).kind == "gpu" && it.rig == 0 }.map { hwCard(it) }
+        val inRigs = devices().count { hwOf(it).kind == "gpu" && it.rig != 0 && it.rig !in serverIds }
         val tp = pool(train, "fp8" in res)
         val sp = pool(serve, false, serving = true)
         val jobOut = job()?.let { j ->
@@ -646,9 +622,9 @@ class AiLab {
                     .put("pue", l.pue).put("rent_day", l.rentDay).put("price", l.price).put("description", l.description)
                     .put("owned", l.id in owned).put("current", l.id == loc.id)
             }))
-            .put("servers", serversOut).put("storage_cards", JSONArray(storage)).put("cards_in_rigs", 0).put("in_transit", JSONArray())
-            .put("shop", JSONObject().put("servers", JSONArray(AiCatalog.hardware.filter { it.kind == "server" }.map { shopItem(it) }))
-                .put("cards", JSONArray(AiCatalog.hardware.filter { it.kind == "gpu" }.map { shopItem(it) }))
+            .put("servers", serversOut).put("storage_cards", JSONArray(storage)).put("cards_in_rigs", inRigs).put("in_transit", JSONArray())
+            .put("shop", JSONObject().put("servers", JSONArray(MiningCatalog.hardware.filter { it.kind == "server" }.map { shopItem(bank, it) }))
+                .put("cards", JSONArray(MiningCatalog.hardware.filter { it.kind == "gpu" }.map { shopItem(bank, it) }))
                 .put("parts", JSONObject().also { p -> AiCatalog.slots.forEach { s -> p.put(s, JSONArray(AiCatalog.parts.filter { it.slot == s }.map { it.json() })) } })
                 .put("next_delivery_hours", 0.0))
             .put("train_pool", tp).put("serve_pool", sp).put("job", jobOut ?: JSONObject.NULL).put("models", modelsOut)
@@ -737,9 +713,9 @@ class AiLab {
 
     private fun pools(): Pair<JSONObject, JSONObject> {
         val st = dc().optJSONObject("statuses") ?: JSONObject()
-        val srv = servers().filter { st.optString(it.getInt("id").toString(), "").isEmpty() }
-        return pool(srv.filter { it.optString("role", "train") == "train" }, "fp8" in research()) to
-            pool(srv.filter { it.optString("role") == "serve" }, false, serving = true)
+        val srv = servers().filter { st.optString(it.id.toString(), "").isEmpty() }
+        return pool(srv.filter { it.role == "train" }, "fp8" in research()) to
+            pool(srv.filter { it.role == "serve" }, false, serving = true)
     }
 
     private fun pay(bank: AiBank, amount: Double, to: String, what: String) {
@@ -749,41 +725,36 @@ class AiLab {
         bank.pay(amt, to)
     }
 
-    private fun newDevice(model: String, extra: JSONObject? = null): JSONObject {
-        farm.put("seq", farm.getInt("seq") + 1)
-        val d = JSONObject().put("id", farm.getInt("seq")).put("model", model).put("rig", 0).put("condition", 100.0).put("broken", false)
-        extra?.keys()?.forEach { d.put(it, extra.get(it)) }
-        farm.getJSONArray("devices").put(d)
-        return d
-    }
-
     fun action(bank: AiBank, op: String, body: JSONObject, nowMin: Double, label: String): JSONObject {
         // Kopia stanu: błąd w połowie operacji niczego nie zmienia (jak transakcja na serwerze); pieniądze są
         // pobierane dopiero po wszystkich sprawdzeniach.
-        val labBefore = JSONObject(lab.toString()); val farmBefore = JSONObject(farm.toString())
+        // Sprzęt: wszystkie sprawdzenia przed zmianami (zakup jest ostatnim krokiem operacji).
+        val labBefore = JSONObject(lab.toString())
+        val hwBefore = devices().map { Triple(it, it.rig, it.role to it.cfg?.toMap()) }
         try {
             return doAction(bank, op, body, nowMin, label)
         } catch (e: Exception) {
-            lab = labBefore; farm = farmBefore
+            lab = labBefore
+            hwBefore.forEach { (d, rig, rc) -> d.rig = rig; d.role = rc.first; d.cfg = rc.second?.toMutableMap() }
             throw e
         }
     }
 
     private fun doAction(bank: AiBank, op: String, body: JSONObject, nowMin: Double, label: String): JSONObject {
         val loc = loc()
-        fun server(): JSONObject {
+        fun server(): MiningDevice {
             val sid = int(body, "server")
-            return devices().firstOrNull { it.getInt("id") == sid && hwOf(it).kind == "server" } ?: throw EngineError("Nie ma takiego serwera")
+            return devices().firstOrNull { it.id == sid && hwOf(it).kind == "server" } ?: throw EngineError("Nie ma takiego serwera")
         }
-        fun card(): JSONObject {
+        fun card(): MiningDevice {
             val cid = int(body, "card")
-            return devices().firstOrNull { it.getInt("id") == cid && hwOf(it).kind == "gpu" } ?: throw EngineError("Nie ma takiej karty")
+            return devices().firstOrNull { it.id == cid && hwOf(it).kind == "gpu" } ?: throw EngineError("Nie ma takiej karty")
         }
         fun model(): JSONObject {
             val mid = int(body, "model")
             return models().firstOrNull { it.getInt("id") == mid } ?: throw EngineError("Nie ma takiego modelu")
         }
-        val nServers = devices().count { hwOf(it).kind == "server" }
+        val nServers = servers().size
         when (op) {
             "estimate" -> return estimatePretrain(body, pools().first, research())
             "estimate_ft" -> return estimateFinetune(body, pools().first)
@@ -799,7 +770,7 @@ class AiLab {
                 event(label, "Przeprowadzka serwerowni: ${target.name}.")
             }
             "buy_server" -> {
-                val hw = AiCatalog.hw[body.optString("model", "")]?.takeIf { it.kind == "server" } ?: throw EngineError("Nieznany serwer")
+                val hw = MiningCatalog.hw(body.optString("model", ""))?.takeIf { it.kind == "server" } ?: throw EngineError("Nieznany serwer")
                 if (nServers >= loc.servers) throw EngineError("${loc.name} mieści ${loc.servers} serwerów – przenieś serwerownię")
                 val cfg = AiCatalog.defaultCfg.getValue(hw.id).toMutableMap()
                 for (slot in AiCatalog.slots) if (body.optString(slot, "").isNotEmpty()) {
@@ -807,9 +778,11 @@ class AiLab {
                     if (p == null || p.slot != slot) throw EngineError("Nieznana część: $slot")
                     cfg[slot] = p.id
                 }
-                val price = hw.price * (if (body.optBoolean("import")) IMPORT_PREMIUM else 1.0) + cfg.values.sumOf { AiCatalog.part.getValue(it).price }
-                pay(bank, price, "economy", hw.name)
-                newDevice(hw.id, JSONObject().put("cfg", JSONObject(cfg as Map<*, *>)).put("role", "train"))
+                val parts = cfg.values.sumOf { AiCatalog.part.getValue(it).price }
+                if (bank.cash() < bank.price(hw) + parts)
+                    throw EngineError("${hw.name} z częściami kosztuje ${fmt2(bank.price(hw) + parts)} USD – za mało środków")
+                pay(bank, parts, "economy", "Części")
+                bank.buy(hw, 1, 0, false) { it.cfg = cfg; it.role = "train" }
                 event(label, "Kupiono: ${hw.name}.")
             }
             "configure" -> {
@@ -826,51 +799,52 @@ class AiLab {
                 if (refund.signum() > 0 && !bank.sellToMarket(refund))
                     throw EngineError("Hurtownia nie ma teraz pieniędzy na odkup starej części – spróbuj później")
                 bank.pay(price, "economy")
-                val cfg = d.optJSONObject("cfg") ?: JSONObject(AiCatalog.defaultCfg.getValue(d.getString("model")) as Map<*, *>)
-                d.put("cfg", cfg.put(slot, p.id))
-                event(label, "Serwer #${d.getInt("id")}: ${old.name} → ${p.name}.")
+                d.cfg = (d.cfg ?: AiCatalog.defaultCfg.getValue(d.model).toMutableMap()).also { it[slot] = p.id }
+                event(label, "Serwer #${d.id}: ${old.name} → ${p.name}.")
             }
             "role" -> {
                 val d = server()
                 val role = body.optString("role", "")
                 if (role !in ROLES) throw EngineError("Rola: train, serve albo off")
-                d.put("role", role); dc().put("statuses", JSONObject())
+                d.role = role; dc().put("statuses", JSONObject())
             }
             "sell_server" -> {
                 val d = server()
                 val value = BigDecimal(resale(d).toString())
                 if (!bank.sellToMarket(value)) throw EngineError("Rynek wtórny nie ma teraz kupców")
-                gpusOn(d.getInt("id")).forEach { it.put("rig", 0) }
-                removeFrom(farm, "devices", d)
+                gpusOn(d.id).forEach { it.rig = 0 }
+                hardware().remove(d)
                 dc().put("statuses", JSONObject())
                 event(label, "Sprzedano ${hwOf(d).name} (karty wróciły do magazynu).")
             }
             "buy_cards" -> {
-                val hw = AiCatalog.hw[body.optString("model", "")]?.takeIf { it.kind == "gpu" } ?: throw EngineError("Nieznana karta")
+                val hw = MiningCatalog.hw(body.optString("model", ""))?.takeIf { it.kind == "gpu" } ?: throw EngineError("Nieznana karta")
                 val qty = num(body, "qty", 1.0, 20.0).toInt()
                 val target = if (body.optString("server", "").let { it.isNotEmpty() && it != "0" }) server() else null
                 if (target != null) {
                     val sh = hwOf(target)
-                    if (!AiCatalog.fits(hw, sh)) throw EngineError(AiCatalog.fitError(hw, sh))
-                    val free = sh.slots - gpusOn(target.getInt("id")).size
+                    if (!MiningCatalog.fits(hw, sh)) throw EngineError(MiningCatalog.fitError(hw, sh))
+                    val free = sh.slots - gpusOn(target.id).size
                     if (qty > free) throw EngineError("Wolne gniazda w serwerze: ${max(0, free)}")
                 }
-                pay(bank, hw.price * (if (body.optBoolean("import")) IMPORT_PREMIUM else 1.0) * qty, "economy", "${hw.name} ×$qty")
-                repeat(qty) { newDevice(hw.id, JSONObject().put("rig", target?.getInt("id") ?: 0)) }
-                event(label, "Kupiono: ${hw.name}${if (qty > 1) " ×$qty" else ""}.")
+                // Cała partia albo nic: zakup idzie sztuka po sztuce, więc pieniądze sprawdzamy z góry.
+                val need = bank.price(hw) * qty * (if (bank.stock(hw) >= qty) 1.0 else IMPORT_PREMIUM)
+                if (bank.cash() < need) throw EngineError("${hw.name} ×$qty kosztuje ok. ${fmt2(need)} USD – za mało środków")
+                // Bez wybranego serwera karty trafiają do magazynu, nie do ram górniczych.
+                bank.buy(hw, qty, target?.id ?: 0, target == null) {}
             }
             "install" -> {
                 val c = card(); val d = server()
                 val hw = hwOf(c); val sh = hwOf(d)
-                if (c.optInt("rig") == d.getInt("id")) throw EngineError("Karta już jest w tym serwerze")
-                if (!AiCatalog.fits(hw, sh)) throw EngineError(AiCatalog.fitError(hw, sh))
-                if (gpusOn(d.getInt("id")).size >= sh.slots) throw EngineError("Serwer jest pełny (wliczając karty w drodze)")
-                c.put("rig", d.getInt("id"))
+                if (c.rig == d.id) throw EngineError("Karta już jest w tym serwerze")
+                if (!MiningCatalog.fits(hw, sh)) throw EngineError(MiningCatalog.fitError(hw, sh))
+                if (gpusOn(d.id).size >= sh.slots) throw EngineError("Serwer jest pełny (wliczając karty w drodze)")
+                c.rig = d.id
             }
             "uninstall" -> {
                 val c = card()
-                if (c.optInt("rig") == 0) throw EngineError("Ta karta nie jest w serwerze AI")
-                c.put("rig", 0)
+                if (c.rig == 0 || c.rig !in servers().map { it.id }) throw EngineError("Ta karta nie jest w serwerze AI")
+                c.rig = 0
             }
             "train", "finetune", "research" -> {
                 if (job() != null) throw EngineError("Serwery treningowe już pracują – poczekaj albo przerwij zadanie")

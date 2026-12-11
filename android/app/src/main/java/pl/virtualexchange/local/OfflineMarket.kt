@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.RoundingMode
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -95,7 +96,7 @@ class OfflineMarket(
     /** Kopalnia gracza i sieci kryptowalut. Musi powstać przed blokiem init. */
     private val mining = MiningState()
     /** Serwerownia AI offline (logika 1:1 z serwerem, patrz AiLab.kt). */
-    private val aiLab = AiLab()
+    private val aiLab = AiLab().also { it.hardware = { mining.devices } }
     private val aiBank = object : AiBank {
         override fun cash() = (engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO).toDouble()
         override fun pay(amount: BigDecimal, to: String) = playerPays(amount, to)
@@ -109,6 +110,14 @@ class OfflineMarket(
             economyPool = economyPool.subtract(amount)
             engine.grantAsset(playerId, LocalEngine.USD, amount)
             return true
+        }
+        override fun devices() = mining.devices
+        override fun buy(hw: MiningCatalog.Hardware, qty: Int, target: Int, storage: Boolean, extra: (MiningDevice) -> Unit) =
+            buyUnits(hw, qty, target, storage, extra)
+        override fun price(hw: MiningCatalog.Hardware) = hardwarePrice(hw).toDouble()
+        override fun stock(hw: MiningCatalog.Hardware): Int = when (hw.kind) {
+            "gpu", "asic" -> if (hw.units > 0) floor(vendorStock(hw) / hw.units).toInt() else 0
+            else -> 99                                   // obudowy serwerów i ramy: zawsze od ręki
         }
     }
     private fun aiNowMin(): Double = (simNow - (if (mining.startedAt == 0L) simNow else mining.startedAt)).coerceAtLeast(0L) / 60_000.0
@@ -247,7 +256,17 @@ class OfflineMarket(
             val added = ensureStarterAssets()
             ensureGiants()
             mining.load(restoredState.optJSONObject("mining"))
-            aiLab.load(restoredState.optJSONObject("ai_lab"))
+            aiLab.load(restoredState.optJSONObject("ai_lab"))?.let { legacy ->
+                // Zapis sprzed wspólnego magazynu: sprzęt serwerowni przechodzi do kopalni (nowe numery urządzeń).
+                val ids = HashMap<Int, Int>()
+                val moved = (0 until legacy.length()).map { legacy.getJSONObject(it) }
+                for (o in moved) { mining.seq += 1; ids[o.optInt("id")] = mining.seq }
+                for (o in moved) {
+                    val d = MiningDevice.from(o.put("id", ids.getValue(o.optInt("id"))))
+                    if (d.rig != 0) d.rig = ids[d.rig] ?: 0
+                    mining.devices.add(d)
+                }
+            }
             mining.ensureNetworks(this::coinPrice)
             restoredState.optJSONObject("fundamentals")?.let { f ->
                 val keys = f.keys()
@@ -1107,7 +1126,7 @@ class OfflineMarket(
         settleEconomy()
         val stepMs = if (simulatedMs > 0L) simulatedMs else GAME_STEP_MS
         miningTick(stepMs)
-        aiLab.step(aiBank, stepMs / HOUR_MS.toDouble(), aiNowMin(), gameTimeLabel())
+        aiLab.step(aiBank, stepMs / HOUR_MS.toDouble(), aiNowMin(), gameTimeLabel(), playerEmployees())
         engine.prune()
     }
 
@@ -1548,6 +1567,10 @@ class OfflineMarket(
 
     private fun hasProduction(state: JSONObject): Boolean =
         (state.optJSONObject("network")?.optJSONArray("nodes")?.length() ?: 0) > 0
+
+    /** Pracownicy firm gracza z zakładami – obsługuje ich asystent AI (jak ai_lab._employees). */
+    private fun playerEmployees(): Int = (companyDevelopment.values + privateBusinesses.values)
+        .filter { it.optInt("owner_id", -1) == playerId && hasProduction(it) }.sumOf { it.optInt("employees", 1) }
 
     /** Stan firmy gracza: prywatnej (BIZ-…) albo publicznej (ticker). */
     private fun ownedCompanyState(key: String, requireOperating: Boolean): JSONObject {
@@ -2231,8 +2254,10 @@ class OfflineMarket(
         for ((state, net) in active) {
             val book = books.getValue(state)
             val officeDiscount = (1.0 - 0.02 * state.optInt("office_level")).coerceAtLeast(0.8)
+            // Asystent AI gracza obniża płace w jego firmach (jak production.py: ai_cut).
+            val aiCut = if (state.optInt("owner_id", -1) == playerId) 1.0 - aiLab.wageDiscount() else 1.0
             val wages = ProdCatalog.WAGE.multiply(BigDecimal(state.optInt("employees", 1)))
-                .multiply(BigDecimal.valueOf(officeDiscount)).setScale(2, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(officeDiscount * aiCut)).setScale(2, RoundingMode.HALF_UP)
             val cash = stateDecimal(state, "cash")
             val paid = wages.min(cash.max(BigDecimal.ZERO))
             if (paid.signum() > 0) {
@@ -2820,8 +2845,10 @@ class OfflineMarket(
                 .put("blocks", JSONArray().also { a -> net.log.forEach { a.put(it) } }))
         }
         val devices = JSONArray()
+        val dcIds = mining.serverIds()
         mining.devices.forEach { d ->
             val hw = MiningCatalog.hw(d.model) ?: return@forEach
+            if (mining.inDatacenter(d, dcIds)) return@forEach     // serwery AI i ich karty pokazuje serwerownia
             val unit = units.firstOrNull { it.device.id == d.id }
             // Karta w ramie: jej własna moc na algorytmie kopanej przez ramę monety.
             val rigUnit = if (hw.kind == "gpu" && d.rig != 0) units.firstOrNull { it.device.id == d.rig } else null
@@ -2855,6 +2882,7 @@ class OfflineMarket(
         val prices = MiningCatalog.hardware.associate { it.id to hardwarePrice(it).toDouble() }
         val outlook = MiningOutlook.shop(prices, perAlgo, coinOfAlgo, loc.power)
         MiningCatalog.hardware.forEach { hw ->
+            if (hw.kind == "server") return@forEach              // serwery AI kupuje się w serwerowni (z wyborem części)
             val stock = vendorStock(hw)
             val (vendor, _, _) = vendorOf(hw)
             val (note, o) = outlook[hw.id] ?: (hw.note to null)
@@ -2863,6 +2891,8 @@ class OfflineMarket(
                 .put("outlook", o?.toJson() ?: JSONObject.NULL)
                 .put("hash", JSONObject().also { o -> hw.hash.forEach { (k, v) -> o.put(k, v) } })
                 .put("vendor", vendor).put("in_stock", hw.kind == "rig" || stock >= hw.units)
+                .put("segment", hw.segment).put("vram", hw.vram).put("tflops", hw.tflops).put("bw", hw.bw).put("fp8", hw.fp8)
+                .put("sxm", hw.sxm).put("server_only", hw.sxm).put("fabric", if (hw.kind == "rig") "risers" else "")
                 .put("import_price", hardwarePrice(hw).multiply(ProdCatalog.IMPORT_PREMIUM).setScale(2, RoundingMode.HALF_UP).toDouble()))
         }
         val locations = JSONArray()
@@ -2911,55 +2941,85 @@ class OfflineMarket(
     }
 
     /** Operacje gracza w kopalni. */
+    /**
+     * Zakup sprzętu od dostawcy z gospodarki (karty – Nerovia, ASIC – Sileka; brak towaru = import z dopłatą).
+     * Wspólne dla kopalni i serwerowni AI (jak mining.buy_units na serwerze). [target] – serwer AI dla kart,
+     * [storage] – karty do magazynu zamiast do ram, [extra] – ustawienia nowego urządzenia (np. części serwera).
+     */
+    internal fun buyUnits(hw: MiningCatalog.Hardware, qty: Int, target: Int = 0, storage: Boolean = false,
+                          extra: (MiningDevice) -> Unit = {}): List<MiningDevice> {
+        if (mining.startedAt == 0L) mining.startedAt = simNow
+        val loc = mining.loc()
+        val bought = ArrayList<MiningDevice>()
+        repeat(qty) {
+            val (vendor, st, good) = vendorOf(hw)
+            val inStock = st != null && (networkOf(st).stock[good] ?: 0.0) >= hw.units
+            var price = hardwarePrice(hw)
+            if (hw.kind != "rig" && hw.kind != "server" && !inStock) price = price.multiply(ProdCatalog.IMPORT_PREMIUM).setScale(2, RoundingMode.HALF_UP)
+            val cash = engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO
+            if (cash < price) throw EngineError("Potrzebujesz ${fmt2(price)} USD")
+            if ((hw.kind == "rig" || hw.kind == "asic") && mining.usedSlots() >= loc.slots)
+                throw EngineError("${loc.name}: brak wolnych miejsc (${loc.slots}). Kup większą lokalizację.")
+            if (hw.kind != "rig" && hw.kind != "server" && inStock && st != null) {
+                val net = networkOf(st)
+                net.stock[good] = (net.stock[good] ?: 0.0) - hw.units
+                net.save()
+                playerPays(price, "economy", st)
+                commodities.addDemand(good, hw.units); commodities.addSold(good, hw.units)
+            } else {
+                playerPays(price, "economy")
+                if (hw.kind != "rig" && hw.kind != "server" && vendor.isNotEmpty()) commodities.addDemand(good, hw.units)
+            }
+            mining.seq += 1
+            val d = MiningDevice(mining.seq, hw.id)
+            when (hw.kind) {
+                "rig" -> { d.installed = true; d.coin = "VXC" }
+                "asic" -> { d.installed = true; d.coin = "BTC" }
+                "server" -> Unit
+                else -> {
+                    val host = mining.devices.firstOrNull { it.id == target && MiningCatalog.hw(it.model)?.kind == "server" }
+                    d.rig = when {
+                        host != null -> if (mining.gpusOn(host.id).size < (MiningCatalog.hw(host.model)?.slots ?: 0)
+                            && MiningCatalog.fits(hw, MiningCatalog.hw(host.model)!!)) host.id else 0
+                        target != 0 || storage -> 0
+                        // Karta trafia do pierwszej ramy z wolnym gniazdem (moduły SXM nie pasują do ram).
+                        else -> mining.devices.firstOrNull { r ->
+                            val rh = MiningCatalog.hw(r.model)
+                            rh?.kind == "rig" && r.installed && mining.gpusOn(r.id).size < rh.slots && MiningCatalog.fits(hw, rh)
+                        }?.id ?: 0
+                    }
+                }
+            }
+            extra(d)
+            mining.devices.add(d)
+            bought.add(d)
+        }
+        mining.event(simNow, "Kupiono: ${hw.name}${if (qty > 1) " ×$qty" else ""}.")
+        return bought
+    }
+
     @Synchronized
     fun miningAction(op: String, body: JSONObject): JSONObject {
         if (mining.startedAt == 0L) mining.startedAt = simNow
         val loc = mining.loc()
-        fun device(): MiningDevice = mining.devices.firstOrNull { it.id == body.optInt("device") } ?: throw EngineError("Nie ma takiego urządzenia")
+        fun device(): MiningDevice {
+            val d = mining.devices.firstOrNull { it.id == body.optInt("device") } ?: throw EngineError("Nie ma takiego urządzenia")
+            if (mining.inDatacenter(d)) throw EngineError("Tym sprzętem zarządzasz w Serwerowni AI")
+            return d
+        }
         when (op) {
             "buy" -> {
                 val hw = MiningCatalog.hw(body.optString("model")) ?: throw EngineError("Nieznany sprzęt")
+                if (hw.kind == "server") throw EngineError("Serwery AI kupisz w Serwerowni AI – tam wybierasz procesor, pamięć, sieć i dyski")
                 val qty = body.optInt("qty", 1).coerceIn(1, 20)
-                repeat(qty) {
-                    val (vendor, st, good) = vendorOf(hw)
-                    val inStock = st != null && (networkOf(st).stock[good] ?: 0.0) >= hw.units
-                    var price = hardwarePrice(hw)
-                    if (hw.kind != "rig" && !inStock) price = price.multiply(ProdCatalog.IMPORT_PREMIUM).setScale(2, RoundingMode.HALF_UP)
-                    val cash = engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO
-                    if (cash < price) throw EngineError("Potrzebujesz ${fmt2(price)} USD")
-                    if ((hw.kind == "rig" || hw.kind == "asic") && mining.usedSlots() >= loc.slots)
-                        throw EngineError("${loc.name}: brak wolnych miejsc (${loc.slots}). Kup większą lokalizację.")
-                    if (hw.kind != "rig" && inStock && st != null) {
-                        val net = networkOf(st)
-                        net.stock[good] = (net.stock[good] ?: 0.0) - hw.units
-                        net.save()
-                        playerPays(price, "economy", st)
-                        commodities.addDemand(good, hw.units); commodities.addSold(good, hw.units)
-                    } else {
-                        playerPays(price, "economy")
-                        if (hw.kind != "rig" && vendor.isNotEmpty()) commodities.addDemand(good, hw.units)
-                    }
-                    mining.seq += 1
-                    val d = MiningDevice(mining.seq, hw.id)
-                    when (hw.kind) {
-                        "rig" -> { d.installed = true; d.coin = "VXC" }
-                        "asic" -> { d.installed = true; d.coin = "BTC" }
-                        else -> {
-                            // Karta trafia do pierwszej ramy z wolnym gniazdem.
-                            val rig = mining.devices.firstOrNull { r ->
-                                MiningCatalog.hw(r.model)?.kind == "rig" && r.installed && mining.gpusOn(r.id).size < (MiningCatalog.hw(r.model)?.slots ?: 0)
-                            }
-                            d.rig = rig?.id ?: 0
-                        }
-                    }
-                    mining.devices.add(d)
-                }
-                mining.event(simNow, "Kupiono: ${hw.name}${if (qty > 1) " ×$qty" else ""}.")
+                buyUnits(hw, qty)
             }
             "install" -> {
                 val d = device(); val rigId = body.optInt("rig")
                 val rig = mining.devices.firstOrNull { it.id == rigId && MiningCatalog.hw(it.model)?.kind == "rig" } ?: throw EngineError("Wybierz ramę")
                 if (mining.gpusOn(rig.id).size >= (MiningCatalog.hw(rig.model)?.slots ?: 0)) throw EngineError("Rama jest pełna")
+                val ch = MiningCatalog.hw(d.model)!!; val rh = MiningCatalog.hw(rig.model)!!
+                if (!MiningCatalog.fits(ch, rh)) throw EngineError(MiningCatalog.fitError(ch, rh))
                 d.rig = rig.id
             }
             "uninstall" -> { val d = device(); d.rig = 0 }
