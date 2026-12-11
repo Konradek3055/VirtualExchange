@@ -103,3 +103,17 @@ def test_dropping_a_job_costs_the_penalty(client):
     cash = client.get("/mining", headers=h).json()["cash"]
     v = client.post("/mining/job_drop", json={"id": job["id"]}, headers=h).json()
     assert abs(cash - v["cash"] - job["penalty"]) < 0.011 and v["compute"]["failed"] == 1
+
+
+def test_kotlin_parity_data_is_current(tmp_path):
+    """android/.../compute_expected.json musi pochodzić z obecnego compute.py (python tools/compute_expected.py)."""
+    import subprocess, sys, json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    path = root / "android/app/src/test/resources/compute_expected.json"
+    before = path.read_text()
+    subprocess.run([sys.executable, str(root / "tools/compute_expected.py")], check=True, capture_output=True)
+    after = path.read_text()
+    if after != before:
+        path.write_text(before)
+    assert json.loads(after) == json.loads(before), "uruchom: python tools/compute_expected.py"
