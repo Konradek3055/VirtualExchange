@@ -30,7 +30,8 @@ function Say($t, $c = "Gray") { if (-not $Quiet) { Write-Host $t -ForegroundColo
 
 function Get-Token {
     if (-not (Test-Path $TokenFile)) { return $null }
-    $secure = Get-Content $TokenFile -Raw | ConvertTo-SecureString
+    # Set-Content dopisuje znak nowej linii – bez Trim() ConvertTo-SecureString zgłasza „nieprawidłowy format”.
+    $secure = (Get-Content $TokenFile -Raw).Trim() | ConvertTo-SecureString
     return [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
 }
 
@@ -81,7 +82,7 @@ if ($Setup) {
     Say "Token GitHub tylko do repozytorium $Repo (Contents: Read and write) – opis na początku tego pliku." Cyan
     $secure = Read-Host "Wklej token (nie będzie widoczny)" -AsSecureString
     New-Item -ItemType Directory -Force -Path (Split-Path $TokenFile) | Out-Null
-    $secure | ConvertFrom-SecureString | Set-Content -Path $TokenFile -Encoding ASCII
+    ($secure | ConvertFrom-SecureString).Trim() | Set-Content -Path $TokenFile -Encoding ASCII -NoNewline
     try { [void](Invoke-GitHub GET "contents/servers.json"); Say "Token działa – zapisany." Green }
     catch { Say "Token zapisany, ale GitHub go nie przyjął: $($_.Exception.Message)" Red }
     exit 0
