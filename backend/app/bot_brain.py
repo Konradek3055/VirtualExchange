@@ -69,3 +69,23 @@ def update_cost(avg_cost: float, held_before: float, side: str, qty: float, pric
         total = held_before + qty
         return (avg_cost * held_before + price * qty) / total if total > 0 else 0.0
     return avg_cost if held_before - qty > 1e-9 else 0.0
+
+
+def reconcile(avg_cost: float, tracked_qty: float, held: float, last: float) -> tuple[float, float]:
+    """Uzgodnienie zapamiętanej pozycji z saldem (zlecenia z limitem wykonują się później, bez wiadomości do bota):
+    przybyło – dokupione po bieżącym kursie, ubyło – sprzedane (średnia bez zmian), zero – pozycja zamknięta."""
+    if held <= 1e-9:
+        return 0.0, 0.0
+    if held > tracked_qty + 1e-9:
+        return update_cost(avg_cost if tracked_qty > 0 else 0.0, max(0.0, tracked_qty), "buy", held - tracked_qty, last), held
+    return (avg_cost if avg_cost > 0 else last), held
+
+
+def limit_offset(conviction: float) -> float:
+    """Cierpliwe osobowości (wartość, kwant) stawiają zlecenie z limitem tuż przy kursie: im mniejsze przekonanie,
+    tym dalej od kursu (0,15–0,40%)."""
+    c = max(0.0, min(1.0, conviction))
+    return 0.0015 + 0.0025 * (1.0 - c)
+
+
+PATIENT = (0, 3)

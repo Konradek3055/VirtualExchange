@@ -2,6 +2,7 @@ package pl.virtualexchange.local
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import kotlin.math.max
 
 /**
  * Mózg botów z osobowością – kopia 1:1 backend/app/bot_brain.py (test zgodności: BotBrainTest,
@@ -57,6 +58,18 @@ object BotBrain {
         }
         return null
     }
+
+    /** Uzgodnienie zapamiętanej pozycji z saldem (jak bot_brain.reconcile). Zwraca (średnia cena, ilość). */
+    fun reconcile(avgCost: Double, trackedQty: Double, held: Double, last: Double): Pair<Double, Double> {
+        if (held <= 1e-9) return 0.0 to 0.0
+        if (held > trackedQty + 1e-9)
+            return updateCost(if (trackedQty > 0) avgCost else 0.0, max(0.0, trackedQty), "buy", held - trackedQty, last) to held
+        return (if (avgCost > 0) avgCost else last) to held
+    }
+
+    /** Odległość zlecenia z limitem od kursu dla cierpliwych osobowości (0,15–0,40%). */
+    fun limitOffset(conviction: Double): Double = 0.0015 + 0.0025 * (1.0 - conviction.coerceIn(0.0, 1.0))
+    val PATIENT = setOf(0, 3)
 
     fun updateCost(avgCost: Double, heldBefore: Double, side: String, qty: Double, price: Double): Double {
         if (side == "buy") {

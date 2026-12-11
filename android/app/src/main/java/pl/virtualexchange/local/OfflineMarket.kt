@@ -94,6 +94,7 @@ class OfflineMarket(
     private val botTrades = HashMap<Int, ArrayDeque<BotTrade>>()
     /** Średnia cena zakupu pozycji botów („konto:symbol”) i ostatnia decyzja z powodem (mózg botów). */
     private val botCost = HashMap<String, Double>()
+    private val botQty = HashMap<String, Double>()
     private val botLastDecision = HashMap<Int, String>()
 
     /** Kopalnia gracza i sieci kryptowalut. Musi powstać przed blokiem init. */
@@ -260,6 +261,7 @@ class OfflineMarket(
             ensureGiants()
             mining.load(restoredState.optJSONObject("mining"))
             restoredState.optJSONObject("botCost")?.let { o -> o.keys().forEach { k -> botCost[k] = o.optDouble(k, 0.0) } }
+            restoredState.optJSONObject("botQty")?.let { o -> o.keys().forEach { k -> botQty[k] = o.optDouble(k, 0.0) } }
             aiLab.load(restoredState.optJSONObject("ai_lab"))?.let { legacy ->
                 // Zapis sprzed wspólnego magazynu: sprzęt serwerowni przechodzi do kopalni (nowe numery urządzeń).
                 val ids = HashMap<Int, Int>()
@@ -322,6 +324,7 @@ class OfflineMarket(
             .put("mining", mining.toJson())
             .put("ai_lab", aiLab.toJson())
             .put("botCost", JSONObject().also { o -> botCost.forEach { (k, v) -> o.put(k, v) } })
+            .put("botQty", JSONObject().also { o -> botQty.forEach { (k, v) -> o.put(k, v) } })
             .put("lastEconomyTick", lastEconomyTick)
             .put("economyPool", economyPool.toPlainString())
             .put("householdPool", householdPool.toPlainString())
@@ -1550,7 +1553,9 @@ class OfflineMarket(
             val held = bal?.let { it.available.add(it.locked).toDouble() } ?: 0.0
             val equity = equityOf(me)
             val weight = if (equity > 0) held * last / equity else 0.0
-            val avg = botCost["$me:$symbol"] ?: last
+            // Zlecenia z limitem wykonują się później – uzgadniamy zapamiętaną pozycję z saldem (jak serwer).
+            val (avg, tracked) = BotBrain.reconcile(botCost["$me:$symbol"] ?: 0.0, botQty["$me:$symbol"] ?: 0.0, held, last)
+            botCost["$me:$symbol"] = avg; botQty["$me:$symbol"] = tracked
             val recent = engine.recentTrades(symbol, 8)
             val shortTrend = if (recent.size >= 2) recent.first().price.toDouble() / recent.last().price.toDouble() - 1.0 else 0.0
             val d = BotBrain.manage(persona, last, avg, held, weight, f, shortTrend, if (crypto) mood else null)
@@ -1564,6 +1569,11 @@ class OfflineMarket(
                 return
             } else {
                 why = "${if (side == "buy") "Kupuję" else "Sprzedaję"} $symbol (${personas.getOrNull(persona)?.strategy ?: "bot"})"
+                // Cierpliwy inwestor wartościowy: zlecenie z limitem tuż przy kursie (kwant ma już własne).
+                if (persona == 0 && off2 == null) {
+                    off2 = BotBrain.limitOffset(0.5)
+                    why += "; zlecenie z limitem"
+                }
             }
         }
         fun affords(id: Int): Boolean {
@@ -1590,8 +1600,9 @@ class OfflineMarket(
                 if (filled > 0) {
                     val key = "$trader:$symbol"
                     botCost[key] = BotBrain.updateCost(botCost[key] ?: last, heldBefore, side2, filled, res!!.avgPrice!!.toDouble())
-                    botLastDecision[trader] = why
+                    botQty[key] = if (side2 == "buy") heldBefore + filled else max(0.0, heldBefore - filled)
                 }
+                if (filled > 0 || off2 != null) botLastDecision[trader] = why
                 rememberBotTrade(trader, symbol, side2, if (filled > 0) res!!.value.toDouble() else usd)
             }
         } catch (_: EngineError) {

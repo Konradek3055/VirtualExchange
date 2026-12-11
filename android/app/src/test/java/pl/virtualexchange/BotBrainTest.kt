@@ -30,6 +30,17 @@ class BotBrainTest {
         }
     }
 
+    @Test fun reconcileAndLimitOffsetMatchServer() {
+        val rc = exp.getJSONArray("reconcile")
+        for (i in 0 until rc.length()) {
+            val c = rc.getJSONArray(i)
+            val (avg, qty) = BotBrain.reconcile(c.getDouble(0), c.getDouble(1), c.getDouble(2), c.getDouble(3))
+            assertEquals("reconcile $i", c.getDouble(4), avg, 1e-9); assertEquals("reconcile $i", c.getDouble(5), qty, 1e-12)
+        }
+        val of = exp.getJSONArray("offsets")
+        for (i in 0 until of.length()) assertEquals(of.getJSONArray(i).getDouble(1), BotBrain.limitOffset(of.getJSONArray(i).getDouble(0)), 1e-15)
+    }
+
     @Test fun averageCostMatchesServer() {
         val costs = exp.getJSONArray("costs")
         for (i in 0 until costs.length()) {

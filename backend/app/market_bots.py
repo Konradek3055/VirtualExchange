@@ -59,6 +59,9 @@ _base_equity: dict[int, float] = {}
 # Średnia cena zakupu pozycji botów (mózg: realizacja zysku / ucięcie straty) i ostatnia decyzja z powodem.
 # Po restarcie serwera koszt nieznanej pozycji = bieżący kurs (wynik od zera), więc nic się nie psuje.
 _avg_cost: dict[tuple[int, str], float] = {}
+_tracked: dict[tuple[int, str], float] = {}          # ilość, przy której bot ostatnio liczył średnią
+BOT_ORDER_TTL = 600                                    # s – zlecenia z limitem botów żyją najwyżej 10 minut
+_last_expiry = 0.0
 _last_decision: dict[int, str] = {}
 
 _rnd = random.Random()
@@ -386,7 +389,9 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
     equity = _equity(trader_id)[0]
     weight = held * float(price) / equity if equity > 0 else 0.0
     key = (trader_id, symbol)
-    avg = _avg_cost.get(key) or float(price)
+    # Zlecenia z limitem wykonują się później – uzgadniamy zapamiętaną pozycję z saldem.
+    avg, _tracked[key] = bot_brain.reconcile(_avg_cost.get(key, 0.0), _tracked.get(key, 0.0), held, float(price))
+    _avg_cost[key] = avg
     mood = crypto_sentiment()["value"] if symbol in CRYPTO else None
     managed = bot_brain.manage(profile_idx, float(price), avg, held, weight, sig.get("ref", 0.0), sig["short_trend"], mood)
     if managed is not None and sym_av > 0:
@@ -414,23 +419,57 @@ def _trader_action(traders: list[int], universe: list[str], forced_symbol: str |
         return None
     why = (f"{'Kupuję' if side == 'buy' else 'Sprzedaję'} {symbol}: sygnał {val * 100:+.2f}% "
            f"(trend {sig['short_trend'] * 100:+.1f}%, wycena {sig['value_gap'] * 100:+.1f}%)")
-    return _execute(trader_id, symbol, side, qty, price, held, avg, why)
+    limit = None
+    if profile_idx in bot_brain.PATIENT and not whale and not always_act:     # rozruch historii potrzebuje obrotu
+        # Cierpliwi: zlecenie z limitem tuż przy kursie (głębsza księga, mniejszy wpływ na cenę).
+        off = bot_brain.limit_offset(abs(val) / 0.02)
+        limit = _px(price * D(str(1 - off if side == "buy" else 1 + off)))
+        why = f"{why}; zlecenie z limitem {limit}"
+    return _execute(trader_id, symbol, side, qty, price, held, avg, why, limit)
 
 
-def _execute(trader_id: int, symbol: str, side: str, qty: D, price: D, held: float, avg: float, why: str) -> str | None:
+def _execute(trader_id: int, symbol: str, side: str, qty: D, price: D, held: float, avg: float, why: str,
+             limit: D | None = None) -> str | None:
     try:
-        res = place_order(trader_id, OrderIn(symbol=symbol, side=side, order_type="market", quantity=str(qty)))
+        if limit is not None:
+            _cancel_bot_orders(trader_id, symbol)        # najwyżej jedno zlecenie bota na instrument
+            res = place_order(trader_id, OrderIn(symbol=symbol, side=side, order_type="limit", quantity=str(qty), price=str(limit)))
+        else:
+            res = place_order(trader_id, OrderIn(symbol=symbol, side=side, order_type="market", quantity=str(qty)))
         trades = res.get("trades") or []
+        key = (trader_id, symbol)
         if trades:
             filled = sum(float(t["quantity"]) for t in trades)
             fill_px = sum(float(t["quantity"]) * float(t["price"]) for t in trades) / filled if filled > 0 else float(price)
-            _avg_cost[(trader_id, symbol)] = bot_brain.update_cost(avg, held, side, filled, fill_px)
+            _avg_cost[key] = bot_brain.update_cost(avg, held, side, filled, fill_px)
+            _tracked[key] = held + filled if side == "buy" else max(0.0, held - filled)
             _remember(trader_id, symbol, side, filled * fill_px)
+        if trades or (limit is not None and res.get("status") in ("OPEN", "PARTIAL")):
             _last_decision[trader_id] = why
-            return symbol
+            return symbol                                  # zmieniła się księga albo był obrót
     except Exception:
         pass
     return None
+
+
+def _cancel_bot_orders(trader_id: int, symbol: str | None = None, older_than: int | None = None) -> int:
+    """Anuluje otwarte zlecenia bota (na instrumencie albo starsze niż older_than sekund). Zwraca ich liczbę."""
+    sql = "SELECT id FROM orders WHERE account_id=? AND status IN ('OPEN','PARTIAL')"
+    args: list = [trader_id]
+    if symbol is not None:
+        sql += " AND symbol=?"; args.append(symbol)
+    if older_than is not None:
+        sql += " AND created_at < datetime('now', ?)"; args.append(f"-{int(older_than)} seconds")
+    with connect() as db:
+        ids = [r["id"] for r in db.execute(sql, args).fetchall()]
+    n = 0
+    for oid in ids:
+        try:
+            cancel_order(trader_id, oid)
+            n += 1
+        except Exception:
+            pass
+    return n
 
 
 def seed_bots_and_history() -> None:
@@ -477,6 +516,12 @@ def step_once() -> list[str]:
         return []
 
     touched: list[str] = []
+    global _last_expiry
+    if time.monotonic() - _last_expiry > 30:
+        # Zlecenia z limitem botów żyją najwyżej BOT_ORDER_TTL – stare nie zalegają w księdze (także po restarcie).
+        _last_expiry = time.monotonic()
+        for t in traders:
+            _cancel_bot_orders(t, older_than=BOT_ORDER_TTL)
     if _rnd.random() < 0.72:
         sym = _rnd.choice(universe)
         _requote(_rnd.choice(makers), sym)

@@ -20,4 +20,8 @@ for persona, last, avg, weight, ref, trend, mood in itertools.product(
 costs = [[a, h, s, q, p, B.update_cost(a, h, s, q, p)] for a, h, s, q, p in
          [(0.0, 0.0, "buy", 2, 10), (10.0, 2.0, "buy", 2, 20), (15.0, 4.0, "sell", 1, 30), (15.0, 3.0, "sell", 3, 30),
           (12.5, 1.5, "buy", 0.25, 9.75)]]
-print(json.dumps(dict(cases=cases, costs=costs)))
+recon = [[a, t, h, l, *B.reconcile(a, t, h, l)] for a, t, h, l in
+         [(100.0, 2.0, 3.0, 130.0), (100.0, 2.0, 1.0, 130.0), (100.0, 2.0, 0.0, 130.0), (0.0, 0.0, 4.0, 50.0),
+          (0.0, 2.0, 2.0, 77.0), (90.0, 0.0, 1.5, 60.0)]]
+offsets = [[c, B.limit_offset(c)] for c in (-1.0, 0.0, 0.3, 1.0, 2.0)]
+print(json.dumps(dict(cases=cases, costs=costs, reconcile=recon, offsets=offsets)))
