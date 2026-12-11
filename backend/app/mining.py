@@ -20,7 +20,7 @@ import time
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 
 from .db import connect, transaction
-from . import supply
+from . import supply, compute
 from .engine import D, get_balance, set_balance, place_order
 from .schemas import OrderIn
 
@@ -85,6 +85,13 @@ HARDWARE = [
          note="Otwarta rama, riser-y, zasilacz 80+ Gold."),
     dict(id="rig6p", kind="rig", name="Rama 6×GPU + zasilacz 1600 W", price=260.0, watts=0.0, hash={}, slots=6, psu=1600.0,
          note="Mocniejszy zasilacz pod NX 3080/4090."),
+    # Serwery CPU (farma obliczeń albo hosting): procesory od Coretexu, pamięć od Memory – zajmują gniazdo jak ASIC.
+    dict(id="cpu1u", kind="cpu", name="Serwer 1U · 32 rdzenie", price=2400.0, watts=350.0, hash={}, cores=32, stock_cap=12,
+         parts={"cpu": 1.0, "ram": 4.0}, note="Mały serwer do szafy – dobry na pierwsze zlecenia."),
+    dict(id="cpu2u", kind="cpu", name="Serwer 2U · 128 rdzeni", price=8200.0, watts=950.0, hash={}, cores=128, stock_cap=8,
+         parts={"cpu": 2.0, "ram": 16.0}, note="Dwa procesory po 64 rdzenie – najlepsza cena za rdzeń."),
+    dict(id="cpublade", kind="cpu", name="Kaseta blade · 384 rdzenie", price=23000.0, watts=2600.0, hash={}, cores=384, stock_cap=4,
+         parts={"cpu": 6.0, "ram": 48.0}, note="Sześć procesorów w jednej obudowie; dużo ciepła na jedno gniazdo."),
     # Obudowy serwerów AI (stoją w serwerowni, nie w kopalni). Procesor, pamięć, sieć i dyski wybiera się osobno (SERVER_PARTS).
     dict(id="ws4", kind="server", segment="pro", name="Stacja robocza AI (4× PCIe)", price=1800.0, watts=0.0, hash={}, slots=4,
          psu=2200.0, base_watts=120.0, fabric="pcie", stock_cap=20,
@@ -438,6 +445,13 @@ def _units(farm: dict) -> list:
         hw = HW[d["model"]]
         coin = COIN.get(d.get("coin", ""))
         mode = d.get("mode", "std")
+        if hw["kind"] == "cpu":
+            ok = not d.get("broken")
+            out.append(dict(device=d, watts=hw["watts"] * MODE_WATTS[mode] if ok else 0.0, hash=0.0, algo="", coin="",
+                            cpu=True, cores=hw["cores"] * MODE_HASH[mode] * _cond_mult(d["condition"]) if ok else 0.0,
+                            role=d.get("role", "compute"),
+                            status="Uszkodzony" if d.get("broken") else ("Hosting" if d.get("role") == "hosting" else "Obliczenia")))
+            continue
         if hw["kind"] == "asic":
             ok = not d.get("broken") and coin is not None and coin["algo"] == "SHA-256"
             h = hw["hash"]["SHA-256"] * MODE_HASH[mode] * _cond_mult(d["condition"]) if ok else 0.0
@@ -530,10 +544,12 @@ def _place(farm: dict, d: dict, loc: dict) -> int:
         return 0        # karta zamówiona do serwera, którego już nie ma albo jest pełny – zostaje w magazynie
     if d.pop("storage", False):
         return 0
-    if hw["kind"] in ("rig", "asic"):
+    if hw["kind"] in ("rig", "asic", "cpu"):
         if sum(1 for x in farm["devices"] if x.get("installed")) >= loc["slots"]:
             return 0
-        d.update(installed=True, coin="VXC" if hw["kind"] == "rig" else "BTC")
+        d.update(installed=True, coin={"rig": "VXC", "asic": "BTC"}.get(hw["kind"], ""))
+        if hw["kind"] == "cpu":
+            d.setdefault("role", "compute")
         return 1
     for r in farm["devices"]:
         if HW[r["model"]]["kind"] == "rig" and r.get("installed") and len(_gpus_on(farm, r["id"])) < HW[r["model"]]["slots"] \
@@ -570,7 +586,7 @@ def _deliver(farm: dict, now_min: float) -> None:
         if "eta" in d and d["eta"] <= now_min:
             del d["eta"]
             _place(farm, d, _loc(farm))
-            if HW[d["model"]]["kind"] in ("rig", "asic") and not d.get("installed"):
+            if HW[d["model"]]["kind"] in ("rig", "asic", "cpu") and not d.get("installed"):
                 _event(farm, now_min, f"Dostawa: {HW[d['model']]['name']} czeka w magazynie – brak wolnego gniazda. "
                                       "Zwolnij miejsce albo przenieś farmę i zamontuj sprzęt.", "bad")
             else:
@@ -635,8 +651,13 @@ def _farm_hour(db, account_id: int, farm: dict, hours: float, now_min: float, po
     farm["hour_acc"]["cost"] = farm["hour_acc"].get("cost", 0.0) + (0.0 if farm["no_power"] else float(bill))
     hashes: dict[str, float] = {}
     for u in active:
-        if not u.get("ai"):
+        if not u.get("ai") and not u.get("cpu"):
             hashes[u["coin"]] = hashes.get(u["coin"], 0.0) + u["hash"] * thr
+    # Serwery CPU: rdzenie, które w tej porcji czasu naprawdę liczyły (z dławieniem temperatury).
+    farm["cpu_cores"] = {role: sum(u["cores"] * thr for u in active if u.get("cpu") and u["role"] == role)
+                         for role in ("compute", "hosting")}
+    hosting = [u for u in units if u.get("cpu") and u["role"] == "hosting"]
+    farm["hosting_up"] = bool(hosting) and all(u in active for u in hosting) and thr > 0.6
     # Klaster AI z ram/serwerów, które w tej godzinie faktycznie miały prąd (laboratorium liczy na nim trening).
     # Model cieplny po stronie serwera: każda pracująca karta/ASIC grzeje się ponad temperaturę farmy.
     running_ids = set()
@@ -654,6 +675,77 @@ def _farm_hour(db, account_id: int, farm: dict, hours: float, now_min: float, po
     farm["active_hash"] = hashes
     farm["active_kw"] = active_heat
     return hashes
+
+
+def _cpu_cores(farm: dict, role: str) -> int:
+    """Rdzenie zainstalowanych serwerów CPU w danej roli (nominalnie, bez dławienia)."""
+    return sum(HW[d["model"]]["cores"] for d in farm["devices"]
+               if HW[d["model"]]["kind"] == "cpu" and d.get("installed") and "eta" not in d and d.get("role", "compute") == role)
+
+
+def _pay_cents(db, src: int, dst: int, cents: int, partial: bool = True) -> Decimal:
+    """Przelew z kasy (gospodarstwa domowe ↔ gracz); przy braku środków – tyle, ile jest (partial)."""
+    amount = (Decimal(cents) / 100).quantize(D("0.01"))
+    if amount <= 0:
+        return Decimal("0")
+    have = get_balance(db, src, "USD")[0]
+    if have < amount:
+        if not partial:
+            return Decimal("0")
+        amount = max(Decimal("0"), have)
+    if amount > 0:
+        _transfer_usd(db, src, dst, amount)
+    return amount
+
+
+def _compute_hour(db, account_id: int, farm: dict, hours: float, now_min: float) -> float:
+    """Farma obliczeń i hosting jednej farmy w tej porcji czasu. Pieniądze płacą firmy z gospodarki
+    (konto gospodarstw domowych), kary wracają tam samo – suma USD na serwerze się nie zmienia."""
+    has_cpu = any(HW[d["model"]]["kind"] == "cpu" for d in farm["devices"])
+    if not has_cpu and not farm.get("compute"):
+        return 0.0
+    from . import production
+    st = compute.load(farm.get("compute"))
+    compute.refresh_offers(st, account_id, now_min, _cpu_cores(farm, "compute"))
+    stopped = farm["tripped"] or farm["no_power"]
+    cores = farm.get("cpu_cores", {})
+    done, failed = compute.work(st, 0.0 if stopped else cores.get("compute", 0.0) * hours, now_min)
+    hh = production.households(db)
+    earned = Decimal("0")
+    for job in done:
+        got = _pay_cents(db, hh, account_id, job["reward_cents"])
+        earned += got
+        _event(farm, now_min, f"Ukończono zlecenie „{job['title']}” dla {job['client']}: +{got} USD.", "good", db, account_id)
+    for job in failed:
+        paid = _pay_cents(db, account_id, hh, job["penalty_cents"])
+        st["penalties_cents"] += int(paid * 100)
+        _event(farm, now_min, f"Minął termin zlecenia „{job['title']}” – kara {paid} USD dla {job['client']}.", "bad", db, account_id)
+    cents = compute.hosting_hour(st, 0.0 if stopped else cores.get("hosting", 0.0), bool(farm.get("hosting_up")) and not stopped, hours)
+    if cents:
+        earned += _pay_cents(db, hh, account_id, cents)
+    farm["compute"] = st
+    return float(earned)
+
+
+def _compute_view(farm: dict, now_min: float, account_id: int) -> dict:
+    st = compute.load(farm.get("compute"))
+    nominal = {r: _cpu_cores(farm, r) for r in ("compute", "hosting")}
+    compute.refresh_offers(st, account_id, now_min, nominal["compute"])
+    per_hour = nominal["compute"]
+    offers = [dict(o, reward=o["reward_cents"] / 100, penalty=o["penalty_cents"] / 100,
+                   need_hours=round(o["core_hours"] / per_hour, 1) if per_hour else None) for o in st["offers"]]
+    active = [dict(j, reward=j["reward_cents"] / 100, penalty=j["penalty_cents"] / 100,
+                   hours_left=round(max(0.0, j["deadline"] - now_min) / 60.0, 1),
+                   pct=round(100.0 * j["progress"] / j["core_hours"], 1)) for j in st["active"]]
+    h = st["hosting"]
+    return dict(cores=nominal, active_cores=farm.get("cpu_cores", {}), offers=offers, active=active,
+                max_active=compute.MAX_ACTIVE, done=st["done"], failed=st["failed"], earned=st["earned_cents"] / 100,
+                penalties=st["penalties_cents"] / 100,
+                refresh_hours=round(compute.REFRESH_HOURS - (now_min / 60.0) % compute.REFRESH_HOURS, 1),
+                hosting=dict(plan_price=h["plan_cents"] / 100, market_price=compute.MARKET_PLAN_CENTS / 100,
+                             plans=int(nominal["hosting"] // compute.PLAN_CORES), occupied=round(h["occupied"], 1),
+                             reputation=round(h["reputation"], 1), earned=h["earned_cents"] / 100,
+                             last_hour=h["last_hour_cents"] / 100, plan_cores=compute.PLAN_CORES, up=bool(farm.get("hosting_up"))))
 
 
 def _supply_hours(db, now_min: float, game_minutes: float) -> None:
@@ -693,6 +785,9 @@ def step(game_minutes: float) -> None:
             _deliver(farm, now_min)
             farm["last_step"] = time.time()
             player_hash[acc] = _farm_hour(db, acc, farm, hours, now_min, power_acc)
+            cpu_usd = _compute_hour(db, acc, farm, hours, now_min)
+            if cpu_usd:
+                farm["hour_acc"]["revenue"] = farm["hour_acc"].get("revenue", 0.0) + cpu_usd
         mined_usd: dict[int, float] = {}
         # Koparki firm graczy (zakład „Koparka VXC”) kopią w tej samej sieci co gracze i reszta świata.
         from . import production
@@ -846,8 +941,8 @@ def buy_units(db, account_id: int, farm: dict, hw: dict, qty: int, imported: boo
         else:
             unit_price = _shop_price(db, hw, stock) * IMPORT_PREMIUM
         # Sprzęt w drodze też zajmie gniazdo po dostawie – liczymy go od razu, żeby import nie przyjechał „donikąd”.
-        in_transit = sum(1 for x in farm["devices"] if "eta" in x and HW[x["model"]]["kind"] in ("rig", "asic"))
-        if hw["kind"] in ("rig", "asic") and used + (in_transit if imported else 0) >= loc["slots"]:
+        in_transit = sum(1 for x in farm["devices"] if "eta" in x and HW[x["model"]]["kind"] in ("rig", "asic", "cpu"))
+        if hw["kind"] in ("rig", "asic", "cpu") and used + (in_transit if imported else 0) >= loc["slots"]:
             raise MiningError(f"{loc['name']}: brak wolnych miejsc ({loc['slots']}). Kup większą lokalizację.")
         _transfer_usd(db, account_id, shop, Decimal(str(round(unit_price, 2))))
         farm["seq"] += 1
@@ -857,7 +952,7 @@ def buy_units(db, account_id: int, farm: dict, hw: dict, qty: int, imported: boo
             d["target"] = target
         if imported:
             d["eta"] = now_min + IMPORT_ETA_MINUTES
-        elif hw["kind"] in ("rig", "asic"):
+        elif hw["kind"] in ("rig", "asic", "cpu"):
             used += _place(farm, d, loc)
         else:
             _place(farm, d, loc)
@@ -997,6 +1092,7 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         hour_cost=power_kw * loc["power"] + loc["rent_day"] / 24.0, hour_revenue=hour_revenue,
         mined_usd_total=farm["mined_usd_total"], power_cost_total=farm["power_cost_total"],
         cash=float(_usd(db, account_id)), coins=coins, devices=devices, shop=shop, shop_info=shop_info, locations=locations,
+        compute=_compute_view(farm, now_min, account_id),
         history=farm["history"], events=farm["events"], cooling_names=COOLING_NAMES,
         installed_kw=sum(u["watts"] for u in units) / 1000.0,
         running=not stopped and bool(my_hash) and not stale,
@@ -1038,7 +1134,7 @@ def action(account_id: int, op: str, body: dict) -> dict:
             buy_units(db, account_id, farm, hw, qty, bool(body.get("import")), now_min)
         elif op == "install":
             d = device()
-            if HW[d["model"]]["kind"] in ("rig", "asic"):
+            if HW[d["model"]]["kind"] in ("rig", "asic", "cpu"):
                 # Rama lub ASIC z magazynu (np. dostarczony, gdy nie było miejsca) – do wolnego gniazda.
                 if d.get("installed"):
                     raise MiningError("Ten sprzęt już pracuje")
@@ -1067,6 +1163,8 @@ def action(account_id: int, op: str, body: dict) -> dict:
             if coin is None:
                 raise MiningError("Nieznana moneta")
             kind = HW[d["model"]]["kind"]
+            if kind == "cpu":
+                raise MiningError("Serwer CPU nie kopie – ustaw mu rolę: obliczenia albo hosting")
             if kind == "asic" and coin["algo"] != "SHA-256":
                 raise MiningError("ASIC kopie tylko SHA-256")
             if kind == "rig" and coin["algo"] == "SHA-256":
@@ -1121,6 +1219,42 @@ def action(account_id: int, op: str, body: dict) -> dict:
             _event(farm, now_min, f"{loc['name']}: {COOLING_NAMES[level + 1]}.")
         elif op == "reset_breaker":
             farm["tripped"] = False
+        elif op == "cpu_role":
+            d = device()
+            role = str(body.get("role", ""))
+            if HW[d["model"]]["kind"] != "cpu" or role not in ("compute", "hosting"):
+                raise MiningError("Rola dotyczy serwerów CPU: obliczenia albo hosting")
+            d["role"] = role
+        elif op in ("job_accept", "job_drop", "hosting_price"):
+            st = compute.load(farm.get("compute"))
+            compute.refresh_offers(st, account_id, now_min, _cpu_cores(farm, "compute"))
+            if op == "job_accept":
+                if not _cpu_cores(farm, "compute"):
+                    raise MiningError("Najpierw kup serwer CPU i ustaw go na obliczenia")
+                try:
+                    job = compute.accept(st, int(body.get("id", -1)), now_min)
+                except ValueError as e:
+                    raise MiningError(str(e))
+                _event(farm, now_min, f"Przyjęto zlecenie „{job['title']}” dla {job['client']} (termin {job['hours']} h gry).")
+            elif op == "job_drop":
+                job = next((j for j in st["active"] if j["id"] == int(body.get("id", -1))), None)
+                if job is None:
+                    raise MiningError("Nie ma takiego zlecenia w toku")
+                from . import production
+                paid = _pay_cents(db, account_id, production.households(db), job["penalty_cents"])
+                st["active"].remove(job)
+                st["failed"] += 1
+                st["penalties_cents"] += int(paid * 100)
+                _event(farm, now_min, f"Zerwano zlecenie „{job['title']}” – kara {paid} USD.", "bad")
+            else:
+                try:
+                    cents = int(round(float(body.get("price", 0)) * 100))
+                except (TypeError, ValueError):
+                    raise MiningError("Podaj cenę abonamentu")
+                if not 5 <= cents <= compute.MAX_PLAN_CENTS:
+                    raise MiningError(f"Cena abonamentu: od 0,05 do {compute.MAX_PLAN_CENTS / 100:.2f} USD za godzinę")
+                st["hosting"]["plan_cents"] = cents
+            farm["compute"] = st
         else:
             raise MiningError("Nieznana operacja kopalni")
         _save_farm(db, account_id, farm)
