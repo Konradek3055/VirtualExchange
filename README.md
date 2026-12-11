@@ -134,6 +134,12 @@ następnym starcie albo po pierwszym błędzie połączenia, bez nowego APK.
   nawet gdyby ktoś podmienił adres na liście.
 - Własny adres (np. serwer w sieci domowej `192.168.1.20:8000`) wpisuje się w Ustawienia → Zaawansowane.
 
+Status dla graczy (ekran główny aplikacji, także w trybie offline): aplikacja sprawdza serwer na żywo, a z listy
+bierze notkę właściciela – pola `status` (`on`, `off`, `maintenance`), `note` przy serwerze i `notice` (ogłoszenie
+dla wszystkich, np. godziny działania). `server_status.bat` ustawia je za Ciebie (token GitHub tylko do vxgra,
+zapisany zaszyfrowany); z zapisanym tokenem `start_server.bat` sam ustawia „Włączony” po starcie i „Wyłączony”
+po zamknięciu Ctrl+C – razem z linijką „Aktualny status serwerów” w README vxgra.
+
 Stały adres za darmo: domena z [DigitalPlat FreeDomain](https://domain.digitalplat.org/) (np. `*.dpdns.org`)
 dodana do darmowego konta Cloudflare i tryb „stały adres” w `cloudflare_tunnel.bat`.
 

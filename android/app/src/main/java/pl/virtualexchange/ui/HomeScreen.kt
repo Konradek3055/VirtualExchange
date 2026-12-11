@@ -102,6 +102,7 @@ fun TvHomeTab(
                 }
             }
         }
+        item { ServerStatusChip(onSettings, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         store.update?.let { release -> item { UpdateBanner(release, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
         if (store.announcement.isNotBlank()) item {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp))

@@ -282,7 +282,7 @@ object Api {
 
     /** Stan łączenia z serwerem online (Ustawienia pokazują go graczowi). */
     data class ServerState(val phase: Phase = Phase.IDLE, val name: String = "", val url: String = "", val detail: String = "") {
-        enum class Phase { IDLE, SEARCHING, CONNECTED, NO_SERVERS, UNREACHABLE }
+        enum class Phase { IDLE, SEARCHING, CONNECTED, MAINTENANCE, NO_SERVERS, UNREACHABLE }
     }
 
     val serverState = MutableStateFlow(ServerState())
@@ -357,13 +357,66 @@ object Api {
         fresh ?: cached
     }
 
-    /** Czy pod adresem działa serwer gry; zwraca jego identyfikator ("" u starszych serwerów) albo null. */
-    private suspend fun probe(url: String): String? = withContext(Dispatchers.IO) {
+    /** Odpowiedź /health: identyfikator serwera ("" u starszych) i czy trwa przerwa techniczna. */
+    private class Probe(val id: String, val maintenance: Boolean)
+
+    /** Czy pod adresem działa serwer gry; null = nie odpowiada. */
+    private suspend fun probe(url: String): Probe? = withContext(Dispatchers.IO) {
         val text = fetchSmall(url + "health", 16 * 1024) ?: return@withContext null
         try {
             val o = JSONObject(text)
-            if (o.optBoolean("ok")) o.optString("server_id").take(64) else null
+            if (o.optBoolean("ok")) Probe(o.optString("server_id").take(64), o.optBoolean("maintenance")) else null
         } catch (_: Exception) { null }
+    }
+
+    /** Ogłoszenie właściciela dla wszystkich graczy z listy serwerów (np. godziny działania); "" gdy brak. */
+    fun serverNotice(): String {
+        prefs?.getString("serverDirectory", null)?.let { return ServerDirectory.notice(it) }
+        return try {
+            appContext?.assets?.open("servers.json")?.bufferedReader()?.use { it.readText() }?.let { ServerDirectory.notice(it) } ?: ""
+        } catch (_: Exception) { "" }
+    }
+
+    /** Stan na żywo dla działającego serwera, z opisem właściciela z listy. */
+    private fun liveState(entry: ServerEntry?, name: String, url: String, p: Probe): ServerState =
+        if (p.maintenance) ServerState(ServerState.Phase.MAINTENANCE, name, url,
+            "Przerwa techniczna – serwer wróci za chwilę.")
+        else ServerState(ServerState.Phase.CONNECTED, name, url, entry?.note.orEmpty())
+
+    /** Gdy żaden serwer nie odpowiada: wyjaśnienie z tego, co właściciel wpisał na liście. */
+    private fun downState(list: List<ServerEntry>): ServerState {
+        val first = list.firstOrNull()
+        val notice = serverNotice()
+        val detail = when (first?.status) {
+            "off" -> "Serwer jest teraz wyłączony przez właściciela."
+            "maintenance" -> "Na serwerze trwają prace – wróci po ich zakończeniu."
+            else -> "Serwer nie odpowiada – pewnie jest wyłączony. Spróbuj za chwilę."
+        } + listOfNotNull(first?.note?.takeIf { it.isNotBlank() }, notice.takeIf { it.isNotBlank() })
+            .joinToString("") { " $it" }
+        return ServerState(ServerState.Phase.UNREACHABLE, first?.name.orEmpty(), first?.url.orEmpty(), detail)
+    }
+
+    private var peekAt = 0L
+
+    /**
+     * Status serwera do pokazania w trybie offline (bez przełączania gry i bez wysyłania klucza): sprawdza
+     * pierwszy serwer z listy najwyżej co minutę. W trybie online zwraca bieżący stan połączenia.
+     */
+    suspend fun peekServerStatus(): ServerState {
+        if (!offline) return serverState.value
+        val now = System.currentTimeMillis()
+        if (now - peekAt < 60_000 && serverState.value.phase != ServerState.Phase.IDLE) return serverState.value
+        peekAt = now
+        val listAge = now - (prefs?.getLong("serverDirectoryAt", 0L) ?: 0L)
+        if (listAge > 10 * 60_000) refreshServerList()
+        val list = serverList()
+        val entry = ServerDirectory.order(list, preferredServer, prefs?.getString("autoUrl", null)).firstOrNull()
+        val state = when {
+            entry == null -> ServerState(ServerState.Phase.NO_SERVERS)
+            else -> probe(entry.url)?.let { liveState(entry, entry.name, entry.url, it) } ?: downState(list)
+        }
+        if (offline) serverState.value = state
+        return state
     }
 
     /**
@@ -403,37 +456,36 @@ object Api {
             val oldKey = apiKey
             val ok = if (manualServer) {
                 serverState.value = ServerState(ServerState.Phase.SEARCHING, "Własny adres", baseUrl)
-                val id = probe(baseUrl)
-                if (id != null) {
-                    adoptServer(id)
-                    serverState.value = ServerState(ServerState.Phase.CONNECTED, "Własny adres", baseUrl)
+                val found = probe(baseUrl)
+                if (found != null) {
+                    adoptServer(found.id)
+                    serverState.value = liveState(null, "Własny adres", baseUrl, found)
                 } else serverState.value = ServerState(ServerState.Phase.UNREACHABLE, "Własny adres", baseUrl,
                     "Serwer nie odpowiada pod tym adresem. Sprawdź adres albo czy serwer jest włączony.")
-                id != null
+                found != null
             } else {
                 serverState.value = ServerState(ServerState.Phase.SEARCHING)
                 val listAge = now - (prefs?.getLong("serverDirectoryAt", 0L) ?: 0L)
                 // Świeża lista najwyżej raz na minutę (np. przy przerwie technicznej 503 ponowne szukanie idzie co 20 s).
                 if ((force && listAge > 60_000) || listAge > 10 * 60_000) refreshServerList()
                 val list = serverList()
-                var found: ServerEntry? = null
+                var found: ServerState? = null
                 for (entry in ServerDirectory.order(list, preferredServer, prefs?.getString("autoUrl", null))) {
-                    val id = probe(entry.url) ?: continue
+                    val live = probe(entry.url) ?: continue
                     if (baseUrl != entry.url) {
                         baseUrl = entry.url
                         v2Unsupported = false
                         prefs?.edit()?.putString("autoUrl", entry.url)?.apply()
                     }
-                    adoptServer(id)
-                    found = entry
+                    adoptServer(live.id)
+                    found = liveState(entry, entry.name, entry.url, live)
                     break
                 }
                 serverState.value = when {
-                    found != null -> ServerState(ServerState.Phase.CONNECTED, found.name, found.url, found.note)
+                    found != null -> found
                     list.isEmpty() -> ServerState(ServerState.Phase.NO_SERVERS,
                         detail = "Lista serwerów jest pusta – właściciel gry nie dodał jeszcze adresu. Możesz wpisać własny w Zaawansowanych.")
-                    else -> ServerState(ServerState.Phase.UNREACHABLE,
-                        detail = "Żaden serwer z listy nie odpowiada – pewnie jest wyłączony. Spróbuj za chwilę.")
+                    else -> downState(list)
                 }
                 found != null
             }

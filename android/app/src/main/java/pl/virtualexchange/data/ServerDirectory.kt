@@ -2,8 +2,11 @@ package pl.virtualexchange.data
 
 import org.json.JSONObject
 
-/** Serwer z listy (plik public/servers.json w repozytorium). */
-data class ServerEntry(val name: String, val url: String, val note: String = "")
+/**
+ * Serwer z listy (servers.json w repozytorium vxgra). [status] ustawia właściciel: "on", "off", "maintenance"
+ * albo "" (nie podano) – aplikacja i tak sprawdza serwer na żywo, a status mówi graczom, czego się spodziewać.
+ */
+data class ServerEntry(val name: String, val url: String, val note: String = "", val status: String = "")
 
 /**
  * Lista serwerów online. Aplikacja ma jej kopię z chwili budowania, a przy starcie pobiera aktualną z GitHuba,
@@ -49,11 +52,19 @@ object ServerDirectory {
             if (url in out) continue
             val name = o.optString("name").trim().take(40)
                 .ifBlank { url.removePrefix("https://").substringBefore('/').substringBefore(':') }
-            out[url] = ServerEntry(name, url, o.optString("note").trim().take(120))
+            val status = o.optString("status").trim().lowercase().takeIf { it in STATUSES } ?: ""
+            out[url] = ServerEntry(name, url, o.optString("note").trim().take(120), status)
             if (out.size >= MAX_SERVERS) break
         }
         return out.values.toList()
     }
+
+    private val STATUSES = setOf("on", "off", "maintenance")
+
+    /** Ogłoszenie dla wszystkich graczy z pola "notice" (np. godziny działania serwera); "" gdy brak. */
+    fun notice(text: String): String = try {
+        JSONObject(text).optString("notice").trim().take(200)
+    } catch (_: Exception) { "" }
 
     /** Kolejność prób: wybrany przez gracza, ostatnio działający, potem reszta w kolejności z pliku. */
     fun order(list: List<ServerEntry>, preferred: String?, lastGood: String?): List<ServerEntry> {

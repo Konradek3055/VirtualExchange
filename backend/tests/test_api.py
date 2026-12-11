@@ -43,3 +43,14 @@ def test_health_server_id_is_stable(tmp_path, monkeypatch):
         assert c.get("/health").json()["server_id"] != first
     # Identyfikator nie wycieka do ustawień serwera.
     assert "server_id" not in social.all_settings()
+
+
+def test_health_reports_maintenance():
+    from app import social
+    from app.db import connect
+    with TestClient(app) as c:
+        assert c.get("/health").json()["maintenance"] is False
+        with connect() as db:
+            social.set_setting(db, "maintenance", "1")
+            db.commit()
+        assert c.get("/health").json()["maintenance"] is True

@@ -54,10 +54,11 @@ object UiPrefs {
     fun set(ctx: Context, key: String, value: Boolean = true) { p(ctx).edit().putBoolean(key, value).apply() }
 }
 
-const val APP_VERSION = "0.10"
+const val APP_VERSION = "1.0"
 
 private val LOCAL_CHANGELOG = listOf(
-    "0.10" to listOf(
+    "1.0" to listOf(
+        "Status serwera online na ekranie głównym (włączony, wyłączony, przerwa techniczna) i ogłoszenia właściciela",
         "Informacja o nowej wersji z przyciskiem „Pobierz” (wydania na github.com/Konradek3055/vxgra)",
         "Zakładanie firmy: kraje na zwartej liście z wyszukiwaniem i regionami",
         "Płynniejsza krótka animacja startowa; dotknięcie ją pomija",

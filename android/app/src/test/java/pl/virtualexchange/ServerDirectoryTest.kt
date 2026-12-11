@@ -38,6 +38,18 @@ class ServerDirectoryTest {
         assertEquals(1, ServerDirectory.parse("""{"format": 9, "servers": [{"url": "https://a.org", "extra": true}]}""")!!.size)
     }
 
+    @Test fun statusAndNotice() {
+        val text = """{"notice": " Serwer działa 16–23 ", "servers": [
+            {"url": "https://a.org", "status": "OFF", "note": "wraca jutro"},
+            {"url": "https://b.org", "status": "zepsuty"}]}"""
+        val list = ServerDirectory.parse(text)!!
+        assertEquals("off", list[0].status)
+        assertEquals("", list[1].status)
+        assertEquals("Serwer działa 16–23", ServerDirectory.notice(text))
+        assertEquals("", ServerDirectory.notice("""{"servers": []}"""))
+        assertEquals("", ServerDirectory.notice("zły"))
+    }
+
     @Test fun orderPutsChosenAndLastWorkingFirst() {
         val a = ServerEntry("A", "https://a.org/"); val b = ServerEntry("B", "https://b.org/"); val c = ServerEntry("C", "https://c.org/")
         assertEquals(listOf(a, b, c), ServerDirectory.order(listOf(a, b, c), null, null))

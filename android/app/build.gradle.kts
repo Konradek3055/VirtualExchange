@@ -23,8 +23,8 @@ android {
         applicationId = "pl.virtualexchange"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.10"
+        versionCode = 11
+        versionName = "1.0"
         // Aplikacja jest po polsku – tłumaczenia bibliotek na inne języki tylko zwiększałyby APK.
         resourceConfigurations += listOf("pl", "en")
     }

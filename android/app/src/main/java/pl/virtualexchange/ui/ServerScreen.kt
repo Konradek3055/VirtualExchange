@@ -66,9 +66,10 @@ fun ServerConnection(store: Store, scope: CoroutineScope, manual: Boolean) {
 
     val (title, color) = when (state.phase) {
         Phase.CONNECTED -> "Połączono: ${state.name}" to Tv.Up
+        Phase.MAINTENANCE -> "Przerwa techniczna: ${state.name}" to Tv.Gold
         Phase.SEARCHING -> (if (manual) "Sprawdzam serwer…" else "Szukam serwera…") to Tv.Gold
         Phase.NO_SERVERS -> "Brak serwerów na liście" to Tv.Muted
-        Phase.UNREACHABLE -> (if (manual) "Serwer nie odpowiada" else "Serwery nie odpowiadają") to Tv.Down
+        Phase.UNREACHABLE -> "Serwer nie odpowiada" to Tv.Down
         Phase.IDLE -> "Serwer online" to Tv.Muted
     }
     val dot by animateColorAsState(color, tween(300), label = "serverDot")
@@ -140,5 +141,43 @@ fun ManualServerControls(store: Store, scope: CoroutineScope, manual: Boolean, o
                 reconnectServer(store, scope)
             }, shape = RoundedCornerShape(6.dp)) { Text("Wróć do automatycznego") }
         }
+    }
+}
+
+/**
+ * Status serwera online na ekranie głównym – także w trybie offline (wtedy aplikacja tylko zagląda na serwer,
+ * nie łączy gry i nie wysyła klucza). Ogłoszenie właściciela z listy serwerów (np. godziny działania) pod spodem.
+ */
+@Composable
+fun ServerStatusChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val state by Api.serverState.collectAsState()
+    var notice by remember { mutableStateOf(Api.serverNotice()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            Api.peekServerStatus()
+            notice = Api.serverNotice()
+            kotlinx.coroutines.delay(60_000)
+        }
+    }
+    val (label, color) = when (state.phase) {
+        Phase.CONNECTED -> "Serwer online: włączony" to Tv.Up
+        Phase.MAINTENANCE -> "Serwer online: przerwa techniczna" to Tv.Gold
+        Phase.UNREACHABLE -> "Serwer online: wyłączony" to Tv.Down
+        Phase.NO_SERVERS -> "Serwer online: brak na liście" to Tv.Muted
+        Phase.SEARCHING, Phase.IDLE -> "Serwer online: sprawdzam…" to Tv.Muted
+    }
+    val dot by animateColorAsState(color, tween(400), label = "statusDot")
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Tv.Card).clickable(onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 9.dp).animateContentSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+            Text(label, color = Tv.Light, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+            Text(if (Api.offline) "Graj online ›" else "Szczegóły ›", color = Tv.Gold, fontSize = 12.sp)
+        }
+        val extra = when {
+            state.phase == Phase.CONNECTED || state.phase == Phase.SEARCHING || state.phase == Phase.IDLE -> notice
+            else -> state.detail
+        }
+        if (extra.isNotBlank()) Text(extra, color = Tv.Muted, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
