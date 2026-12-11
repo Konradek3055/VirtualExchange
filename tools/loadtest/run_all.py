@@ -147,7 +147,7 @@ def run_round(a, n: int, port: int, pid: int, db: Path, keys_file: Path, tmp: Pa
     sizes = [n // k + (1 if i < n % k else 0) for i in range(k)]
     sample_out = tmp / f"sample_{n}.json"
     sampler = subprocess.Popen([sys.executable, str(HERE / "sample.py"), "--pid", str(pid), "--duration", str(a.duration + 2),
-                                "--db", str(db), "--out", str(sample_out)], cwd=ROOT,
+                                "--db", str(db), "--out", str(sample_out), *(["--tree"] if a.workers > 1 else [])], cwd=ROOT,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     offset = 0
     for i, size in enumerate(sizes):
@@ -259,6 +259,8 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--trades", type=int, default=300_000)
     ap.add_argument("--reseed", action="store_true", help="utwórz bazę testową od nowa")
+    ap.add_argument("--workers", type=int, default=int(os.environ["VE_WORKERS"]) if os.environ.get("VE_WORKERS", "").isdigit() else 1,
+                    help="procesy serwera (domyślnie z VE_WORKERS); porównaj 1 i np. 4")
     ap.add_argument("--keep-files", action="store_true", help="zostaw bazę i pliki tej rundy w data/")
     ap.add_argument("--stop-p95", type=float, default=15_000, help="przerwij zwiększanie liczby graczy, gdy p95 przekroczy (ms)")
     a = ap.parse_args()
@@ -287,8 +289,9 @@ def main() -> int:
     with open(log, "w", encoding="utf-8") as lf:
         server = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(a.port),
                                    "--ws-ping-interval", "20", "--ws-ping-timeout", "20", "--ws-max-size", "65536",
-                                   "--timeout-keep-alive", "30"],
-                                  cwd=ROOT / "backend", env=clean_env(db), stdout=lf, stderr=subprocess.STDOUT)
+                                   "--timeout-keep-alive", "30", *(["--workers", str(a.workers)] if a.workers > 1 else [])],
+                                  cwd=ROOT / "backend", env=dict(clean_env(db), VE_WORKERS=str(a.workers)),
+                                  stdout=lf, stderr=subprocess.STDOUT)
     results = []
     try:
         t0 = time.time()
@@ -297,7 +300,7 @@ def main() -> int:
                 sys.exit(f"Serwer testowy nie wystartował – zobacz {log}")
             time.sleep(1)
         time.sleep(20)                                   # rozgrzewka: boty, gospodarka, pamięć podręczna
-        pid = server_pid(server.pid, a.port)
+        pid = server.pid if a.workers > 1 else server_pid(server.pid, a.port)   # przy kilku procesach: całe drzewo
         say(f"[3/3] Pomiar: {', '.join(map(str, players))} graczy po {a.duration} s (tryb {a.mode})")
         for n in players:
             say(f"   {n} graczy…")
@@ -320,7 +323,7 @@ def main() -> int:
         f"# Pomiar VirtualExchange {time.strftime('%Y-%m-%d %H:%M')}",
         "",
         f"- Komputer: {machine()}",
-        f"- Tryb klientów: {a.mode}, {a.duration} s na rundę, po {PER_PROCESS} graczy na proces klientów",
+        f"- Tryb klientów: {a.mode}, {a.duration} s na rundę, po {PER_PROCESS} graczy na proces klientów; procesy serwera: {a.workers}",
         f"- Baza: {a.trades:,} transakcji z 3 dni; limity zapytań na konto włączone".replace(",", " "),
         f"- Blokady SQLite: {lock_stats(log)}",
         f"- Wyjątki w logu serwera: {log.read_text(encoding='utf-8', errors='replace').count('Traceback')}",

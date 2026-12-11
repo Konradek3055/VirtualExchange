@@ -39,8 +39,13 @@ log = logging.getLogger("virtualexchange.ws")
 AUTH_TIMEOUT = 5.0
 # Niezalogowane gniazda żyją najwyżej AUTH_TIMEOUT; limit na adres chroni przed trzymaniem ich masowo, a musi
 # przepuścić naraz wielu graczy zza jednego adresu (CGNAT) łączących się ponownie po restarcie serwera.
-PENDING_PER_IP = int(os.environ.get("VE_WS_PENDING_PER_IP", "20"))
-PENDING_TOTAL = int(os.environ.get("VE_WS_PENDING_TOTAL", "200"))
+def _per_worker(value: int, floor: int) -> int:
+    from .leader import workers
+    return max(floor, value // workers())
+
+
+PENDING_PER_IP = _per_worker(int(os.environ.get("VE_WS_PENDING_PER_IP", "20")), 3)
+PENDING_TOTAL = _per_worker(int(os.environ.get("VE_WS_PENDING_TOTAL", "200")), 20)
 PER_ACCOUNT = 5
 MAX_SUBSCRIPTIONS = 20
 MAX_MESSAGE = 4096
@@ -116,6 +121,9 @@ class Hub:
         self.recheck_event: asyncio.Event | None = None
         self.trade_mark: int | None = None
         self.notif_mark: int | None = None
+        self.cross_process = False
+        self.legacy_notify = None
+        self.access_version = ""
 
     # ------------------------------------------------------------------ publikowanie (pętla zdarzeń)
 
@@ -258,8 +266,13 @@ class Hub:
 
     # ------------------------------------------------------------------ pętla w tle
 
-    async def run(self, validate_many: Callable[[list[str]], dict[str, tuple[int | None, int]]]) -> None:
+    async def run(self, validate_many: Callable[[list[str]], dict[str, tuple[int | None, int]]],
+                  cross_process: bool = False, legacy_notify=None) -> None:
+        """cross_process (VE_WORKERS > 1): transakcje z innych procesów serwera też wysyłają aktualizacje rynku
+        (wykrywane z tabeli trades), a zmiana dostępu (ban, klucz) w innym procesie – sprawdzenie gniazd."""
         self.reset()
+        self.cross_process, self.legacy_notify = cross_process, legacy_notify
+        self.access_version = await asyncio.to_thread(access_version)
         self.loop = asyncio.get_running_loop()
         self.wake_event, self.recheck_event = asyncio.Event(), asyncio.Event()
         self.trade_mark, self.notif_mark = await asyncio.to_thread(_marks)
@@ -280,6 +293,11 @@ class Hub:
                 except asyncio.TimeoutError:
                     pass
                 self.wake_event.clear()
+                if self.cross_process:
+                    v = await asyncio.to_thread(access_version)
+                    if v != self.access_version:
+                        self.access_version = v
+                        self.recheck_event.set()
                 if self.recheck_event.is_set() or time.monotonic() >= next_recheck:
                     self.recheck_event.clear()
                     next_recheck = time.monotonic() + RECHECK_SECONDS
@@ -294,12 +312,23 @@ class Hub:
                 await asyncio.sleep(1)
 
     async def _collect_account_events(self) -> None:
-        if not self.by_account:
+        if not self.by_account and not self.cross_process:
             self.trade_mark, self.notif_mark = await asyncio.to_thread(_marks)
             return
         trades, notes, self.trade_mark, self.notif_mark = await asyncio.to_thread(
             _changes, self.trade_mark or 0, self.notif_mark or 0)
-        for buyer, seller in trades:
+        if self.cross_process and trades:
+            # Instrumenty z transakcjami (także z innych procesów): aktualizacje dla subskrybentów i paczka rynku.
+            symbols = sorted({sym for _, _, sym in trades})
+            for sym in symbols:
+                payload = {"type": "update", "symbol": sym}
+                for c in self.conns:
+                    if sym in c.subs:
+                        c.push(payload)
+            self.market_changed.update(symbols)
+            if self.legacy_notify is not None:
+                await self.legacy_notify(symbols)
+        for buyer, seller, _ in trades:
             for acc in (buyer, seller):
                 if acc in self.by_account:
                     self.account_reasons.setdefault(acc, set()).add("trade")
@@ -361,7 +390,7 @@ def _marks() -> tuple[int, int]:
 def _changes(trade_mark: int, notif_mark: int):
     """Nowe transakcje (kupujący, sprzedający) i powiadomienia (konto albo None = wszyscy) od ostatnich id."""
     with connect() as db:
-        trades = db.execute("SELECT id,buyer_id,seller_id FROM trades WHERE id>? ORDER BY id LIMIT 20000",
+        trades = db.execute("SELECT id,buyer_id,seller_id,symbol FROM trades WHERE id>? ORDER BY id LIMIT 20000",
                             (trade_mark,)).fetchall()
         notes = db.execute("SELECT id,account_id FROM notifications WHERE id>? ORDER BY id LIMIT 5000",
                            (notif_mark,)).fetchall()
@@ -369,7 +398,22 @@ def _changes(trade_mark: int, notif_mark: int):
         trade_mark = trades[-1][0]
     if notes:
         notif_mark = notes[-1][0]
-    return [(r[1], r[2]) for r in trades], [r[1] for r in notes], trade_mark, notif_mark
+    return [(r[1], r[2], r[3]) for r in trades], [r[1] for r in notes], trade_mark, notif_mark
 
 
 hub = Hub()
+
+
+def access_version() -> str:
+    with connect() as db:
+        row = db.execute("SELECT value FROM server_settings WHERE key='access_version'").fetchone()
+    return row["value"] if row else ""
+
+
+def bump_access_version() -> None:
+    """Zmiana dostępu (ban, klucz, hasło, usunięcie konta, ustawienia) – sygnał dla pozostałych procesów serwera."""
+    import secrets
+    from .db import transaction
+    with transaction() as db:
+        db.execute("INSERT INTO server_settings(key,value) VALUES('access_version',?) "
+                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (secrets.token_hex(8),))

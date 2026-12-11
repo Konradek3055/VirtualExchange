@@ -470,3 +470,33 @@ Dwie rzeczy z tego pomiaru, poprawione:
 
 Piaskownica (2 rdzenie) po poprawkach: najdłuższe trzymanie blokady 264 ms (wcześniej rosło z obciążeniem),
 0 wyjątków, 0 błędów przy 25 / 50 / 100 graczach. Efekt przy 200 graczach do sprawdzenia kolejnym pomiarem u właściciela.
+
+## Etap 10 – kilka procesów serwera (`VE_WORKERS`, opcjonalnie)
+
+Jeden proces Pythona liczy tylko na jednym rdzeniu naraz (GIL), więc przy ~200 graczach i7-13700F miał wolne 15 rdzeni.
+Zamiast przepisywać serwer (np. na C++), serwer może teraz działać jako kilka procesów (`uvicorn --workers N`):
+
+- **Włączenie:** `setx VE_WORKERS 4`, nowe okno, `start_server.bat`. Domyślnie 1, czyli jak dotąd.
+- **Jeden lider prac w tle** (`app/leader.py`): blokada pliku `<baza>.leader`. Boty, gospodarka, kopalnia, kopie
+  i ogłoszenie kodu właściciela robi tylko proces, który ją trzyma. Gdy padnie, system zwalnia blokadę, a inny proces
+  przejmuje ją w ciągu ~5 s. Start (migracje, seed) przechodzi po kolei pod `<baza>.init`.
+- **Pieniądze i zlecenia:** jak dotąd chronią je transakcje SQLite, bez blokad w pamięci procesu. Zapisy nadal idą
+  po kolei, ale odczyty, JSON, gzip i gniazda liczą się równolegle.
+- **Gniazda między procesami:** każdy proces co chwilę widzi nowe transakcje w tabeli `trades` i wysyła aktualizacje
+  swoim graczom. Ban albo odebrany klucz w jednym procesie podbija `access_version` w bazie, a pozostałe od razu
+  sprawdzają swoje gniazda.
+- **Limity** (zapytania na konto/IP, gniazda na IP i łącznie) dzielą się przez liczbę procesów, żeby suma była taka sama.
+
+Testy: `tests/test_workers.py` (blokada lidera, podział limitów, aktualizacja z „innego procesu”, ban z innego procesu).
+Ręcznie: 3 procesy, zabicie lidera, nowy lider przejął boty po kilku sekundach, transakcje szły dalej.
+
+Piaskownica (2 rdzenie), 100 graczy, 30 s, `run_all.py --workers 1` vs `--workers 2`:
+
+| procesy | odpowiedzi p50 / p95 / p99 ms | najdłuższe czekanie na zapis |
+|---|---|---|
+| 1 | 88 / 802 / 1238 | 68 ms |
+| 2 | 95 / 480 / 640 | 28 ms |
+
+Na 2 rdzeniach zysk jest mały. Na 16 rdzeniach powinien być dużo większy: zmierz u siebie
+`pomiar_wydajnosci.bat --workers 1` i `pomiar_wydajnosci.bat --workers 4`. Z ustawionym `VE_WORKERS` pomiar sam
+bierze tę liczbę.

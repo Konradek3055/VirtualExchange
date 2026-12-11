@@ -157,6 +157,7 @@ Tylko właściciel nadaje role administratora i developera, wymusza reset hasła
 | `VE_MARKET_PROTECTION_PCT` | ochrona ceny zleceń rynkowych w % (domyślnie 10) |
 | `VE_OWNER` | nazwa konta właściciela serwera |
 | `VE_DB_PATH` | ścieżka bazy SQLite |
+| `VE_WORKERS` | liczba procesów serwera (domyślnie 1). Np. `setx VE_WORKERS 4` rozkłada zapytania na kilka rdzeni; boty, gospodarka, kopalnia i kopie zapasowe działają dalej w jednym procesie (lider), a gdy padnie – przejmuje inny. Zapisy do bazy nadal idą po kolei (SQLite), limity zapytań i gniazd dzielą się między procesy. Opis i pomiar: `docs/perf.md`, etap 10 |
 | `VE_RATE_LIMIT_ENABLED`, `VE_RATE_LIMIT` | limit zapytań na konto (poprawny klucz API) albo na adres (bez klucza), domyślnie 15/s |
 | `VE_RATE_LIMIT_IP` | sufit zapytań z jednego adresu razem dla wszystkich kont, domyślnie 150/s |
 | `VE_WS_PER_IP`, `VE_WS_TOTAL` | limit WebSocketów z jednego adresu / łącznie, domyślnie 50 / 2000 |

@@ -14,6 +14,7 @@ from . import candles as candles_store
 from . import mining
 from . import social
 from . import ws_hub
+from . import leader
 from . import backup
 from fastapi import Request, Path, Query
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -35,27 +36,44 @@ from decimal import Decimal
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    seed()
-    social.announce_owner_setup()
-    economy_scheduler.bootstrap_if_requested()   # po init_db()
-    seconds = economy_scheduler.interval_seconds()
-    tasks = []
-    if seconds:
-        tasks.append(asyncio.create_task(economy_scheduler.run_loop(seconds)))
-    if mining.mining_enabled():
-        tasks.append(asyncio.create_task(mining.run_loop()))
-    if market_bots.bots_enabled():
-        await asyncio.to_thread(market_bots.seed_bots_and_history)
-        tasks.append(asyncio.create_task(market_bots.run_loop(market_bots.bot_interval_seconds(), notify_many)))
+    # Kilka procesów (VE_WORKERS): schemat bazy po kolei, prace w tle tylko w procesie-liderze (app/leader.py).
+    with leader.init_lock():
+        init_db()
+        seed()
+    tasks = [asyncio.create_task(ws_hub.hub.run(ws_validate_many, cross_process=leader.workers() > 1,
+                                                 legacy_notify=_legacy_notify))]
     if os.environ.get("VE_PROFILE_DB") == "1":
         tasks.append(asyncio.create_task(_log_lock_stats()))
-    tasks.append(asyncio.create_task(ws_hub.hub.run(ws_validate_many)))
-    if backup.schedule() is not None:
-        tasks.append(asyncio.create_task(backup.run_loop()))
-    # Uzupełnianie historii świec w tle (paczkami) – serwer przyjmuje graczy od razu.
+    lead = leader.leader_lock()
     stop_backfill = threading.Event()
-    backfill = asyncio.create_task(asyncio.to_thread(candles_store.backfill_all, 0.02, stop_backfill))
+    state: dict = {}
+
+    async def start_leader() -> None:
+        social.announce_owner_setup()
+        economy_scheduler.bootstrap_if_requested()   # po init_db()
+        seconds = economy_scheduler.interval_seconds()
+        if seconds:
+            tasks.append(asyncio.create_task(economy_scheduler.run_loop(seconds)))
+        if mining.mining_enabled():
+            tasks.append(asyncio.create_task(mining.run_loop()))
+        if market_bots.bots_enabled():
+            await asyncio.to_thread(market_bots.seed_bots_and_history)
+            tasks.append(asyncio.create_task(market_bots.run_loop(market_bots.bot_interval_seconds(), notify_many)))
+        if backup.schedule() is not None:
+            tasks.append(asyncio.create_task(backup.run_loop()))
+        # Uzupełnianie historii świec w tle (paczkami) – serwer przyjmuje graczy od razu.
+        state["backfill"] = asyncio.create_task(asyncio.to_thread(candles_store.backfill_all, 0.02, stop_backfill))
+
+    async def wait_for_leadership() -> None:
+        while not lead.acquire():
+            await asyncio.sleep(5)                     # lider padł → system zwolnił blokadę → przejmujemy
+        log.warning("Ten proces przejął prace w tle (lider)")
+        await start_leader()
+
+    if lead.acquire():
+        await start_leader()                         # jeden proces: wszystko jak dotąd, przed przyjęciem graczy
+    else:
+        tasks.append(asyncio.create_task(wait_for_leadership()))
     try:
         yield
     finally:
@@ -63,10 +81,12 @@ async def lifespan(app: FastAPI):
             task.cancel()
         # Wątek uzupełniania kończy bieżącą paczkę (cała albo nic) – czekamy na niego, zanim baza zostanie zamknięta.
         stop_backfill.set()
-        try:
-            await asyncio.wait_for(asyncio.shield(backfill), 30)
-        except Exception:
-            log.warning("Uzupełnianie świec nie zakończyło się przy zamykaniu – wznowi się przy następnym starcie")
+        if "backfill" in state:
+            try:
+                await asyncio.wait_for(asyncio.shield(state["backfill"]), 30)
+            except Exception:
+                log.warning("Uzupełnianie świec nie zakończyło się przy zamykaniu – wznowi się przy następnym starcie")
+        lead.release()
 
 async def _log_lock_stats(every: float = 60.0) -> None:
     """Co minutę w logu: ile transakcji zapisu, ile czekały na blokadę SQLite i jak długo najdłużej ją trzymały."""
@@ -190,6 +210,7 @@ def access_changed() -> None:
     gniazda v2 są od razu sprawdzane i zamykane, jeśli straciły dostęp."""
     social.forget_rate_keys()
     ws_hub.hub.request_recheck()
+    ws_hub.bump_access_version()     # pozostałe procesy serwera (VE_WORKERS) sprawdzą swoje gniazda od razu
 
 @app.get("/health")
 def health():
@@ -635,6 +656,14 @@ async def notify(symbol):
     if jobs:
         await asyncio.gather(*jobs)
 
+async def _legacy_notify(symbols):
+    """Zmiany z innych procesów serwera (VE_WORKERS > 1) do starych gniazd /ws/market i /ws/{symbol} tego procesu."""
+    for symbol in symbols:
+        payload = {"type":"update","symbol":symbol}
+        jobs = [_send_or_drop(target, ws, payload) for target in (symbol, "*") for ws in list(sockets.get(target,set()))]
+        if jobs:
+            await asyncio.gather(*jobs)
+
 async def notify_many(symbols):
     for sym in symbols:
         await notify(sym)
@@ -844,8 +873,9 @@ def candles(symbol:str,limit:int=100,interval:str="1m",since:int|None=None):
     return out[-limit:]
 
 # Limity WebSocketów (zwykły limiter HTTP ich nie widzi): ile gniazd z jednego adresu i ile łącznie.
-WS_PER_IP = int(os.environ.get("VE_WS_PER_IP", "50"))   # aplikacja otwiera 1 gniazdo; 50 = gracze za CGNAT/wspólnym wi-fi
-WS_TOTAL = int(os.environ.get("VE_WS_TOTAL", "2000"))
+# Na proces (VE_WORKERS > 1 dzieli limit między procesy). Aplikacja otwiera 1 gniazdo; 50 = gracze za CGNAT/wi-fi.
+WS_PER_IP = max(5, int(os.environ.get("VE_WS_PER_IP", "50")) // leader.workers())
+WS_TOTAL = max(50, int(os.environ.get("VE_WS_TOTAL", "2000")) // leader.workers())
 _LOOPBACK = {"127.0.0.1", "::1"}
 
 

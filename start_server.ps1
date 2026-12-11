@@ -127,10 +127,18 @@ if (Test-Path $tunnelFile) {
     }
 }
 
+# Kilka procesów serwera na wielu rdzeniach: setx VE_WORKERS 4 (nowe okno). Domyślnie 1 – jak dotąd.
+# Prace w tle (boty, gospodarka, kopalnia, kopie) robi zawsze jeden proces; pieniądze pilnuje baza (app/leader.py).
+$workerArgs = @()
+if ($env:VE_WORKERS -and [int]$env:VE_WORKERS -gt 1) {
+    $workerArgs = @("--workers", [int]$env:VE_WORKERS)
+    Write-Host "  Procesy serwera  : $($env:VE_WORKERS) (VE_WORKERS)" -ForegroundColor Gray
+}
+
 # Serwer działa niezależnie od telefonu. Gdyby proces padł, uruchamiamy go ponownie (Ctrl+C kończy na dobre).
 try {
     while ($true) {
-        & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 65536 --timeout-keep-alive 30
+        & ".venv\Scripts\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --ws-ping-interval 20 --ws-ping-timeout 20 --ws-max-size 65536 --timeout-keep-alive 30 @workerArgs
         $code = $LASTEXITCODE
         if ($code -eq 0) { break }
         Write-Host "[VirtualExchange] Serwer zatrzymał się (kod $code) – restart za 3 s. Ctrl+C, aby zakończyć." -ForegroundColor Red

@@ -352,12 +352,20 @@ def rate_limit_enabled() -> bool:
     return "PYTEST_CURRENT_TEST" not in os.environ
 
 
-login_limiter = RateLimiter(rate=10 / 60, burst=10)
+def _share(rate: float, burst: int) -> dict:
+    """Limity na proces: przy VE_WORKERS > 1 każdy proces liczy swoje, a ruch rozkłada się między procesy –
+    dzielimy, żeby łączny limit był taki jak przy jednym procesie (zapas co najmniej 3, żeby nie blokować startu)."""
+    from .leader import workers
+    n = workers()
+    return dict(rate=rate / n, burst=max(3, burst // n))
+
+
+login_limiter = RateLimiter(**_share(10 / 60, 10))
 # Limit zwykłych zapytań: na KONTO dla poprawnego klucza API, na adres dla reszty (bez klucza, zły klucz, logowanie).
-api_limiter = RateLimiter(rate=float(os.environ.get("VE_RATE_LIMIT", "15")), burst=40)
+api_limiter = RateLimiter(**_share(float(os.environ.get("VE_RATE_LIMIT", "15")), 40))
 # Sufit na adres dla wszystkich zapytań razem: gracze za wspólnym adresem (CGNAT operatora, szkolne wi-fi) mają
 # własne limity kont, ale jeden adres nie zaleje serwera dowolną liczbą kont ani losowymi kluczami.
-ip_ceiling = RateLimiter(rate=float(os.environ.get("VE_RATE_LIMIT_IP", "150")), burst=300)
+ip_ceiling = RateLimiter(**_share(float(os.environ.get("VE_RATE_LIMIT_IP", "150")), 300))
 
 # Klucz API → id konta, tylko do wyboru kubełka limitu (autoryzacja i tak sprawdza konto w bazie przy każdym
 # zapytaniu). Zbanowane/usunięte konta i nieznane klucze → None, czyli limit na adres.
