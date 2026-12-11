@@ -302,7 +302,7 @@ private fun PrivateBusinessCard(
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(state.optString("name"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("$legal • ${state.optString("sector").uppercase(Locale.ROOT)}",
+                Text("$legal • ${sectorLabel(state.optString("sector"))}",
                     color = Tv.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
             Text(stageLabel, color = when (stage) { "IPO_REVIEW" -> Tv.Blue; "LIQUIDATED" -> Tv.Down; else -> Tv.Up },
@@ -365,13 +365,17 @@ private fun PrivateBusinessCard(
                         Text("Złóż wniosek o IPO", color = Color(0xFF181A20), fontWeight = FontWeight.SemiBold)
                     }
                 } else {
-                    val blockers = state.optJSONArray("ipo_blockers")
-                    if (blockers != null && blockers.length() > 0)
-                        Text("Przed IPO załatw: " + (0 until blockers.length()).joinToString(", ") { blockers.getString(it) },
-                            color = Tv.Gold, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
-                    val remaining = (72 - state.optInt("operating_hours")).coerceAtLeast(0)
-                    Text("Firma musi jeszcze prowadzić działalność i zbudować wyniki. Minimalna historia do IPO: 72 godziny gry; pozostało co najmniej $remaining h.",
-                        color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
+                    // Konkretne braki z liczbami (serwer i gra offline liczą je tak samo); starszy serwer – tylko blokady.
+                    val missing = (state.optJSONArray("ipo_missing") ?: state.optJSONArray("ipo_blockers"))
+                        ?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+                    if (missing.isNotEmpty()) {
+                        Text("Przed IPO brakuje:", color = Tv.Gold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 9.dp))
+                        missing.forEach { Text("• $it", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp)) }
+                    } else {
+                        Text("Firma spełnia warunki IPO – wniosek będzie można złożyć po odświeżeniu.",
+                            color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 9.dp))
+                    }
                 }
             }
         }
@@ -825,4 +829,10 @@ private fun ProductionEntry(onOpen: () -> Unit) {
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Tv.Blue)
     }
+}
+
+/** Branża po polsku (I18n tłumaczy dalej): „food” → „Żywność”. */
+internal fun sectorLabel(id: String): String = when (id) {
+    "technology" -> "Technologia"; "industry" -> "Przemysł"; "consumer" -> "Handel"; "food" -> "Żywność"; "services" -> "Usługi"
+    else -> id.uppercase(java.util.Locale.ROOT)
 }

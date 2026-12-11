@@ -417,6 +417,24 @@ class OfflineMarket(
             state.optDouble("reputation", 0.0) >= 45.0
     }
 
+    /** Czego brakuje do IPO – jak production._ipo_missing na serwerze. */
+    private fun ipoMissing(state: JSONObject): List<String> {
+        val out = ArrayList<String>()
+        if (state.optString("legal_form") != "sp_zoo") out += "forma spółki (przekształć działalność jednoosobową)"
+        val hours = state.optInt("operating_hours")
+        if (hours < IPO_MIN_OPERATING_HOURS) out += "historia działalności $hours/$IPO_MIN_OPERATING_HOURS h"
+        val revenue = stateDecimal(state, "revenue_total")
+        val profit = revenue.subtract(stateDecimal(state, "expense_total"))
+        fun m(v: BigDecimal) = v.setScale(2, RoundingMode.HALF_UP).toPlainString()
+        if (revenue < IPO_MIN_REVENUE) out += "przychody ${m(revenue)}/${IPO_MIN_REVENUE.toPlainString()} USD"
+        if (profit < IPO_MIN_PROFIT) out += "zysk łącznie ${m(profit)}/${IPO_MIN_PROFIT.toPlainString()} USD"
+        if (stateDecimal(state, "cash") < IPO_MIN_CASH) out += "kasa firmy ${m(stateDecimal(state, "cash"))}/${IPO_MIN_CASH.toPlainString()} USD"
+        val rep = state.optDouble("reputation", 0.0)
+        if (rep < 45.0) out += "reputacja ${String.format(java.util.Locale.ROOT, "%.0f", rep)}/45"
+        if (Founding.hasTaxDebt(state)) out += "zaległy podatek"
+        return out + Founding.openObligations(state)
+    }
+
     private fun privateBusinessEligible(state: JSONObject): Boolean {
         return state.optString("stage") == "OPERATING" &&
             !Founding.hasTaxDebt(state) && Founding.openObligations(state).isEmpty() &&
@@ -466,6 +484,7 @@ class OfflineMarket(
             .put("max_level", 10)
             .put("max_employees", Founding.modifiers(state).maxEmployees)
             .put("ipo_blockers", blockers)
+            .put("ipo_missing", JSONArray(ipoMissing(state)))
             .put("stage", stage)
     }
 

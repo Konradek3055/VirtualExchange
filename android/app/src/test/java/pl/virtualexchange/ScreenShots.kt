@@ -178,6 +178,12 @@ class ScreenShots {
         pl.virtualexchange.ui.TvCompanyTab(s, kotlinx.coroutines.MainScope())
     } }
 
+    @Test fun foundingCompare() { val s = store(); shot("22-zakladanie-porownanie", settleMs = 3500, before = {
+        rule.onNodeWithText("Załóż nową firmę").performClick()
+        repeat(8) { tick() }
+        rule.onNodeWithText("Porównaj kraje dla tego biznesu").performClick()
+    }) { pl.virtualexchange.ui.TvCompanyTab(s, kotlinx.coroutines.MainScope()) } }
+
     @Test fun portfolio() { val s = store(); shot("20-portfel") { pl.virtualexchange.ui.TvPortfolioTab(s, kotlinx.coroutines.MainScope()) } }
 
     /** Te same ekrany po angielsku (słownik z assets). */

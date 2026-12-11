@@ -357,3 +357,14 @@ def test_new_countries_register_and_pay_their_taxes(client):
         assert r.status_code == 200, r.text
         c = register(client, h, r.json()["business_id"])
         assert c["country"] == cid and c["stage"] == "OPERATING"
+
+
+def test_ipo_missing_lists_concrete_gaps(client):
+    _, h = _player(client, "Debiutant2")
+    key = _found(client, h, name="Mlody Start", legal_form="sp_zoo", capital="6000", contract="notariusz").json()["business_id"]
+    c = register(client, h, key)
+    missing = c["ipo_missing"]
+    assert any(m.startswith("historia działalności") for m in missing) and any("przychody" in m for m in missing)
+    assert any("CRBR" in m for m in missing)
+    jdg = register(client, h, _found(client, h, name="Mala Jdg").json()["business_id"])
+    assert jdg["ipo_missing"][0].startswith("forma spółki")

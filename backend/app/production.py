@@ -561,6 +561,28 @@ def _eligible(st: dict) -> bool:
             and not founding.has_tax_debt(st) and not _open_obligations(st))
 
 
+def _ipo_missing(st: dict) -> list[str]:
+    """Czego brakuje do IPO – po kolei, z liczbami (karta firmy pokazuje to zamiast ogólnego komunikatu)."""
+    out = []
+    if st.get("legal_form") != "sp_zoo":
+        out.append("forma spółki (przekształć działalność jednoosobową)")
+    hours = int(st.get("operating_hours", 0))
+    if hours < IPO_MIN_OPERATING_HOURS:
+        out.append(f"historia działalności {hours}/{IPO_MIN_OPERATING_HOURS} h")
+    revenue, profit = _dec(st, "revenue_total"), _dec(st, "revenue_total") - _dec(st, "expense_total")
+    if revenue < 500:
+        out.append(f"przychody {_money(revenue)}/500 USD")
+    if profit < 200:
+        out.append(f"zysk łącznie {_money(profit)}/200 USD")
+    if _dec(st, "cash") < 1000:
+        out.append(f"kasa firmy {_money(_dec(st, 'cash'))}/1000 USD")
+    if float(st.get("reputation", 0)) < 45:
+        out.append(f"reputacja {float(st.get('reputation', 0)):.0f}/45")
+    if founding.has_tax_debt(st):
+        out.append("zaległy podatek")
+    return out + _open_obligations(st)
+
+
 def _open_obligations(st: dict) -> list[str]:
     """Niezałatwione obowiązki urzędowe (np. CRBR) – blokują IPO."""
     return [s["label"] for s in st.get("formalities", []) if s["status"] != "done"]
@@ -584,7 +606,8 @@ def _payload(cid: int, st: dict) -> dict:
                ipo_eligible=_eligible(st), can_convert_to_sp_zoo=st.get("legal_form") == "jdg",
                next_costs={"office": nxt(o), "research": nxt(r), "marketing": nxt(m), "production": nxt(p), "logistics": nxt(l)},
                max_level=10, max_employees=founding.modifiers(st)["max_employees"], facilities=len(st.get("network", {}).get("nodes", [])),
-               ipo_blockers=(["zaległy podatek"] if founding.has_tax_debt(st) else []) + _open_obligations(st))
+               ipo_blockers=(["zaległy podatek"] if founding.has_tax_debt(st) else []) + _open_obligations(st),
+               ipo_missing=_ipo_missing(st))
     return out
 
 
