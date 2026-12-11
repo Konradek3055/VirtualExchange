@@ -306,3 +306,21 @@ def test_offline_game_uses_same_country_data():
     from pathlib import Path
     tool = Path(__file__).resolve().parents[2] / "tools" / "gen_founding_data.py"
     assert subprocess.run([sys.executable, str(tool), "--check"]).returncode == 0
+
+
+def test_conversion_needs_country_share_capital(client):
+    """Przekształcenie w spółkę wymaga kapitału zakładowego kraju; potem podatek spółki i rejestr beneficjentów."""
+    _, h = _player(client, "Przeksztalcajacy", usd="100000")
+    key = _found(client, h, name="Mala Werkstatt", country="de", capital="3000").json()["business_id"]
+    register(client, h, key)
+    cash = _state(key)["cash"]
+    r = client.post(f"/companies/{key}/convert", json={}, headers=h)
+    assert r.status_code == 400 and "GmbH" in r.json()["detail"] and "11200" in r.json()["detail"]
+    assert _state(key)["cash"] == cash                                         # odrzucone przed pobraniem opłaty
+    assert client.post(f"/companies/{key}/capital", json={"amount": "10000"}, headers=h).status_code == 200
+    assert client.post(f"/companies/{key}/convert", json={}, headers=h).status_code == 200
+    for _ in range(production.CONVERSION_HOURS):
+        production.economy_hour()
+    c = client.get(f"/companies/{key}/development", headers=h).json()
+    assert c["legal_form"] == "sp_zoo" and c["tax_form"] == "gmbh" and c["insurance_hour"] == "0"
+    assert any(o["id"] == "transparenz" and o["status"] == "todo" for o in c["obligations"])

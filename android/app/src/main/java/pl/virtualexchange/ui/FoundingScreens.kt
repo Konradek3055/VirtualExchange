@@ -37,6 +37,9 @@ private fun JSONArray?.strings(): List<String> = this?.let { a -> (0 until a.len
 
 private fun money(s: String): String = fmtUsd(s.toDoubleOrNull() ?: 0.0)
 
+/** „2.000” → „2”, „1.380” → „1.38”. */
+private fun mult(s: String): String = s.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: s
+
 /** 0.26375 → „26,375%”, 0.19 → „19%”. */
 private fun pctLabel(rate: Double): String =
     java.math.BigDecimal(rate * 100).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString().replace('.', ',') + "%"
@@ -228,7 +231,7 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
                         else "od zysku przy rozliczeniu")
                 }
                 TvKv("Wypłata dla właściciela", p.optString("dividend_label"))
-                TvKv("Płace / klienci", "×${p.optString("wage_mult")} / ×${p.optString("demand_mult")}")
+                TvKv("Płace / klienci", "×${mult(p.optString("wage_mult"))} / ×${mult(p.optString("demand_mult"))}")
                 TvKv("Maks. pracowników", p.optInt("max_employees").toString())
                 TvKv("Podatek", p.optString("tax_label"))
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Tv.Line)

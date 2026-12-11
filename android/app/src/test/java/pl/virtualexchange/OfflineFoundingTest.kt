@@ -106,6 +106,8 @@ class OfflineFoundingTest {
         c = post(m, "companies/$id/premises", JSONObject().put("premises", "biuro"))
         assertEquals(40, c.getInt("max_employees"))
         assertTrue(err { post(m, "companies/$id/tax_form", JSONObject().put("tax_form", "cit")) }.contains("opodatkowania"))
+        // Przekształcenie w spółkę wymaga kapitału zakładowego kraju (Polska: 5000 + opłata 1200).
+        assertTrue(err { post(m, "companies/$id/convert", JSONObject()) }.contains("6200"))
         // Boty zakładające firmy offline przechodzą te same formalności i pilnują CRBR.
         m.devAdvance(168.0)
         val rows = m.snapshot().getJSONObject("privateBusinesses")

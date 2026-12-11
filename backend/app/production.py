@@ -735,11 +735,15 @@ def company_action(key: str, account_id: int, op: str, body: dict) -> dict:
             _withdraw(db, st, body)
         elif op == "convert":
             if st.get("legal_form") != "jdg" or st.get("stage") != "OPERATING":
-                raise HTTPException(400, "Przekształcić można tylko działającą JDG")
-            _spend(st, CONVERSION_FEE, "przekształcenie")
-            _pay_households(db, CONVERSION_FEE)
+                raise HTTPException(400, "Przekształcić można tylko działającą działalność jednoosobową")
             if founding.has_tax_debt(st):
                 raise HTTPException(400, "Najpierw spłać zaległy podatek")
+            minimum, label = founding.conversion_capital(st)
+            if _dec(st, "cash") < minimum + CONVERSION_FEE:
+                raise HTTPException(400, f"Przekształcenie w {label} wymaga co najmniej {minimum + CONVERSION_FEE} USD w kasie "
+                                         f"(kapitał zakładowy {minimum} USD i opłata {CONVERSION_FEE} USD)")
+            _spend(st, CONVERSION_FEE, "przekształcenie")
+            _pay_households(db, CONVERSION_FEE)
             st["stage"], st["registration_hours"] = "CONVERTING", CONVERSION_HOURS
         elif op == "ipo":
             if not _eligible(st):

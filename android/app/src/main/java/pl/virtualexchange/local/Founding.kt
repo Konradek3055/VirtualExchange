@@ -570,6 +570,12 @@ object Founding {
         throw Error("Nieznana operacja")
     }
 
+    /** Kapitał zakładowy spółki w kraju firmy – tyle musi zostać w kasie po przekształceniu (np. GmbH 10 000 USD). */
+    fun conversionCapital(st: JSONObject): Pair<BigDecimal, String> {
+        val f = forms(country(st)).getJSONObject("sp_zoo")
+        return d(f.getString("min_capital")) to f.getString("label")
+    }
+
     fun onConverted(st: JSONObject) {
         val c = country(st)
         st.put("tax_form", forms(c).getJSONObject("sp_zoo").getString("tax"))

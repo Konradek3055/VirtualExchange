@@ -567,6 +567,12 @@ def act(st: dict, op: str, body: dict) -> D:
     raise FoundingError("Nieznana operacja")
 
 
+def conversion_capital(st: dict) -> tuple[D, str]:
+    """Kapitał zakładowy spółki w kraju firmy – tyle musi zostać w kasie po przekształceniu (np. GmbH 10 000 USD)."""
+    f = country(st)["forms"]["sp_zoo"]
+    return D(f["min_capital"]), f["label"]
+
+
 def on_converted(st: dict) -> None:
     """Po przekształceniu w spółkę: podatek spółki, bez składek właściciela, obowiązek zgłoszenia beneficjenta (jeśli kraj go ma)."""
     c = country(st)
