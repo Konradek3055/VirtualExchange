@@ -635,7 +635,7 @@ private fun shopItems(
     // Najlepszy dzienny przychód na jednostkę mocy dla algorytmu (po bieżącej cenie i trudności sieci).
     val bestPerAlgo = coins.groupBy { it.optString("algo") }.mapValues { (_, list) -> list.maxOf { it.optDouble("usd_per_unit_day") } }
     val bestCoin = coins.groupBy { it.optString("algo") }.mapValues { (_, list) -> list.maxBy { it.optDouble("usd_per_unit_day") }.optString("symbol") }
-    val nextDelivery = v.optJSONObject("shop_info")?.optDouble("next_delivery_hours")
+    val nextDelivery = v.optJSONObject("shop_info")?.takeIf { it.has("next_delivery_hours") }?.optDouble("next_delivery_hours")
     val hasPro = shop.any { it.optString("segment") == "pro" }
     item {
         var more by remember { mutableStateOf(false) }
