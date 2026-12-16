@@ -215,7 +215,7 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
                 }
                 Overlay.DEV -> Column {
                     TvBackHeader("Panel diagnostyczny", onBack = { overlay = Overlay.SETTINGS })
-                    DevScreen(store) { overlay = Overlay.ARCADE }
+                    DevScreen(store, onArcade = { overlay = Overlay.ARCADE }, onAdmin = { overlay = Overlay.ADMIN })
                 }
                 Overlay.ARCADE -> GpuArcade(listOf("NX 4090", "NX 3070"), 197.0, 460.0) { overlay = Overlay.DEV }
                 Overlay.ECONOMY -> Column {

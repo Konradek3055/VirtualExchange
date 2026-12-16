@@ -561,7 +561,9 @@ object Api {
                 return@withContext response
             }
             val b = Request.Builder().url(baseUrl + path)
-            if (auth) b.header("X-API-Key", apiKey)
+            // Sesja administratora z panelu diagnostycznego dotyczy tylko zapytań admin/… – reszta idzie kluczem gracza.
+            val staffKey = adminKey
+            if (auth) b.header("X-API-Key", if (staffKey != null && path.startsWith("admin/")) staffKey else apiKey)
             when (method) {
                 "GET" -> b.get()
                 "DELETE" -> b.delete()
@@ -592,6 +594,33 @@ object Api {
     suspend fun delete(path: String) = JSONObject(call("DELETE", path, null, true))
 
     /** Logowanie nazwą i hasłem: zapisuje klucz API konta na telefonie. */
+    /**
+     * Ukryta sesja administratora (Panel diagnostyczny → Panel administratora): logowanie zwykłym hasłem konta
+     * właściciela albo admina. Klucz jest tylko w pamięci – znika po zamknięciu aplikacji – i idzie wyłącznie do
+     * zapytań admin/…, więc konto gracza na tym telefonie zostaje zalogowane jak było. Uprawnienia i tak sprawdza serwer.
+     */
+    @Volatile var adminKey: String? = null
+        private set
+    @Volatile var adminRole: String = ""
+        private set
+
+    suspend fun adminLogin(username: String, password: String): String {
+        if (offline) throw IllegalStateException("Panel administratora działa tylko z serwerem online")
+        val r = post("auth/login", JSONObject().put("username", username.trim()).put("password", password), auth = false)
+        val role = r.optString("role")
+        if (role !in setOf("owner", "admin")) throw IllegalStateException("To konto nie ma uprawnień administratora")
+        if (r.optBoolean("must_change_password")) throw IllegalStateException("Najpierw ustaw nowe hasło tego konta")
+        adminKey = r.optString("api_key").ifBlank { throw IllegalStateException("Serwer nie zwrócił klucza") }
+        adminRole = role
+        return role
+    }
+
+    /** Koniec ukrytej sesji administratora (bez unieważniania klucza – konto może być zalogowane gdzie indziej). */
+    fun adminLogout() {
+        adminKey = null
+        adminRole = ""
+    }
+
     suspend fun login(username: String, password: String, ownerCode: String = ""): JSONObject {
         val r = post("auth/login", JSONObject().put("username", username.trim()).put("password", password)
             .put("owner_code", ownerCode.trim()), auth = false)

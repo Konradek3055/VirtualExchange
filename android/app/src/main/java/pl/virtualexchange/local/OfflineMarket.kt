@@ -3162,6 +3162,7 @@ class OfflineMarket(
                 })
                 .put("unit_watts", unit?.watts ?: if (rigUnit != null && rigUnit.hash > 0) hw.watts * MiningCatalog.modeWatts(rigUnit.device.mode) else 0.0)
                 .put("unit_hash", if (hw.kind == "gpu") gpuHash else (unit?.hash ?: 0.0) * throttle)
+                .put("cores", hw.cores).also { o -> if (hw.kind == "cpu") o.put("role", d.cpuRole()) }
                 .put("algo", rigUnit?.algo ?: unit?.algo ?: "")
                 .put("resale", resaleValue(d).toDouble()).put("repair_cost", repairCost(d).toDouble()))
         }

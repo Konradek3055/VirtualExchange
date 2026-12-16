@@ -58,6 +58,8 @@ const val APP_VERSION = "1.0"
 
 private val LOCAL_CHANGELOG = listOf(
     "1.0" to listOf(
+        "Serwery CPU w kopalni: farma obliczeń (zlecenia firm z terminem) albo hosting (abonamenty)",
+        "Procesory i pamięć RAM w gospodarce; hurtownia sprzętu zależy od produkcji Lithovy, Formosy, Nerovii, Coretexu i Memory",
         "Status serwera online na ekranie głównym (włączony, wyłączony, przerwa techniczna) i ogłoszenia właściciela",
         "Informacja o nowej wersji z przyciskiem „Pobierz” (wydania na github.com/Konradek3055/vxgra)",
         "Zakładanie firmy: kraje na zwartej liście z wyszukiwaniem i regionami",

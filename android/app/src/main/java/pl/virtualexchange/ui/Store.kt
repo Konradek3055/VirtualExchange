@@ -47,8 +47,8 @@ class Store {
     var latestVersion by mutableStateOf("")
     /** Nowsza wersja aplikacji z GitHuba (vxgra) albo null. */
     var update by mutableStateOf<pl.virtualexchange.data.AppRelease?>(null)
-    val isAdmin get() = (role == "owner" || role == "admin") && !Api.offline
-    val isOwner get() = role == "owner" && !Api.offline
+    val isAdmin get() = (role == "owner" || role == "admin" || Api.adminKey != null) && !Api.offline
+    val isOwner get() = (role == "owner" || Api.adminRole == "owner") && !Api.offline
     var candles by mutableStateOf(listOf<Candle>())
     private var selectedState by mutableStateOf("BTC")
     /** Wybrany instrument. Zmiana od razu czyści arkusz, transakcje i świece poprzedniego, zanim przyjdą nowe. */

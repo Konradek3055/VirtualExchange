@@ -230,7 +230,7 @@ fun AdminScreen(store: Store) {
  * panel nie nadaje żadnych uprawnień ani nie daje dostępu do funkcji serwera.
  */
 @Composable
-fun DevScreen(store: Store, onArcade: () -> Unit) {
+fun DevScreen(store: Store, onArcade: () -> Unit, onAdmin: () -> Unit = {}) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf("") }
@@ -262,6 +262,39 @@ fun DevScreen(store: Store, onArcade: () -> Unit) {
                 color = Tv.Light, fontSize = 13.sp)
         } else {
             Text("Tryb online: pieniądze i czas zmienia zespół serwera w panelu administratora.", color = Tv.Light, fontSize = 13.sp)
+        }
+        if (!Api.offline) {
+            // Ukryte wejście do panelu administratora: tylko z trybu diagnostycznego i tylko po haśle konta admina.
+            SectionTitle("Panel administratora")
+            var adminUser by remember { mutableStateOf("") }
+            var adminPass by remember { mutableStateOf("") }
+            var signedIn by remember { mutableStateOf(Api.adminKey != null) }
+            if (signedIn || store.isAdmin) {
+                Text(if (Api.adminKey != null) "Zalogowano jako ${if (Api.adminRole == "owner") "właściciel" else "administrator"} (sesja do zamknięcia aplikacji)."
+                    else "Twoje konto ma uprawnienia administratora.", color = Tv.Light, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallButton("Otwórz panel", onClick = onAdmin)
+                    if (Api.adminKey != null) SmallButton("Wyloguj admina") { Api.adminLogout(); signedIn = false; message = "Sesja administratora zakończona" }
+                }
+            } else {
+                Text("Zaloguj się kontem właściciela albo admina. Konto gracza na tym telefonie zostaje zalogowane; " +
+                    "klucz admina nie jest zapisywany na telefonie.", color = Tv.Muted, fontSize = 12.sp)
+                TvInput("Nazwa konta", adminUser, { adminUser = it })
+                TvInput("Hasło", adminPass, { adminPass = it }, secret = true)
+                SmallButton("Zaloguj do panelu") {
+                    scope.launch {
+                        message = "Loguję…"
+                        try {
+                            Api.adminLogin(adminUser, adminPass)
+                            adminPass = ""; signedIn = true; message = ""
+                            onAdmin()
+                        } catch (e: Exception) {
+                            adminPass = ""
+                            message = e.message ?: "Nie udało się zalogować"
+                        }
+                    }
+                }
+            }
         }
         SectionTitle("Interfejs")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

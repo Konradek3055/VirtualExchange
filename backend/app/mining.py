@@ -1034,7 +1034,7 @@ def _view(db, account_id: int, farm: dict, nets: dict, now_min: float) -> dict:
         devices.append(dict(d, kind=hw["kind"], name=hw["name"], watts=hw["watts"], hash=hw["hash"], psu=hw.get("psu", 0.0),
                             segment=hw.get("segment", "consumer"), vram=hw.get("vram", 0), tflops=hw.get("tflops", 0.0),
                             bw=hw.get("bw", 0.0), fp8=bool(hw.get("fp8")), sxm=bool(hw.get("sxm")),
-                            slots=hw.get("slots", 0), status=status,
+                            slots=hw.get("slots", 0), status=status, cores=hw.get("cores", 0),
                             unit_watts=unit["watts"] if unit else (hw["watts"] * MODE_WATTS[rig_unit["device"].get("mode", "std")]
                                                                    if rig_unit and (rig_unit["hash"] > 0 or rig_unit.get("ai")) else 0.0),
                             unit_hash=gpu_hash if hw["kind"] == "gpu" else (0.0 if stopped else (unit["hash"] if unit else 0.0) * thr),
