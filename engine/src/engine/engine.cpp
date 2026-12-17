@@ -23,23 +23,7 @@ class Behaviour:
         pass
 
 
-class Vec3:
-    def __init__(self, x=0, y=0, z=0):
-        self.x = x
-        self.y = y
-        self.z = z
-    def __add__(self, o): return Vec3(self.x + o.x, self.y + o.y, self.z + o.z)
-    def __sub__(self, o): return Vec3(self.x - o.x, self.y - o.y, self.z - o.z)
-    def __mul__(self, k): return Vec3(self.x * k, self.y * k, self.z * k)
-    def __neg__(self): return Vec3(-self.x, -self.y, -self.z)
-    def length(self): return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z)
-    def normalized(self):
-        l = self.length()
-        return Vec3(self.x / l, self.y / l, self.z / l) if l > 0 else Vec3()
-    def dot(self, o): return self.x * o.x + self.y * o.y + self.z * o.z
-    def cross(self, o): return Vec3(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
-    def __str__(self): return f"Vec3({self.x:.2f}, {self.y:.2f}, {self.z:.2f})"
-
+# Vec3 jest natywny (rdzeń języka VX, C++)
 
 _timers = []
 _tweens = []

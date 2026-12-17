@@ -65,6 +65,11 @@ Co dało zysk (każda zmiana mierzona osobno, przy każdej testy + ASan/UBSan):
 - własna tablica internowania napisów, f-napisy bez napisów pośrednich, metody specjalnych operatorów bez tworzenia obiektu metody,
 - limit pracy sprawdzany co 64 instrukcje (licznik w rejestrze) zamiast przy każdej instrukcji.
 
+Natywny `Vec3` (w rdzeniu języka, C++): test „100 000 kroków `p = p + v * 0.016`” – klasa Vec3 napisana w VX ok. 52 ms,
+natywny Vec3 **ok. 7 ms**, CPython (klasa z `__slots__`) ok. 40 ms. Vec3 ma pola `x, y, z`, działania `+ - * /`, `-v`, `==`,
+indeks `v[0]`, rozpakowanie `x, y, z = v` oraz `length()`, `length_sq()`, `normalized()`, `dot()`, `cross()`, `distance()`,
+`lerp()`, `copy()`, `tuple()`; `lerp(a, b, t)` działa też dla wektorów. Zgodny z dawną klasą Vec3 (te same nazwy i wypisywanie).
+
 Sprawdzone i odrzucone: własny alokator dla tablic list/słowników (zysk niestały, pogarszał inne testy), zmiana `VT` na
 `uint32_t` (brak zysku). VX jest szybszy od CPythona w pętlach, wywołaniach i listach; wolniejszy przy masowym tworzeniu
 drobnych obiektów i napisów – następny krok to natywne `Vec3` i mniejsza reprezentacja wartości.
@@ -85,7 +90,8 @@ drobnych obiektów i napisów – następny krok to natywne `Vec3` i mniejsza re
 
 | Priorytet | Co | Po co |
 |---|---|---|
-| Wysoki | Natywne typy `Vec2`/`Vec3`/`Color`/`Transform` w C++ | Matematyka gier bez alokacji, operatory, `length()`, `normalized()`, `dot()`, `cross()`, `lerp()` |
+| Wysoki | Natywne `Vec2`/`Color`/`Transform` (Vec3 już jest) | Matematyka 2D i kolory bez wywołań metod VX |
+| Średni | Mniejsza reprezentacja wartości (8 zamiast 16 bajtów, „NaN-boxing”) | Szybsze tworzenie drobnych obiektów; duża zmiana – tylko z pełnymi testami i pomiarem |
 | Wysoki | Zapis danych gry: `save(klucz, wartość)`, `load(klucz, domyślna)` | Postęp, ustawienia – bezpiecznie, tylko w folderze danych gry, limit rozmiaru |
 | Wysoki | Moduły projektu: `import gracz` z innego pliku `.vx` w projekcie | Duże gry podzielone na pliki |
 | Wysoki | Ślad stosu w błędach (funkcja + linia dla każdej ramki) | Szybsze szukanie błędów, lepsze poprawki od AI |

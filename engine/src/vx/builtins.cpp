@@ -283,6 +283,25 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         }
         if (m == "copy") return newList(*this, v, l->tuple);
     }
+    if (recv.isObj() && recv.o->type == OT::Vec) {
+        auto* w = (ObjVec*)recv.o;
+        auto other = [&](int i) -> ObjVec* {
+            if (i >= argc || !a[i].isObj() || a[i].o->type != OT::Vec) fail("TypeError", "Vec3." + m + "(): oczekiwano Vec3");
+            return (ObjVec*)a[i].o;
+        };
+        auto len = [](double x, double y, double z) { return std::sqrt(x * x + y * y + z * z); };
+        if (m == "length") return Value::num(len(w->x, w->y, w->z));
+        if (m == "length_sq") return Value::num(w->x * w->x + w->y * w->y + w->z * w->z);
+        if (m == "normalized") { double l = len(w->x, w->y, w->z); return l > 0 ? vec(w->x / l, w->y / l, w->z / l) : vec(0, 0, 0); }
+        if (m == "dot") { auto* o = other(0); return Value::num(w->x * o->x + w->y * o->y + w->z * o->z); }
+        if (m == "cross") { auto* o = other(0); return vec(w->y * o->z - w->z * o->y, w->z * o->x - w->x * o->z, w->x * o->y - w->y * o->x); }
+        if (m == "distance") { auto* o = other(0); return Value::num(len(w->x - o->x, w->y - o->y, w->z - o->z)); }
+        if (m == "lerp") { auto* o = other(0); double t = numArg(argc > 1 ? a[1] : Value::nil(), "lerp"); return vec(w->x + (o->x - w->x) * t, w->y + (o->y - w->y) * t, w->z + (o->z - w->z) * t); }
+        if (m == "copy") return vec(w->x, w->y, w->z);
+        if (m == "tuple") { ObjList* l = list(); l->tuple = true; l->v = {Value::num(w->x), Value::num(w->y), Value::num(w->z)}; return Value::obj(l); }
+        found = false;
+        return Value::nil();
+    }
     if (recv.isObj() && recv.o->type == OT::Dict && ((ObjDict*)recv.o)->isSet) {
         auto* d = (ObjDict*)recv.o;
         auto other = [&](int i) {
@@ -495,6 +514,7 @@ void VM::builtins() {
                 if (n == "list" && v.isObj() && v.o->type == OT::List && !((ObjList*)v.o)->tuple) return Value::boolean(true);
                 if (n == "tuple" && v.isObj() && v.o->type == OT::List && ((ObjList*)v.o)->tuple) return Value::boolean(true);
                 if (n == "dict" && v.isObj() && v.o->type == OT::Dict && !((ObjDict*)v.o)->isSet) return Value::boolean(true);
+                if (n == "Vec3" && v.isObj() && v.o->type == OT::Vec) return Value::boolean(true);
                 if (n == "set" && v.isObj() && v.o->type == OT::Dict && ((ObjDict*)v.o)->isSet) return Value::boolean(true);
                 if (n == "bool" && v.isBool()) return Value::boolean(true);
             }
@@ -545,6 +565,10 @@ void VM::builtins() {
         return Value::num(std::max(lo, std::min(hi, x)));
     });
     def("lerp", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (a[0].isObj() && a[0].o->type == OT::Vec && a[1].isObj() && a[1].o->type == OT::Vec) {
+            auto *p = (ObjVec*)a[0].o, *q = (ObjVec*)a[1].o; double t = vm.numArg(a[2], "lerp");
+            return vm.vec(p->x + (q->x - p->x) * t, p->y + (q->y - p->y) * t, p->z + (q->z - p->z) * t);
+        }
         double x = vm.numArg(a[0], "lerp"), y = vm.numArg(a[1], "lerp"), t = vm.numArg(a[2], "lerp");
         return Value::num(x + (y - x) * t);
     });
@@ -611,6 +635,25 @@ void VM::builtins() {
     ObjDict* tm = module("time");
     tm->set(strv("time"), Value::obj(alloc<ObjNative>("time", [](VM& vm, int, Value*, const KwArgs*) { Value v = vm.global("__time"); return v.isNum() ? v : Value::num(0); })));
     tm->set(strv("perf_counter"), *tm->find(strv("time")));
+
+    // ---- Vec3: natywny wektor (Vec3(), Vec3(x, y, z), Vec3((x, y, z)), Vec3(inny))
+    def("Vec3", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        double c[3] = {0, 0, 0};
+        if (argc == 1 && a[0].isObj() && a[0].o->type == OT::Vec) { auto* w = (ObjVec*)a[0].o; return vm.vec(w->x, w->y, w->z); }
+        if (argc == 1 && a[0].isObj() && a[0].o->type == OT::List) {
+            auto& l = ((ObjList*)a[0].o)->v;
+            if (l.size() != 3) vm.fail("ValueError", "Vec3((x, y, z)): potrzebne 3 liczby");
+            for (int i = 0; i < 3; i++) c[i] = vm.numArg(l[i], "Vec3");
+        } else {
+            if (argc > 3) vm.fail("TypeError", "Vec3(x, y, z): za dużo argumentów");
+            for (int i = 0; i < argc; i++) c[i] = vm.numArg(a[i], "Vec3");
+        }
+        if (kw) for (auto& [k, v] : *kw) {
+            if (k->s == "x") c[0] = vm.numArg(v, "Vec3"); else if (k->s == "y") c[1] = vm.numArg(v, "Vec3"); else if (k->s == "z") c[2] = vm.numArg(v, "Vec3");
+            else vm.fail("TypeError", "Vec3() nie ma parametru '" + k->s + "'");
+        }
+        return vm.vec(c[0], c[1], c[2]);
+    });
 
     // ---- część języka napisana w VX: klasy błędów i zdarzenia
     run(LANG_PRELUDE, "vx");

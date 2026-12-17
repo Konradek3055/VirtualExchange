@@ -54,6 +54,7 @@ static std::vector<Case> cases = {
     {"lista_w_sobie", "a = [1]\na.append(a)\nprint(len(str(a)) > 10, a[1][1][0])", "True 1\n"},
     {"iteratory", "class Self:\n    def __init__(s, n): s.n = n\n    def __iter__(s): return s\n    def __next__(s):\n        if s.n <= 0: raise StopIteration\n        s.n -= 1\n        return s.n\nclass Inna:\n    def __iter__(s): return [7, 8]\nclass Pusty:\n    def __iter__(s): return s\n    def __next__(s): raise StopIteration\nprint(list(Self(3)), [x for x in Inna()], list(Pusty()), sum(Self(4)))", "[2, 1, 0] [7, 8] [] 6\n"},
     {"iterator_blad", "class Zly:\n    def __iter__(s): return s\n    def __next__(s): raise ValueError('zepsuty')\ntry:\n    for x in Zly(): pass\nexcept ValueError as e:\n    print('złapany', e)", "złapany zepsuty\n"},
+    {"vec3", "a = Vec3(1, 2, 3)\nb = Vec3((4, 5, 6))\nc = a + b * 2 - Vec3(z=1)\nc.x += 1\nx, y, z = c\nprint(c, a.dot(b), a.cross(b), Vec3(3, 4, 0).length(), (-a).normalized().z < 0, a == Vec3(1, 2, 3), isinstance(a, Vec3), y, c[2], lerp(a, b, 0.5), 2 * a, a / 2)", "Vec3(10.00, 12.00, 14.00) 32 Vec3(-3.00, 6.00, -3.00) 5 True True True 12 14 Vec3(2.50, 3.50, 4.50) Vec3(2.00, 4.00, 6.00) Vec3(0.50, 1.00, 1.50)\n"},
     {"del", "a=[1,2,3]\ndel a[0]\nd={'k':1}\ndel d['k']\nprint(a,d)", "[2, 3] {}\n"},
 };
 
@@ -101,6 +102,8 @@ int main() {
     expectError("zagniezdzenie_danych", "a = []\nfor i in range(100000): a = [a]\nb = []\nfor i in range(100000): b = [b]\nprint(a == b)", "Za głębokie zagnieżdżenie");
     expectError("glebokie_krotki", "t = ()\nu = ()\nfor i in range(100000):\n    t = (t,)\n    u = (u,)\nd = {t: 1}\nprint(d[u])", "Za głębokie");
     expectError("limit_except_zagniezdzony", "def f():\n    try:\n        try:\n            while True: pass\n        finally:\n            pass\n    except:\n        return 'złapane'\nwhile True:\n    try:\n        f()\n    except Error:\n        pass", "nieskończona pętla");
+    expectError("vec3_zle", "v = Vec3(1, 2, 3)\nv.w = 1", "tylko pola x, y, z");
+    expectError("vec3_dzielenie", "print(Vec3(1, 1, 1) / 0)", "przez zero");
     expectError("iter_bez_next", "class A:\n    def __iter__(s): return s\nfor x in A(): pass", "bez __next__");
     expectError("nieobsluzony", "class Brak(Error): pass\nraise Brak('nie ma')", "Brak: nie ma");
     expectError("zly_kwarg", "def f(a): pass\nf(1, b=2)", "nie ma parametru 'b'");

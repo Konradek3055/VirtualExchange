@@ -271,6 +271,7 @@ void VM::markObj(Obj* root) {
             case OT::Bound: pv(((ObjBound*)o)->self); pv(((ObjBound*)o)->method); break;
             case OT::Range: break;
             case OT::Iter: pv(((ObjIter*)o)->src); break;
+            case OT::Vec: break;
         }
     }
 }
@@ -329,6 +330,7 @@ const char* VM::typeName(Value v) {
                 case OT::Class: return "klasa";
                 case OT::Inst: return ((ObjInst*)v.o)->cls->name->s.c_str();
                 case OT::Range: return "range";
+                case OT::Vec: return "Vec3";
                 default: return "obiekt";
             }
     }
@@ -419,6 +421,12 @@ std::string VM::toStr(Value v, bool repr) {
             return "<" + in->cls->name->s + ">";
         }
         case OT::Range: { auto* r = (ObjRange*)v.o; return "range(" + fmtNum(r->start) + ", " + fmtNum(r->stop) + ")"; }
+        case OT::Vec: {
+            auto* w = (ObjVec*)v.o;
+            char b[128];
+            snprintf(b, sizeof b, "Vec3(%.2f, %.2f, %.2f)", w->x, w->y, w->z);
+            return b;
+        }
         default: return "<obiekt>";
     }
 }
@@ -445,6 +453,7 @@ bool VM::equal(Value a, Value b) {
         for (size_t i = 0; i < x->keys.size(); i++) { Value* o = y->find(x->keys[i]); if (!o || !equal(*o, x->vals[i])) return false; }
         return true;
     }
+    if (a.o->type == OT::Vec && b.o->type == OT::Vec) { auto* x = (ObjVec*)a.o; auto* y = (ObjVec*)b.o; return x->x == y->x && x->y == y->y && x->z == y->z; }
     if (a.o->type == OT::Inst) { bool done = false; Value r = instanceOp(a, "__eq__", b, done); if (done) return truthy(r); }
     return false;
 }
@@ -534,6 +543,7 @@ Value VM::getIndex(Value obj, Value idx) {
             return Value::num(r->start + k * r->step);
         }
         case OT::Inst: { bool done = false; Value r = instanceOp(obj, "__getitem__", idx, done); if (done) return r; break; }
+        case OT::Vec: { auto* w = (ObjVec*)obj.o; int64_t k = normIndex(*this, intArg(idx, "indeks"), 3); return Value::num(k == 0 ? w->x : k == 1 ? w->y : w->z); }
         default: break;
     }
     fail("TypeError", std::string("Nie można indeksować typu ") + typeName(obj));
@@ -587,6 +597,15 @@ Value VM::getAttr(Value obj, ObjStr* name) {
                 if (v) return *v;
                 break;
             }
+            case OT::Vec: {
+                auto* w = (ObjVec*)obj.o;
+                if (name->s.size() == 1) {
+                    if (name->s[0] == 'x') return Value::num(w->x);
+                    if (name->s[0] == 'y') return Value::num(w->y);
+                    if (name->s[0] == 'z') return Value::num(w->z);
+                }
+                break;
+            }
             default: break;
         }
     }
@@ -608,6 +627,14 @@ void VM::setAttr(Value obj, ObjStr* name, Value v) {
         if (obj.o->type == OT::Inst) { ((ObjInst*)obj.o)->fields[name] = v; return; }
         if (obj.o->type == OT::Dict) { ((ObjDict*)obj.o)->set(Value::obj(name), v); return; }
         if (obj.o->type == OT::Class) { ((ObjClass*)obj.o)->methods[name] = v; return; }
+        if (obj.o->type == OT::Vec) {
+            auto* w = (ObjVec*)obj.o;
+            double d = numArg(v, "Vec3");
+            if (name->s == "x") { w->x = d; return; }
+            if (name->s == "y") { w->y = d; return; }
+            if (name->s == "z") { w->z = d; return; }
+            fail("AttributeError", "Vec3 ma tylko pola x, y, z");
+        }
     }
     error(std::string("Nie można ustawić atrybutu na typie ") + typeName(obj));
 }
@@ -617,6 +644,15 @@ Value VM::iterate(Value src) {
         switch (src.o->type) {
             case OT::Iter: return src;
             case OT::List: case OT::Str: case OT::Dict: case OT::Range: return Value::obj(alloc<ObjIter>(src));
+            case OT::Vec: {     // x, y, z = wektor
+                auto* w = (ObjVec*)src.o;
+                ObjList* l = list(); l->tuple = true;
+                l->v = {Value::num(w->x), Value::num(w->y), Value::num(w->z)};
+                roots.push_back(Value::obj(l));
+                Value it = Value::obj(alloc<ObjIter>(Value::obj(l)));
+                roots.pop_back();
+                return it;
+            }
             case OT::Inst: {
                 // protokół iteratora: __iter__() zwraca kolekcję albo obiekt z __next__ (StopIteration kończy)
                 Value cur = src;
@@ -749,6 +785,24 @@ Value VM::binary(int op, Value a, Value b) {
                 return Value::num((double)r);
             }
             case B_MATMUL: break;
+        }
+    }
+    // Vec3: + - z wektorem, * / z liczbą, * z wektorem (po składowych)
+    if ((a.isObj() && a.o->type == OT::Vec) || (b.isObj() && b.o->type == OT::Vec)) {
+        auto V = [](Value v) { return (ObjVec*)v.o; };
+        bool av = a.isObj() && a.o->type == OT::Vec, bv = b.isObj() && b.o->type == OT::Vec;
+        if (av && bv) {
+            auto *p = V(a), *q = V(b);
+            if (op == B_ADD) return vec(p->x + q->x, p->y + q->y, p->z + q->z);
+            if (op == B_SUB) return vec(p->x - q->x, p->y - q->y, p->z - q->z);
+            if (op == B_MUL) return vec(p->x * q->x, p->y * q->y, p->z * q->z);
+        } else if (av && b.isNum()) {
+            auto* p = V(a); double k = b.n;
+            if (op == B_MUL) return vec(p->x * k, p->y * k, p->z * k);
+            if (op == B_DIV) { if (k == 0) fail("ZeroDivisionError", "Dzielenie wektora przez zero"); return vec(p->x / k, p->y / k, p->z / k); }
+        } else if (bv && a.isNum() && op == B_MUL) {
+            auto* q = V(b); double k = a.n;
+            return vec(q->x * k, q->y * k, q->z * k);
         }
     }
     // zbiory: | & - ^
@@ -1220,6 +1274,12 @@ void VM::execute(size_t stopDepth) {
                             auto& fl = ((ObjInst*)o.o)->fields;
                             auto it = fl.find(name);
                             if (it != fl.end()) { push(it->second); break; }
+                        } else if (o.isObj() && o.o->type == OT::Vec && name->s.size() == 1) {
+                            auto* w = (ObjVec*)o.o;
+                            char c = name->s[0];
+                            if (c == 'x') { push(Value::num(w->x)); break; }
+                            if (c == 'y') { push(Value::num(w->y)); break; }
+                            if (c == 'z') { push(Value::num(w->z)); break; }
                         }
                         SAVE();
                         push(getAttr(o, name));
@@ -1275,6 +1335,7 @@ void VM::execute(size_t stopDepth) {
                         Value a = pop();
                         if (a.isNum()) { push(Value::num(-a.n)); break; }
                         SAVE();
+                        if (a.isObj() && a.o->type == OT::Vec) { auto* w = (ObjVec*)a.o; push(vec(-w->x, -w->y, -w->z)); break; }
                         bool done = false;
                         Value r = instanceOp(a, "__neg__", Value::nil(), done);
                         if (!done) error(std::string("Minus nie działa dla typu ") + typeName(a));

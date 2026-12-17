@@ -48,7 +48,7 @@ struct Value {
     bool isObj() const { return t == VT::Obj; }
 };
 
-enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter };
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec };
 
 struct Obj {
     OT type;
@@ -235,6 +235,12 @@ struct ObjRange : Obj {
     int64_t size() const;
 };
 
+/** Natywny wektor 3D (Vec3) – liczby w obiekcie, działania w C++ bez wywołań metod VX. */
+struct ObjVec : Obj {
+    double x, y, z;
+    ObjVec(double a, double b, double c) : Obj(OT::Vec), x(a), y(b), z(c) {}
+};
+
 struct ObjIter : Obj {
     Value src;
     int64_t i = 0;
@@ -299,6 +305,7 @@ struct VM {
     Value strv(std::string_view s) { return Value::obj(str(s)); }
     ObjList* list();
     ObjDict* dict();
+    Value vec(double x, double y, double z) { return Value::obj(alloc<ObjVec>(x, y, z)); }
     template <class T, class... A> T* alloc(A&&... a);
     void mark(Value v);
     void markObj(Obj* o);
