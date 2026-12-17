@@ -872,7 +872,7 @@ Value VM::binary(int op, Value a, Value b) {
 
 // ---------------------------------------------------------------------- formatowanie f-stringów
 
-static std::string formatSpec(VM& vm, Value v, const std::string& spec) {
+std::string formatSpec(VM& vm, Value v, const std::string& spec) {
     // [[fill]align][sign][width][,][.precision][type]
     size_t i = 0;
     char fill = ' ', align = 0;

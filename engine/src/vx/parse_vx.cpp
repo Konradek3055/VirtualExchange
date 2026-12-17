@@ -85,7 +85,9 @@ private:
         if (src.compare(i, 2, "0x") == 0 || src.compare(i, 2, "0X") == 0) {
             i += 2;
             while (i < src.size() && std::isxdigit((unsigned char)src[i])) i++;
-            out.push_back({TT::Num, src.substr(st, i - st), line, (double)std::stoll(src.substr(st + 2, i - st - 2), nullptr, 16)});
+            std::string hex = src.substr(st + 2, i - st - 2);
+            if (hex.empty() || hex.size() > 13) throw VxError("Invalid hex literal (1–13 hex digits)", line);
+            out.push_back({TT::Num, src.substr(st, i - st), line, (double)std::stoll(hex, nullptr, 16)});
             return;
         }
         if (src[i] == '0' && i + 1 < src.size() && (src[i + 1] == 'b' || src[i + 1] == 'B')) {     // 0b1010 – flagi bitowe
@@ -175,7 +177,7 @@ private:
 
 static const std::set<std::string> KEYWORDS = {
     "def", "class", "if", "elif", "else", "while", "for", "in", "return", "break", "continue", "pass", "and", "or", "not",
-    "is", "None", "True", "False", "global", "nonlocal", "import", "from", "as", "lambda", "del", "try", "except",
+    "is", "None", "True", "False", "assert", "global", "nonlocal", "import", "from", "as", "lambda", "del", "try", "except",
     "finally", "raise"};
 
 class Parser {
@@ -375,6 +377,13 @@ private:
                 return s;
             }
             if (t.s == "del") { p++; auto s = std::make_unique<Stmt>(SK::Del, t.line); s->e = expr(); return s; }
+            if (t.s == "assert") {     // assert cond[, message] → AssertionError
+                p++;
+                auto s = std::make_unique<Stmt>(SK::Assert, t.line);
+                s->e = expr();
+                if (accept(",")) s->v = expr();
+                return s;
+            }
             if (t.s == "raise") {
                 p++;
                 auto s = std::make_unique<Stmt>(SK::Raise, t.line);

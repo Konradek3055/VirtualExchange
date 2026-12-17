@@ -15,6 +15,8 @@
 
 namespace vx {
 
+std::string formatSpec(VM& vm, Value v, const std::string& spec);
+
 // Klasy błędów (except ValueError as e: e.message) i zdarzenia gry (on / send / off).
 static const char* LANG_PRELUDE = R"VX(
 class Error:
@@ -231,12 +233,23 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                     size_t j = s.find('}', i);
                     if (j == std::string::npos) error("format(): missing }");
                     std::string inner = s.substr(i + 1, j - i - 1);
-                    std::string field = inner.substr(0, inner.find(':'));
+                    size_t colon = inner.find(':');
+                    std::string field = inner.substr(0, colon);
+                    std::string spec = colon == std::string::npos ? "" : inner.substr(colon + 1);
+                    bool asRepr = false;
+                    if (field.size() >= 2 && field[field.size() - 2] == '!') { asRepr = field.back() == 'r'; field.resize(field.size() - 2); }
                     Value v;
                     if (field.empty()) { if (k >= argc) error("format(): not enough arguments"); v = a[k++]; }
-                    else if (std::isdigit((unsigned char)field[0])) { int idx = std::stoi(field); if (idx >= argc) error("format(): bad index"); v = a[idx]; }
-                    else { v = kwarg(kw, field.c_str()); }
-                    out += toStr(v);
+                    else if (std::isdigit((unsigned char)field[0])) {
+                        int64_t idx = 0;
+                        for (char c : field) { if (!std::isdigit((unsigned char)c) || idx > 100000) error("format(): bad index"); idx = idx * 10 + (c - '0'); }
+                        if (idx >= argc) error("format(): bad index");
+                        v = a[idx];
+                    } else { v = kwarg(kw, field.c_str()); }
+                    if (asRepr) out += toStr(v, true);
+                    else if (!spec.empty()) out += formatSpec(*this, v, spec);
+                    else out += toStr(v);
+                    if (out.size() > limits.maxString) error("String is too long");
                     i = j;
                     continue;
                 }
@@ -542,25 +555,36 @@ void VM::builtins() {
     def("setattr", [](VM& vm, int, Value* a, const KwArgs*) { vm.setAttr(a[0], asStr(vm, a[1], "setattr"), a[2]); return Value::nil(); });
     def("chr", [](VM& vm, int, Value* a, const KwArgs*) {
         int64_t c = vm.intArg(a[0], "chr");
+        if (c < 0 || c > 0x10FFFF) vm.fail("ValueError", "chr() arg not in range(0x110000)");
         std::string s;
         if (c < 0x80) s += (char)c;
         else if (c < 0x800) { s += (char)(0xC0 | (c >> 6)); s += (char)(0x80 | (c & 0x3F)); }
-        else { s += (char)(0xE0 | (c >> 12)); s += (char)(0x80 | ((c >> 6) & 0x3F)); s += (char)(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { s += (char)(0xE0 | (c >> 12)); s += (char)(0x80 | ((c >> 6) & 0x3F)); s += (char)(0x80 | (c & 0x3F)); }
+        else { s += (char)(0xF0 | (c >> 18)); s += (char)(0x80 | ((c >> 12) & 0x3F)); s += (char)(0x80 | ((c >> 6) & 0x3F)); s += (char)(0x80 | (c & 0x3F)); }
         return vm.strv(s);
     });
     def("ord", [](VM& vm, int, Value* a, const KwArgs*) {
         auto& s = asStr(vm, a[0], "ord")->s;
         if (s.empty()) vm.error("ord(): empty string");
-        unsigned char c = s[0];
-        if (c < 0x80) return Value::num(c);
-        if ((c & 0xE0) == 0xC0 && s.size() > 1) return Value::num(((c & 0x1F) << 6) | (s[1] & 0x3F));
-        if (s.size() > 2) return Value::num(((c & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F));
-        return Value::num(c);
+        auto b = [&](size_t i) { return (uint32_t)(unsigned char)s[i]; };
+        uint32_t c = b(0);
+        size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+        if (len == 0 || s.size() < len) vm.fail("ValueError", "ord(): invalid UTF-8");
+        // ord() takes exactly one character
+        size_t chars = 0;
+        for (unsigned char ch : s) if ((ch & 0xC0) != 0x80) chars++;
+        if (chars != 1) vm.fail("TypeError", "ord() expected a character, but string of length " + std::to_string(chars) + " found");
+        if (len == 1) return Value::num(c);
+        if (len == 2) return Value::num(((c & 0x1F) << 6) | (b(1) & 0x3F));
+        if (len == 3) return Value::num(((c & 0x0F) << 12) | ((b(1) & 0x3F) << 6) | (b(2) & 0x3F));
+        return Value::num(((c & 0x07) << 18) | ((b(1) & 0x3F) << 12) | ((b(2) & 0x3F) << 6) | (b(3) & 0x3F));
     });
     def("divmod", [](VM& vm, int, Value* a, const KwArgs*) { return newList(vm, {vm.binary(4, a[0], a[1]), vm.binary(5, a[0], a[1])}, true); });
     def("pow", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::pow(vm.numArg(a[0], "pow"), vm.numArg(a[1], "pow"))); });
-    def("hash", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num((double)(ValueHash()(a[0]) % 2147483647)); });
-    def("id", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num(a[0].isObj() ? (double)((uintptr_t)a[0].o % 2147483647) : 0); });
+    // hash: 53 bits (exact in a VX number); equal values hash equally (1 == 1.0, same strings)
+    def("hash", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num((double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 53) - 1))); });
+    // id: unique while the object lives (address; 48-bit on all supported 64-bit platforms)
+    def("id", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num(a[0].isObj() ? (double)((uintptr_t)a[0].o & ((1ULL << 53) - 1)) : (double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 53) - 1))); });
     def("callable", [](VM&, int, Value* a, const KwArgs*) {
         return Value::boolean(a[0].isObj() && (a[0].o->type == OT::Closure || a[0].o->type == OT::Native || a[0].o->type == OT::Bound || a[0].o->type == OT::Class));
     });
@@ -605,7 +629,20 @@ void VM::builtins() {
         double s = 0; for (int i = 0; i < argc; i++) { double x = vm.numArg(a[i], "hypot"); s += x * x; } return Value::fnum(std::sqrt(s));
     })));
     math->set(strv("copysign"), Value::obj(alloc<ObjNative>("copysign", [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::copysign(vm.numArg(a[0], "copysign"), vm.numArg(a[1], "copysign"))); })));
-    math->set(strv("isclose"), Value::obj(alloc<ObjNative>("isclose", [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(std::fabs(vm.numArg(a[0], "isclose") - vm.numArg(a[1], "isclose")) < 1e-9); })));
+    // isclose(a, b, rel_tol=1e-09, abs_tol=0.0) – same rule as Python
+    math->set(strv("isclose"), Value::obj(alloc<ObjNative>("isclose", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (argc != 2) vm.fail("TypeError", "isclose() takes 2 positional arguments");
+        double x = vm.numArg(a[0], "isclose"), y = vm.numArg(a[1], "isclose"), rel = 1e-9, abs = 0.0;
+        if (kw) for (auto& [k, v] : *kw) {
+            if (k->s == "rel_tol") rel = vm.numArg(v, "isclose"); else if (k->s == "abs_tol") abs = vm.numArg(v, "isclose");
+            else vm.fail("TypeError", "isclose() got an unexpected keyword argument '" + k->s + "'");
+        }
+        if (rel < 0 || abs < 0) vm.fail("ValueError", "tolerances must be non-negative");
+        if (x == y) return Value::boolean(true);
+        if (std::isinf(x) || std::isinf(y)) return Value::boolean(false);
+        double d = std::fabs(x - y);
+        return Value::boolean(d <= std::fabs(rel * y) || d <= std::fabs(rel * x) || d <= abs);
+    })));
     math->set(strv("pi"), Value::fnum(M_PI));
     math->set(strv("tau"), Value::fnum(2 * M_PI));
     math->set(strv("e"), Value::fnum(M_E));

@@ -116,7 +116,7 @@ private:
                     for (auto& c : s->conds) collect(c.second, out, globs);
                     for (auto& n : s->names) if (!n.empty()) out.insert(n);
                     break;
-                case SK::Expr: case SK::Return: collectExpr(s->e.get(), out); break;
+                case SK::Expr: case SK::Return: case SK::Assert: collectExpr(s->e.get(), out); collectExpr(s->v.get(), out); break;
                 default: break;
             }
         }
@@ -315,6 +315,17 @@ private:
                 if (t->k == EK::Index) { expr(t->a.get()); expr(t->b.get()); emit(OP_DEL_INDEX, 0, l); }
                 else if (t->k == EK::Name) { emit(OP_NIL, 0, l); storeName(t->s, l); }
                 else throw VxError("del supports a list/dict item or a variable", l);
+                break;
+            }
+            case SK::Assert: {
+                expr(s->e.get());
+                size_t jf = emit(OP_JUMP_IF_FALSE, 0, l);
+                size_t jok = emit(OP_JUMP, 0, l);
+                patch(jf, here());
+                loadName("AssertionError", l);
+                if (s->v) { expr(s->v.get()); emit(OP_CALL, 1, l); } else emit(OP_CALL, 0, l);
+                emit(OP_RAISE, 0, l);
+                patch(jok, here());
                 break;
             }
             case SK::Raise:

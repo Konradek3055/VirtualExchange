@@ -219,6 +219,30 @@ The profile is set by the host. `import` checks it, and no script can raise it. 
 | Linux ARM64 | yes | `.so` | yes (aarch64 wheels exist for major packages) |
 | Android ARM64 | yes | `.so` (bundled in the APK, or in Termux) | **Risky**: CPython on Android exists (Termux, Chaquopy), but most PyPI wheels are not built for Android, so numpy and similar need special builds. Path A packages work. |
 
+## 4.7b Python-compatibility checklist (from the CPython comparison, December 2026)
+
+Status of the concrete gaps found by comparing VX with CPython 3.14. This list is the work queue for the language. Each item needs a test that compares output with CPython.
+
+| Item | Status |
+|---|---|
+| `int`/`float` distinction, `/` `//` `%` `**` like Python | done (stage 2a) |
+| int exact beyond 2^53 (int64 + overflow → big-int) | todo (stage 2b) |
+| `chr`/`ord` full Unicode (4-byte UTF-8, range checks) | done |
+| `math.isclose(rel_tol, abs_tol)` | done |
+| `str.format` with format spec, `!r`, safe index parsing | done |
+| `hash()`/`id()` 53-bit, `hash(1) == hash(1.0)` | done |
+| `assert` | done |
+| `json`, file API, http/socket (standard profile) | done (basic) |
+| Multiple imports `import a, b`; `from m import x as y` | done |
+| `str.encode()` returns the string itself – needs a real `bytes`/`bytearray` type | todo (stage 2b) |
+| `upper`/`lower`/`isalpha` are ASCII-only – full Unicode case tables | todo |
+| `map`/`filter`/`zip`/`enumerate` return lists – should be lazy iterators | todo (with generators, stage 4) |
+| `yield` generators, `with` (`__enter__`/`__exit__`), `async/await`, `match` | todo (stage 4, resumable frames) |
+| Multiple inheritance with C3 MRO, `property`/`classmethod`/`staticmethod` semantics, `__getattr__`/`__setattr__`, descriptors, `__slots__`, metaclasses | todo (object-model stage) |
+| `complex`, `cmath`, `datetime`, `re`, `hashlib`, `zlib`, `sqlite`, `statistics`, threading | todo (stage 3 continued) |
+| Quickening (adaptive specialisation), hidden classes, generational GC | todo (4.8) |
+| Old Polish docs (`docs/VX_JEZYK.md`, `docs/VX_vs_PYTHON.md`) contradict this roadmap | this file is the source of truth; old docs to be rewritten in English |
+
 ## 4.8 VM performance path (JVM-class, own design)
 
 The goal is a VM with the qualities of the JVM (fast steady state, good GC, portability) designed for a dynamic language. Each step is taken only when the profiler shows it is the bottleneck, and each needs a benchmark gate.

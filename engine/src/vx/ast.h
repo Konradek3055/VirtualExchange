@@ -37,7 +37,7 @@ struct Expr {
     Expr(EK kind, int l) : k(kind), line(l) {}
 };
 
-enum class SK { Expr, Assign, Aug, If, While, For, Def, Class, Return, Break, Continue, Pass, Global, Import, Del, Try, Raise };
+enum class SK { Expr, Assign, Aug, If, While, For, Def, Class, Return, Break, Continue, Pass, Global, Import, Del, Try, Raise, Assert };
 
 struct Stmt {
     SK k;
