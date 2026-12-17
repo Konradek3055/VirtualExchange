@@ -92,6 +92,35 @@ jobs:
           name: VX-Engine-screens
           path: engine-shots/
 
+  vx-cli:
+    # Standalone VX language (vx) for every target platform – the same source on all of them
+    needs: engine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux x64
+        run: |
+          g++ -std=c++20 -O2 -Wno-unused-parameter engine/src/vx/*.cpp engine/tools/vx_cli.cpp -o vx-linux-x64
+          ./vx-linux-x64 engine/assets/vx/jezyk/szybkosc.vx
+      - name: Linux ARM64 (cross-compiled, run under QEMU)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq g++-aarch64-linux-gnu qemu-user > /dev/null
+          aarch64-linux-gnu-g++ -std=c++20 -O2 -static -Wno-unused-parameter engine/src/vx/*.cpp engine/tools/vx_cli.cpp -o vx-linux-arm64
+          echo VX | qemu-aarch64 ./vx-linux-arm64 engine/assets/vx/jezyk/witaj.vx
+      - name: Android ARM64 (NDK)
+        run: |
+          cmake -S engine -B build-android -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-android --target vx --parallel
+          cp build-android/vx vx-android-arm64
+          file vx-android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VX-language-cli
+          path: |
+            vx-linux-x64
+            vx-linux-arm64
+            vx-android-arm64
+
   engine-pc:
     # VX Engine na Windows: vxengine.exe + przykłady (artefakt do pobrania)
     runs-on: windows-latest
