@@ -1,0 +1,526 @@
+// Funkcje wbudowane VX (jak w Pythonie), metody napisów/list/słowników i moduły math, random, time.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <random>
+
+#include "vx.h"
+
+namespace vx {
+
+namespace {
+
+ObjStr* asStr(VM& vm, Value v, const char* what) {
+    if (!v.isObj() || v.o->type != OT::Str) vm.error(std::string(what) + ": oczekiwano napisu, jest " + vm.typeName(v));
+    return (ObjStr*)v.o;
+}
+ObjList* asList(VM& vm, Value v, const char* what) {
+    if (!v.isObj() || v.o->type != OT::List) vm.error(std::string(what) + ": oczekiwano listy, jest " + vm.typeName(v));
+    return (ObjList*)v.o;
+}
+void needArgs(VM& vm, const char* name, int argc, int lo, int hi) {
+    if (argc < lo || argc > hi) {
+        vm.error(std::string(name) + "() przyjmuje " + (lo == hi ? std::to_string(lo) : std::to_string(lo) + "–" + std::to_string(hi)) +
+                 " argumentów, podano " + std::to_string(argc));
+    }
+}
+Value kwarg(const KwArgs* kw, const char* name) {
+    if (kw) for (auto& [k, v] : *kw) if (k->s == name) return v;
+    return Value::nil();
+}
+
+std::vector<Value> toVec(VM& vm, Value v) {
+    if (v.isObj() && v.o->type == OT::List) return ((ObjList*)v.o)->v;
+    std::vector<Value> out;
+    Value it = vm.iterate(v);
+    vm.roots.push_back(it);
+    Value x;
+    while (vm.iterNext((ObjIter*)it.o, x)) { out.push_back(x); if (out.size() > vm.limits.maxCollection) vm.error("Za dużo elementów"); }
+    vm.roots.pop_back();
+    return out;
+}
+
+Value newList(VM& vm, std::vector<Value> v, bool tuple = false) {
+    ObjList* l = vm.list();
+    l->v = std::move(v);
+    l->tuple = tuple;
+    return Value::obj(l);
+}
+
+std::mt19937_64& rng() {
+    static std::mt19937_64 g(12345);
+    return g;
+}
+
+void sortValues(VM& vm, std::vector<Value>& v, Value key, bool reverse) {
+    if (!key.isNil()) {
+        std::vector<std::pair<Value, Value>> kv;
+        ObjList* keep = vm.list();
+        vm.roots.push_back(Value::obj(keep));
+        for (auto& x : v) { Value k = vm.callValue(key, 1, &x); keep->v.push_back(k); kv.push_back({k, x}); }
+        std::stable_sort(kv.begin(), kv.end(), [&](auto& a, auto& b) { return reverse ? vm.compare(b.first, a.first) < 0 : vm.compare(a.first, b.first) < 0; });
+        vm.roots.pop_back();
+        for (size_t i = 0; i < v.size(); i++) v[i] = kv[i].second;
+        return;
+    }
+    std::stable_sort(v.begin(), v.end(), [&](const Value& a, const Value& b) { return reverse ? vm.compare(b, a) < 0 : vm.compare(a, b) < 0; });
+}
+
+std::string strip(const std::string& s, const std::string& chars, bool l, bool r) {
+    size_t a = 0, b = s.size();
+    auto in = [&](char c) { return chars.empty() ? std::isspace((unsigned char)c) != 0 : chars.find(c) != std::string::npos; };
+    if (l) while (a < b && in(s[a])) a++;
+    if (r) while (b > a && in(s[b - 1])) b--;
+    return s.substr(a, b - a);
+}
+
+}  // namespace
+
+Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, const KwArgs* kw, bool& found) {
+    found = true;
+    const std::string& m = name->s;
+    if (recv.isObj() && recv.o->type == OT::Str) {
+        const std::string& s = ((ObjStr*)recv.o)->s;
+        if (m == "upper") { std::string t = s; for (auto& c : t) c = (char)std::toupper((unsigned char)c); return strv(t); }
+        if (m == "lower") { std::string t = s; for (auto& c : t) c = (char)std::tolower((unsigned char)c); return strv(t); }
+        if (m == "strip" || m == "lstrip" || m == "rstrip") {
+            std::string chars = argc > 0 && !a[0].isNil() ? asStr(*this, a[0], m.c_str())->s : "";
+            return strv(strip(s, chars, m != "rstrip", m != "lstrip"));
+        }
+        if (m == "split") {
+            std::vector<Value> out;
+            if (argc == 0 || a[0].isNil()) {
+                size_t i = 0;
+                while (i < s.size()) {
+                    while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
+                    size_t st = i;
+                    while (i < s.size() && !std::isspace((unsigned char)s[i])) i++;
+                    if (i > st) out.push_back(strv(s.substr(st, i - st)));
+                }
+            } else {
+                const std::string& sep = asStr(*this, a[0], "split")->s;
+                if (sep.empty()) error("split(): pusty separator");
+                size_t st = 0, k;
+                while ((k = s.find(sep, st)) != std::string::npos) { out.push_back(strv(s.substr(st, k - st))); st = k + sep.size(); }
+                out.push_back(strv(s.substr(st)));
+            }
+            return newList(*this, std::move(out));
+        }
+        if (m == "splitlines") {
+            std::vector<Value> out; size_t st = 0, k;
+            while ((k = s.find('\n', st)) != std::string::npos) { out.push_back(strv(s.substr(st, k - st))); st = k + 1; }
+            if (st < s.size()) out.push_back(strv(s.substr(st)));
+            return newList(*this, std::move(out));
+        }
+        if (m == "join") {
+            needArgs(*this, "join", argc, 1, 1);
+            std::string out;
+            auto items = toVec(*this, a[0]);
+            for (size_t i = 0; i < items.size(); i++) { if (i) out += s; out += toStr(items[i]); if (out.size() > limits.maxString) error("Napis byłby za długi"); }
+            return strv(out);
+        }
+        if (m == "replace") {
+            needArgs(*this, "replace", argc, 2, 3);
+            const std::string& from = asStr(*this, a[0], "replace")->s; const std::string& to = asStr(*this, a[1], "replace")->s;
+            if (from.empty()) return recv;
+            std::string out; size_t st = 0, k; int64_t limit = argc > 2 ? intArg(a[2], "replace") : -1;
+            while ((k = s.find(from, st)) != std::string::npos && limit != 0) { out += s.substr(st, k - st) + to; st = k + from.size(); limit--; if (out.size() > limits.maxString) error("Napis byłby za długi"); }
+            return strv(out + s.substr(st));
+        }
+        if (m == "startswith") return Value::boolean(s.rfind(asStr(*this, a[0], m.c_str())->s, 0) == 0);
+        if (m == "endswith") { auto& t = asStr(*this, a[0], m.c_str())->s; return Value::boolean(s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0); }
+        if (m == "find" || m == "index") {
+            size_t k = s.find(asStr(*this, a[0], m.c_str())->s);
+            if (k == std::string::npos) { if (m == "index") error("Nie znaleziono podnapisu"); return Value::num(-1); }
+            return Value::num((double)k);
+        }
+        if (m == "count") {
+            auto& t = asStr(*this, a[0], "count")->s; if (t.empty()) return Value::num(0);
+            int64_t n = 0; size_t st = 0, k; while ((k = s.find(t, st)) != std::string::npos) { n++; st = k + t.size(); }
+            return Value::num((double)n);
+        }
+        if (m == "isdigit") { bool ok = !s.empty(); for (char c : s) ok = ok && std::isdigit((unsigned char)c); return Value::boolean(ok); }
+        if (m == "isalpha") { bool ok = !s.empty(); for (unsigned char c : s) ok = ok && (std::isalpha(c) || c >= 0x80); return Value::boolean(ok); }
+        if (m == "isspace") { bool ok = !s.empty(); for (char c : s) ok = ok && std::isspace((unsigned char)c); return Value::boolean(ok); }
+        if (m == "capitalize" || m == "title") {
+            std::string t = s; bool start = true;
+            for (auto& c : t) { if (start && std::isalpha((unsigned char)c)) { c = (char)std::toupper((unsigned char)c); start = m == "title" ? false : false; if (m == "capitalize") start = false; } else if (m == "title" && !std::isalpha((unsigned char)c)) start = true; }
+            return strv(t);
+        }
+        if (m == "zfill" || m == "ljust" || m == "rjust" || m == "center") {
+            int64_t w = intArg(a[0], m.c_str());
+            char fill = m == "zfill" ? '0' : (argc > 1 ? asStr(*this, a[1], m.c_str())->s[0] : ' ');
+            int64_t n = length(recv);
+            if (w <= n) return recv;
+            if (w > (int64_t)limits.maxString) error("Za długi napis");
+            std::string pad((size_t)(w - n), fill);
+            if (m == "ljust") return strv(s + pad);
+            if (m == "center") return strv(pad.substr(0, pad.size() / 2) + s + pad.substr(pad.size() / 2));
+            return strv(pad + s);
+        }
+        if (m == "format") {
+            std::string out; int k = 0;
+            for (size_t i = 0; i < s.size(); i++) {
+                if (s[i] == '{' && i + 1 < s.size() && s[i + 1] == '{') { out += '{'; i++; continue; }
+                if (s[i] == '}' && i + 1 < s.size() && s[i + 1] == '}') { out += '}'; i++; continue; }
+                if (s[i] == '{') {
+                    size_t j = s.find('}', i);
+                    if (j == std::string::npos) error("format(): brak }");
+                    std::string inner = s.substr(i + 1, j - i - 1);
+                    std::string field = inner.substr(0, inner.find(':'));
+                    Value v;
+                    if (field.empty()) { if (k >= argc) error("format(): za mało argumentów"); v = a[k++]; }
+                    else if (std::isdigit((unsigned char)field[0])) { int idx = std::stoi(field); if (idx >= argc) error("format(): zły indeks"); v = a[idx]; }
+                    else { v = kwarg(kw, field.c_str()); }
+                    out += toStr(v);
+                    i = j;
+                    continue;
+                }
+                out += s[i];
+            }
+            return strv(out);
+        }
+        if (m == "encode") return recv;
+    }
+    if (recv.isObj() && recv.o->type == OT::List) {
+        auto* l = (ObjList*)recv.o;
+        auto& v = l->v;
+        bool mut = !l->tuple;
+        if (m == "count") { int64_t n = 0; for (auto& x : v) if (equal(x, a[0])) n++; return Value::num((double)n); }
+        if (m == "index") { for (size_t i = 0; i < v.size(); i++) if (equal(v[i], a[0])) return Value::num((double)i); error("Elementu nie ma na liście"); }
+        if (mut) {
+            if (m == "append") { needArgs(*this, "append", argc, 1, 1); if (v.size() >= limits.maxCollection) error("Lista jest za duża"); v.push_back(a[0]); return Value::nil(); }
+            if (m == "extend") { auto items = toVec(*this, a[0]); if (v.size() + items.size() > limits.maxCollection) error("Lista jest za duża"); v.insert(v.end(), items.begin(), items.end()); return Value::nil(); }
+            if (m == "insert") {
+                needArgs(*this, "insert", argc, 2, 2);
+                int64_t i = intArg(a[0], "insert"), n = (int64_t)v.size();
+                if (i < 0) i += n;
+                i = std::max<int64_t>(0, std::min<int64_t>(n, i));
+                v.insert(v.begin() + i, a[1]);
+                return Value::nil();
+            }
+            if (m == "pop") {
+                if (v.empty()) error("pop() z pustej listy");
+                int64_t i = argc > 0 ? intArg(a[0], "pop") : (int64_t)v.size() - 1, n = (int64_t)v.size();
+                if (i < 0) i += n;
+                if (i < 0 || i >= n) error("pop(): indeks poza zakresem");
+                Value r = v[i];
+                v.erase(v.begin() + i);
+                return r;
+            }
+            if (m == "remove") {
+                for (size_t i = 0; i < v.size(); i++) if (equal(v[i], a[0])) { v.erase(v.begin() + i); return Value::nil(); }
+                error("remove(): elementu nie ma na liście");
+            }
+            if (m == "clear") { v.clear(); return Value::nil(); }
+            if (m == "reverse") { std::reverse(v.begin(), v.end()); return Value::nil(); }
+            if (m == "sort") {
+                std::vector<Value> tmp = v;
+                sortValues(*this, tmp, kwarg(kw, "key"), truthy(kwarg(kw, "reverse")));
+                l->v = tmp;
+                return Value::nil();
+            }
+        }
+        if (m == "copy") return newList(*this, v, l->tuple);
+    }
+    if (recv.isObj() && recv.o->type == OT::Dict) {
+        auto* d = (ObjDict*)recv.o;
+        if (m == "get") { Value* v = d->find(a[0]); return v ? *v : (argc > 1 ? a[1] : Value::nil()); }
+        if (m == "keys") return newList(*this, d->keys);
+        if (m == "values") return newList(*this, d->vals);
+        if (m == "items") {
+            std::vector<Value> out;
+            ObjList* keep = list();
+            roots.push_back(Value::obj(keep));
+            for (size_t i = 0; i < d->keys.size(); i++) { Value t = newList(*this, {d->keys[i], d->vals[i]}, true); keep->v.push_back(t); out.push_back(t); }
+            roots.pop_back();
+            return newList(*this, std::move(out));
+        }
+        if (m == "pop") {
+            Value* v = d->find(a[0]);
+            if (!v) { if (argc > 1) return a[1]; error("Brak klucza " + toStr(a[0], true)); }
+            Value r = *v; d->erase(a[0]); return r;
+        }
+        if (m == "setdefault") { Value* v = d->find(a[0]); if (v) return *v; Value def = argc > 1 ? a[1] : Value::nil(); d->set(a[0], def); return def; }
+        if (m == "update") {
+            if (argc > 0) { if (!a[0].isObj() || a[0].o->type != OT::Dict) error("update(): oczekiwano słownika"); auto* o = (ObjDict*)a[0].o; for (size_t i = 0; i < o->keys.size(); i++) d->set(o->keys[i], o->vals[i]); }
+            if (kw) for (auto& [k, v] : *kw) d->set(Value::obj(k), v);
+            return Value::nil();
+        }
+        if (m == "clear") { d->keys.clear(); d->vals.clear(); d->index.clear(); return Value::nil(); }
+        if (m == "copy") { ObjDict* c = dict(); c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
+    }
+    found = false;
+    return Value::nil();
+}
+
+void VM::builtins() {
+    auto def = [this](const char* n, NativeFn f) { defineNative(n, std::move(f)); };
+
+    def("print", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        std::string out;
+        Value sep = kwarg(kw, "sep");
+        std::string s = sep.isNil() ? " " : vm.toStr(sep);
+        for (int i = 0; i < argc; i++) { if (i) out += s; out += vm.toStr(a[i]); }
+        vm.print(out);
+        return Value::nil();
+    });
+    def("len", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "len", argc, 1, 1); return Value::num((double)vm.length(a[0])); });
+    def("range", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "range", argc, 1, 3);
+        double st = 0, en, step = 1;
+        if (argc == 1) en = (double)vm.intArg(a[0], "range");
+        else { st = (double)vm.intArg(a[0], "range"); en = (double)vm.intArg(a[1], "range"); if (argc == 3) step = (double)vm.intArg(a[2], "range"); }
+        if (step == 0) vm.error("range(): krok nie może być 0");
+        return Value::obj(vm.alloc<ObjRange>(st, en, step));
+    });
+    def("int", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc == 0) return Value::num(0);
+        if (a[0].isObj() && a[0].o->type == OT::Str) {
+            try { size_t k; double d = std::stod(((ObjStr*)a[0].o)->s, &k); return Value::num(std::trunc(d)); }
+            catch (...) { vm.error("int(): to nie liczba: " + vm.toStr(a[0], true)); }
+        }
+        return Value::num(std::trunc(vm.numArg(a[0], "int")));
+    });
+    def("float", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc == 0) return Value::num(0);
+        if (a[0].isObj() && a[0].o->type == OT::Str) {
+            auto& s = ((ObjStr*)a[0].o)->s;
+            if (s == "inf") return Value::num(INFINITY);
+            try { return Value::num(std::stod(s)); } catch (...) { vm.error("float(): to nie liczba: " + vm.toStr(a[0], true)); }
+        }
+        return Value::num(vm.numArg(a[0], "float"));
+    });
+    def("str", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? vm.strv("") : vm.strv(vm.toStr(a[0])); });
+    def("repr", [](VM& vm, int, Value* a, const KwArgs*) { return vm.strv(vm.toStr(a[0], true)); });
+    def("bool", [](VM& vm, int argc, Value* a, const KwArgs*) { return Value::boolean(argc > 0 && vm.truthy(a[0])); });
+    def("abs", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::fabs(vm.numArg(a[0], "abs"))); });
+    auto minmax = [](bool isMax) {
+        return [isMax](VM& vm, int argc, Value* a, const KwArgs* kw) {
+            std::vector<Value> v = argc == 1 ? toVec(vm, a[0]) : std::vector<Value>(a, a + argc);
+            if (v.empty()) { Value d = kwarg(kw, "default"); if (kw && !d.isNil()) return d; vm.error(isMax ? "max() z pustej listy" : "min() z pustej listy"); }
+            Value key = kwarg(kw, "key");
+            Value best = v[0];
+            Value bk = key.isNil() ? best : vm.callValue(key, 1, &best);
+            for (size_t i = 1; i < v.size(); i++) {
+                Value k = key.isNil() ? v[i] : vm.callValue(key, 1, &v[i]);
+                int c = vm.compare(k, bk);
+                if (isMax ? c > 0 : c < 0) { best = v[i]; bk = k; }
+            }
+            return best;
+        };
+    };
+    def("min", minmax(false));
+    def("max", minmax(true));
+    def("sum", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        Value acc = argc > 1 ? a[1] : Value::num(0);
+        for (auto& x : toVec(vm, a[0])) acc = vm.binary(0, acc, x);
+        return acc;
+    });
+    def("round", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        double x = vm.numArg(a[0], "round");
+        if (argc > 1 && !a[1].isNil()) { double p = std::pow(10.0, (double)vm.intArg(a[1], "round")); return Value::num(std::nearbyint(x * p) / p); }
+        return Value::num(std::nearbyint(x));
+    });
+    def("sorted", [](VM& vm, int, Value* a, const KwArgs* kw) {
+        auto v = toVec(vm, a[0]);
+        ObjList* l = vm.list();
+        vm.roots.push_back(Value::obj(l));
+        sortValues(vm, v, kwarg(kw, "key"), vm.truthy(kwarg(kw, "reverse")));
+        l->v = std::move(v);
+        vm.roots.pop_back();
+        return Value::obj(l);
+    });
+    def("reversed", [](VM& vm, int, Value* a, const KwArgs*) { auto v = toVec(vm, a[0]); std::reverse(v.begin(), v.end()); return newList(vm, std::move(v)); });
+    def("list", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? newList(vm, {}) : newList(vm, toVec(vm, a[0])); });
+    def("tuple", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? newList(vm, {}, true) : newList(vm, toVec(vm, a[0]), true); });
+    def("set", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        // Zbiory jako listy bez powtórzeń (wystarcza do typowych zastosowań w grach)
+        std::vector<Value> out;
+        if (argc > 0) for (auto& x : toVec(vm, a[0])) { bool dup = false; for (auto& y : out) if (vm.equal(x, y)) { dup = true; break; } if (!dup) out.push_back(x); }
+        return newList(vm, std::move(out));
+    });
+    def("dict", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        ObjDict* d = vm.dict();
+        vm.roots.push_back(Value::obj(d));
+        if (argc > 0) {
+            if (a[0].isObj() && a[0].o->type == OT::Dict) { auto* o = (ObjDict*)a[0].o; for (size_t i = 0; i < o->keys.size(); i++) d->set(o->keys[i], o->vals[i]); }
+            else for (auto& p : toVec(vm, a[0])) { auto pv = toVec(vm, p); if (pv.size() != 2) vm.error("dict(): oczekiwano par"); d->set(pv[0], pv[1]); }
+        }
+        if (kw) for (auto& [k, v] : *kw) d->set(Value::obj(k), v);
+        vm.roots.pop_back();
+        return Value::obj(d);
+    });
+    def("enumerate", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        auto v = toVec(vm, a[0]);
+        double st = argc > 1 ? vm.numArg(a[1], "enumerate") : 0;
+        ObjList* out = vm.list();
+        vm.roots.push_back(Value::obj(out));
+        for (size_t i = 0; i < v.size(); i++) out->v.push_back(newList(vm, {Value::num(st + i), v[i]}, true));
+        vm.roots.pop_back();
+        return Value::obj(out);
+    });
+    def("zip", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        std::vector<std::vector<Value>> cols;
+        for (int i = 0; i < argc; i++) cols.push_back(toVec(vm, a[i]));
+        size_t n = cols.empty() ? 0 : SIZE_MAX;
+        for (auto& c : cols) n = std::min(n, c.size());
+        ObjList* out = vm.list();
+        vm.roots.push_back(Value::obj(out));
+        for (size_t i = 0; i < n; i++) { std::vector<Value> row; for (auto& c : cols) row.push_back(c[i]); out->v.push_back(newList(vm, row, true)); }
+        vm.roots.pop_back();
+        return Value::obj(out);
+    });
+    def("map", [](VM& vm, int, Value* a, const KwArgs*) {
+        auto v = toVec(vm, a[1]);
+        ObjList* out = vm.list();
+        vm.roots.push_back(Value::obj(out));
+        for (auto& x : v) out->v.push_back(vm.callValue(a[0], 1, &x));
+        vm.roots.pop_back();
+        return Value::obj(out);
+    });
+    def("filter", [](VM& vm, int, Value* a, const KwArgs*) {
+        auto v = toVec(vm, a[1]);
+        std::vector<Value> out;
+        for (auto& x : v) if (a[0].isNil() ? vm.truthy(x) : vm.truthy(vm.callValue(a[0], 1, &x))) out.push_back(x);
+        return newList(vm, std::move(out));
+    });
+    def("any", [](VM& vm, int, Value* a, const KwArgs*) { for (auto& x : toVec(vm, a[0])) if (vm.truthy(x)) return Value::boolean(true); return Value::boolean(false); });
+    def("all", [](VM& vm, int, Value* a, const KwArgs*) { for (auto& x : toVec(vm, a[0])) if (!vm.truthy(x)) return Value::boolean(false); return Value::boolean(true); });
+    def("isinstance", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "isinstance", argc, 2, 2);
+        Value v = a[0], c = a[1];
+        std::vector<Value> classes = (c.isObj() && c.o->type == OT::List) ? ((ObjList*)c.o)->v : std::vector<Value>{c};
+        for (auto& k : classes) {
+            if (k.isObj() && k.o->type == OT::Class && v.isObj() && v.o->type == OT::Inst)
+                for (ObjClass* x = ((ObjInst*)v.o)->cls; x; x = x->base) if (x == (ObjClass*)k.o) return Value::boolean(true);
+            if (k.isObj() && k.o->type == OT::Native) {
+                auto& n = ((ObjNative*)k.o)->name;
+                if ((n == "int" || n == "float") && v.isNum()) return Value::boolean(n == "float" || v.n == std::floor(v.n));
+                if (n == "str" && v.isObj() && v.o->type == OT::Str) return Value::boolean(true);
+                if (n == "list" && v.isObj() && v.o->type == OT::List && !((ObjList*)v.o)->tuple) return Value::boolean(true);
+                if (n == "tuple" && v.isObj() && v.o->type == OT::List && ((ObjList*)v.o)->tuple) return Value::boolean(true);
+                if (n == "dict" && v.isObj() && v.o->type == OT::Dict) return Value::boolean(true);
+                if (n == "bool" && v.isBool()) return Value::boolean(true);
+            }
+        }
+        return Value::boolean(false);
+    });
+    def("type", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (a[0].isObj() && a[0].o->type == OT::Inst) return Value::obj(((ObjInst*)a[0].o)->cls);
+        return vm.strv(vm.typeName(a[0]));
+    });
+    def("hasattr", [](VM& vm, int, Value* a, const KwArgs*) {
+        ObjStr* n = asStr(vm, a[1], "hasattr");
+        if (a[0].isObj() && a[0].o->type == OT::Inst) { auto* in = (ObjInst*)a[0].o; return Value::boolean(in->fields.count(n) || in->cls->lookup(n)); }
+        if (a[0].isObj() && a[0].o->type == OT::Dict) return Value::boolean(((ObjDict*)a[0].o)->find(a[1]) != nullptr);
+        return Value::boolean(false);
+    });
+    def("getattr", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        try { return vm.getAttr(a[0], asStr(vm, a[1], "getattr")); }
+        catch (VxError&) { if (argc > 2) return a[2]; throw; }
+    });
+    def("setattr", [](VM& vm, int, Value* a, const KwArgs*) { vm.setAttr(a[0], asStr(vm, a[1], "setattr"), a[2]); return Value::nil(); });
+    def("chr", [](VM& vm, int, Value* a, const KwArgs*) {
+        int64_t c = vm.intArg(a[0], "chr");
+        std::string s;
+        if (c < 0x80) s += (char)c;
+        else if (c < 0x800) { s += (char)(0xC0 | (c >> 6)); s += (char)(0x80 | (c & 0x3F)); }
+        else { s += (char)(0xE0 | (c >> 12)); s += (char)(0x80 | ((c >> 6) & 0x3F)); s += (char)(0x80 | (c & 0x3F)); }
+        return vm.strv(s);
+    });
+    def("ord", [](VM& vm, int, Value* a, const KwArgs*) {
+        auto& s = asStr(vm, a[0], "ord")->s;
+        if (s.empty()) vm.error("ord(): pusty napis");
+        unsigned char c = s[0];
+        if (c < 0x80) return Value::num(c);
+        if ((c & 0xE0) == 0xC0 && s.size() > 1) return Value::num(((c & 0x1F) << 6) | (s[1] & 0x3F));
+        if (s.size() > 2) return Value::num(((c & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F));
+        return Value::num(c);
+    });
+    def("divmod", [](VM& vm, int, Value* a, const KwArgs*) { return newList(vm, {vm.binary(4, a[0], a[1]), vm.binary(5, a[0], a[1])}, true); });
+    def("pow", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::pow(vm.numArg(a[0], "pow"), vm.numArg(a[1], "pow"))); });
+    def("hash", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num((double)(ValueHash()(a[0]) % 2147483647)); });
+    def("id", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num(a[0].isObj() ? (double)((uintptr_t)a[0].o % 2147483647) : 0); });
+    def("callable", [](VM&, int, Value* a, const KwArgs*) {
+        return Value::boolean(a[0].isObj() && (a[0].o->type == OT::Closure || a[0].o->type == OT::Native || a[0].o->type == OT::Bound || a[0].o->type == OT::Class));
+    });
+    def("clamp", [](VM& vm, int, Value* a, const KwArgs*) {
+        double x = vm.numArg(a[0], "clamp"), lo = vm.numArg(a[1], "clamp"), hi = vm.numArg(a[2], "clamp");
+        return Value::num(std::max(lo, std::min(hi, x)));
+    });
+    def("lerp", [](VM& vm, int, Value* a, const KwArgs*) {
+        double x = vm.numArg(a[0], "lerp"), y = vm.numArg(a[1], "lerp"), t = vm.numArg(a[2], "lerp");
+        return Value::num(x + (y - x) * t);
+    });
+    // Wyjątki: Exception("tekst") zwraca tekst; raise go zgłasza
+    for (const char* e : {"Exception", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError", "StopIteration", "AttributeError", "NotImplementedError"}) {
+        std::string en = e;
+        def(e, [en](VM& vm, int argc, Value* a, const KwArgs*) { return vm.strv(argc > 0 ? en + ": " + vm.toStr(a[0]) : en); });
+    }
+    setGlobal("object", Value::nil());
+
+    // ---- moduł math
+    ObjDict* math = module("math");
+    auto mf = [this, math](const char* n, double (*f)(double)) {
+        math->set(strv(n), Value::obj(alloc<ObjNative>(n, [f, n](VM& vm, int argc, Value* a, const KwArgs*) {
+            needArgs(vm, n, argc, 1, 1);
+            return Value::num(f(vm.numArg(a[0], n)));
+        })));
+    };
+    mf("sqrt", [](double x) { return x < 0 ? NAN : std::sqrt(x); });
+    mf("sin", [](double x) { return std::sin(x); }); mf("cos", [](double x) { return std::cos(x); }); mf("tan", [](double x) { return std::tan(x); });
+    mf("asin", [](double x) { return std::asin(x); }); mf("acos", [](double x) { return std::acos(x); }); mf("atan", [](double x) { return std::atan(x); });
+    mf("floor", [](double x) { return std::floor(x); }); mf("ceil", [](double x) { return std::ceil(x); }); mf("trunc", [](double x) { return std::trunc(x); });
+    mf("exp", [](double x) { return std::exp(x); }); mf("fabs", [](double x) { return std::fabs(x); });
+    mf("log10", [](double x) { return std::log10(x); }); mf("log2", [](double x) { return std::log2(x); });
+    mf("degrees", [](double x) { return x * 180.0 / M_PI; }); mf("radians", [](double x) { return x * M_PI / 180.0; });
+    mf("sinh", [](double x) { return std::sinh(x); }); mf("cosh", [](double x) { return std::cosh(x); }); mf("tanh", [](double x) { return std::tanh(x); });
+    math->set(strv("log"), Value::obj(alloc<ObjNative>("log", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        double x = vm.numArg(a[0], "log");
+        return Value::num(argc > 1 ? std::log(x) / std::log(vm.numArg(a[1], "log")) : std::log(x));
+    })));
+    math->set(strv("atan2"), Value::obj(alloc<ObjNative>("atan2", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::atan2(vm.numArg(a[0], "atan2"), vm.numArg(a[1], "atan2"))); })));
+    math->set(strv("hypot"), Value::obj(alloc<ObjNative>("hypot", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        double s = 0; for (int i = 0; i < argc; i++) { double x = vm.numArg(a[i], "hypot"); s += x * x; } return Value::num(std::sqrt(s));
+    })));
+    math->set(strv("copysign"), Value::obj(alloc<ObjNative>("copysign", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::copysign(vm.numArg(a[0], "copysign"), vm.numArg(a[1], "copysign"))); })));
+    math->set(strv("isclose"), Value::obj(alloc<ObjNative>("isclose", [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(std::fabs(vm.numArg(a[0], "isclose") - vm.numArg(a[1], "isclose")) < 1e-9); })));
+    math->set(strv("pi"), Value::num(M_PI));
+    math->set(strv("tau"), Value::num(2 * M_PI));
+    math->set(strv("e"), Value::num(M_E));
+    math->set(strv("inf"), Value::num(INFINITY));
+    for (const char* n : {"sqrt", "sin", "cos", "tan", "atan2", "floor", "ceil", "pi", "hypot"}) setGlobal(n, *math->find(strv(n)));
+
+    // ---- moduł random
+    ObjDict* rnd = module("random");
+    auto rf = [this, rnd](const char* n, NativeFn f) { rnd->set(strv(n), Value::obj(alloc<ObjNative>(n, std::move(f)))); };
+    rf("random", [](VM&, int, Value*, const KwArgs*) { return Value::num(std::uniform_real_distribution<double>(0, 1)(rng())); });
+    rf("uniform", [](VM& vm, int, Value* a, const KwArgs*) { double x = vm.numArg(a[0], "uniform"), y = vm.numArg(a[1], "uniform"); return Value::num(x + (y - x) * std::uniform_real_distribution<double>(0, 1)(rng())); });
+    rf("randint", [](VM& vm, int, Value* a, const KwArgs*) {
+        int64_t x = vm.intArg(a[0], "randint"), y = vm.intArg(a[1], "randint");
+        if (y < x) vm.error("randint(a, b): b < a");
+        return Value::num((double)std::uniform_int_distribution<int64_t>(x, y)(rng()));
+    });
+    rf("randrange", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        int64_t x = argc > 1 ? vm.intArg(a[0], "randrange") : 0, y = vm.intArg(a[argc > 1 ? 1 : 0], "randrange");
+        if (y <= x) vm.error("randrange(): pusty zakres");
+        return Value::num((double)std::uniform_int_distribution<int64_t>(x, y - 1)(rng()));
+    });
+    rf("choice", [](VM& vm, int, Value* a, const KwArgs*) {
+        auto v = toVec(vm, a[0]);
+        if (v.empty()) vm.error("choice() z pustej listy");
+        return v[std::uniform_int_distribution<size_t>(0, v.size() - 1)(rng())];
+    });
+    rf("shuffle", [](VM& vm, int, Value* a, const KwArgs*) { auto* l = asList(vm, a[0], "shuffle"); std::shuffle(l->v.begin(), l->v.end(), rng()); return Value::nil(); });
+    rf("seed", [](VM& vm, int argc, Value* a, const KwArgs*) { rng().seed(argc > 0 ? (uint64_t)vm.intArg(a[0], "seed") : 12345); return Value::nil(); });
+    rf("gauss", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::normal_distribution<double>(vm.numArg(a[0], "gauss"), vm.numArg(a[1], "gauss"))(rng())); });
+    for (const char* n : {"random", "randint", "uniform", "choice"}) setGlobal(n, *rnd->find(strv(n)));
+
+    // ---- moduł time (czas gry ustawia silnik przez globalną __time)
+    ObjDict* tm = module("time");
+    tm->set(strv("time"), Value::obj(alloc<ObjNative>("time", [](VM& vm, int, Value*, const KwArgs*) { Value v = vm.global("__time"); return v.isNum() ? v : Value::num(0); })));
+    tm->set(strv("perf_counter"), *tm->find(strv("time")));
+}
+
+}  // namespace vx

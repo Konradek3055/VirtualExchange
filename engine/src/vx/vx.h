@@ -1,0 +1,299 @@
+// VX – maszyna wirtualna skryptów silnika VirtualExchange Engine.
+//
+// Język w stylu Pythona (wcięcia, def, class, listy, słowniki, f-stringi, wyrażenia listowe) kompilowany
+// do kodu bajtowego i wykonywany przez własną VM. Inne składnie (Verse, C-podobna, węzły wizualne)
+// kompilują się do tego samego drzewa składni, więc mają te same możliwości i te same zabezpieczenia.
+//
+// Piaskownica: skrypt nie ma dostępu do plików, sieci ani systemu – tylko do funkcji, które zarejestruje
+// gospodarz (silnik). Limity: instrukcje na jedno wejście do VM, głębokość wywołań, rozmiar list/napisów,
+// pamięć obiektów.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace vx {
+
+struct Obj;
+struct VM;
+
+enum class VT : uint8_t { Nil, Bool, Num, Obj };
+
+struct Value {
+    VT t = VT::Nil;
+    union { bool b; double n; Obj* o; };
+    Value() : n(0) {}
+    static Value nil() { return Value(); }
+    static Value boolean(bool v) { Value x; x.t = VT::Bool; x.b = v; return x; }
+    static Value num(double v) { Value x; x.t = VT::Num; x.n = v; return x; }
+    static Value obj(Obj* v) { Value x; x.t = VT::Obj; x.o = v; return x; }
+    bool isNil() const { return t == VT::Nil; }
+    bool isNum() const { return t == VT::Num; }
+    bool isBool() const { return t == VT::Bool; }
+    bool isObj() const { return t == VT::Obj; }
+};
+
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter };
+
+struct Obj {
+    OT type;
+    bool marked = false;
+    Obj* next = nullptr;
+    explicit Obj(OT t) : type(t) {}
+    virtual ~Obj() = default;
+};
+
+struct ObjStr : Obj {
+    std::string s;
+    size_t hash;
+    ObjStr(std::string v, size_t h) : Obj(OT::Str), s(std::move(v)), hash(h) {}
+};
+
+struct ValueHash { size_t operator()(const Value& v) const; };
+struct ValueEq { bool operator()(const Value& a, const Value& b) const; };
+
+struct ObjList : Obj {
+    std::vector<Value> v;
+    bool tuple = false;
+    ObjList() : Obj(OT::List) {}
+};
+
+/** Słownik z zachowaną kolejnością wstawiania (jak w Pythonie). */
+struct ObjDict : Obj {
+    std::vector<Value> keys, vals;
+    std::unordered_map<Value, size_t, ValueHash, ValueEq> index;
+    ObjDict() : Obj(OT::Dict) {}
+    Value* find(const Value& k) { auto it = index.find(k); return it == index.end() ? nullptr : &vals[it->second]; }
+    void set(const Value& k, const Value& v) {
+        auto it = index.find(k);
+        if (it != index.end()) { vals[it->second] = v; return; }
+        index[k] = keys.size(); keys.push_back(k); vals.push_back(v);
+    }
+    bool erase(const Value& k) {
+        auto it = index.find(k);
+        if (it == index.end()) return false;
+        size_t i = it->second;
+        keys.erase(keys.begin() + i); vals.erase(vals.begin() + i);
+        index.clear();
+        for (size_t j = 0; j < keys.size(); j++) index[keys[j]] = j;
+        return true;
+    }
+};
+
+struct UpvalDesc { bool local; uint16_t index; };
+
+struct ObjFunc : Obj {
+    std::string name;
+    int nparams = 0;            // łącznie z domyślnymi
+    int ndefaults = 0;
+    int nlocals = 0;
+    std::vector<ObjStr*> paramNames;
+    std::vector<uint32_t> code;
+    std::vector<int> lines;
+    std::vector<Value> consts;
+    std::vector<UpvalDesc> upvals;
+    bool isMethod = false;
+    ObjFunc() : Obj(OT::Func) {}
+};
+
+struct ObjUpval : Obj {
+    Value* loc;
+    Value closed;
+    ObjUpval* nextOpen = nullptr;
+    explicit ObjUpval(Value* l) : Obj(OT::Upval), loc(l) {}
+};
+
+struct ObjClass;
+
+struct ObjClosure : Obj {
+    ObjFunc* fn;
+    std::vector<ObjUpval*> up;
+    std::vector<Value> defaults;
+    ObjClass* owner = nullptr;      // klasa metody (dla super())
+    explicit ObjClosure(ObjFunc* f) : Obj(OT::Closure), fn(f) {}
+};
+
+using KwArgs = std::vector<std::pair<ObjStr*, Value>>;
+using NativeFn = std::function<Value(VM&, int argc, Value* args, const KwArgs* kw)>;
+
+struct ObjNative : Obj {
+    std::string name;
+    NativeFn fn;
+    Value self;                       // dla metod typów wbudowanych
+    ObjNative(std::string n, NativeFn f) : Obj(OT::Native), name(std::move(n)), fn(std::move(f)) {}
+};
+
+struct ObjClass : Obj {
+    ObjStr* name;
+    ObjClass* base = nullptr;
+    std::unordered_map<ObjStr*, Value> methods;   // metody i atrybuty klasy
+    explicit ObjClass(ObjStr* n) : Obj(OT::Class), name(n) {}
+    Value* lookup(ObjStr* k) {
+        for (ObjClass* c = this; c; c = c->base) { auto it = c->methods.find(k); if (it != c->methods.end()) return &it->second; }
+        return nullptr;
+    }
+};
+
+struct ObjInst : Obj {
+    ObjClass* cls;
+    std::unordered_map<ObjStr*, Value> fields;
+    /** Dane gospodarza (np. obiekt sceny silnika) – nie są dostępne ze skryptu. */
+    void* host = nullptr;
+    explicit ObjInst(ObjClass* c) : Obj(OT::Inst), cls(c) {}
+};
+
+struct ObjBound : Obj {
+    Value self;
+    Value method;
+    ObjBound(Value s, Value m) : Obj(OT::Bound), self(s), method(m) {}
+};
+
+struct ObjRange : Obj {
+    double start, stop, step;
+    ObjRange(double a, double b, double s) : Obj(OT::Range), start(a), stop(b), step(s) {}
+    int64_t size() const;
+};
+
+struct ObjIter : Obj {
+    Value src;
+    int64_t i = 0;
+    explicit ObjIter(Value s) : Obj(OT::Iter), src(s) {}
+};
+
+/** Błąd skryptu: komunikat po polsku z numerem linii. */
+struct VxError : std::runtime_error {
+    int line;
+    VxError(const std::string& m, int l = 0) : std::runtime_error(m), line(l) {}
+    std::string full() const { return line > 0 ? "Linia " + std::to_string(line) + ": " + what() : what(); }
+};
+
+struct Limits {
+    int64_t instructionsPerRun = 5'000'000;   // na jedno wywołanie z gospodarza (np. update jednej klatki)
+    int maxDepth = 200;
+    size_t maxCollection = 1'000'000;
+    size_t maxString = 1'000'000;
+    size_t maxObjects = 2'000'000;
+};
+
+struct CallFrame {
+    ObjClosure* cl;
+    const uint32_t* ip;
+    size_t base;            // indeks pierwszego slotu (slot 0 = pierwszy parametr / self)
+    size_t ret;             // gdzie położyć wynik po powrocie
+    bool init = false;      // __init__: zwraca obiekt zamiast None
+};
+
+struct Handler { size_t frame; size_t stack; uint32_t target; };
+
+struct VM {
+    VM();
+    ~VM();
+    VM(const VM&) = delete;
+    VM& operator=(const VM&) = delete;
+
+    Limits limits;
+    std::function<void(const std::string&)> print = [](const std::string&) {};
+
+    /** Kompiluje i wykonuje kod modułu (definicje funkcji, klas, zmienne globalne). */
+    void run(const std::string& source, const std::string& name = "main");
+    /** Kompiluje bez wykonania – zwraca błąd składni albo pusty napis. */
+    static std::string check(const std::string& source);
+
+    Value call(Value fn, const std::vector<Value>& args);
+    Value global(const std::string& name);
+    bool hasGlobal(const std::string& name);
+    void setGlobal(const std::string& name, Value v);
+    void defineNative(const std::string& name, NativeFn fn);
+    /** Wartości trzymane przez gospodarza – nie zostaną zwolnione przez GC. */
+    std::vector<Value> roots;
+    /** Opcjonalnie: wywołanie przy znakowaniu (gospodarz oznacza swoje obiekty). */
+    std::function<void(VM&)> markHost;
+
+    // ---- obiekty
+    ObjStr* str(const std::string& s);
+    Value strv(const std::string& s) { return Value::obj(str(s)); }
+    ObjList* list();
+    ObjDict* dict();
+    template <class T, class... A> T* alloc(A&&... a);
+    void mark(Value v);
+    void markObj(Obj* o);
+    void gc();
+    size_t objectCount() const { return nobjects; }
+
+    // ---- pomocnicze (używane przez funkcje wbudowane i silnik)
+    std::string toStr(Value v, bool repr = false);
+    bool truthy(Value v) const;
+    bool equal(Value a, Value b);
+    double numArg(Value v, const char* what);
+    int64_t intArg(Value v, const char* what);
+    [[noreturn]] void error(const std::string& m);
+    Value getAttr(Value obj, ObjStr* name);
+    void setAttr(Value obj, ObjStr* name, Value v);
+    Value getIndex(Value obj, Value idx);
+    void setIndex(Value obj, Value idx, Value v);
+    Value iterate(Value src);          // iterator
+    bool iterNext(ObjIter* it, Value& out);
+    int64_t length(Value v);
+    Value callValue(Value fn, int argc, Value* args, const KwArgs* kw = nullptr);
+    int compare(Value a, Value b);
+    const char* typeName(Value v);
+    int64_t instructionsLeft = 0;
+    int currentLine();
+
+    // ---- wnętrze
+    static constexpr size_t STACK_MAX = 1 << 16;
+    std::vector<Value> stack;     // stały rozmiar (wskaźniki upvalue wskazują na sloty)
+    size_t sp = 0;
+    std::vector<CallFrame> frames;
+    void push(Value v) { if (sp >= STACK_MAX) error("Przepełnienie stosu"); stack[sp++] = v; }
+    Value pop() { return stack[--sp]; }
+    Value& peek(size_t d = 0) { return stack[sp - 1 - d]; }
+    std::vector<Handler> handlers;
+    ObjDict* globals;
+    ObjDict* modules;
+    /** Rejestruje moduł dostępny przez import (np. math, random, silnik). */
+    ObjDict* module(const std::string& name);
+    ObjUpval* openUpvals = nullptr;
+    std::unordered_map<std::string, ObjStr*> strings;
+    Obj* objects = nullptr;
+    size_t nobjects = 0;
+    size_t nextGc = 50000;
+    bool gcPending = false;
+    int nativeDepth = 0;     // GC tylko poza funkcjami wbudowanymi (ich obiekty tymczasowe nie są na stosie)
+    struct NativeScope { VM& vm; explicit NativeScope(VM& v) : vm(v) { vm.nativeDepth++; } ~NativeScope() { vm.nativeDepth--; } };
+    void safePoint() { if (gcPending && nativeDepth == 0) gc(); }
+    ObjStr* s_init; ObjStr* s_str; ObjStr* s_len;
+
+    void execute(size_t stopDepth);
+    void callAt(size_t callee, int argc, const KwArgs* kw, bool selfInSlot);
+    void enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const KwArgs* kw, bool init);
+    Value instanceOp(Value a, const char* name, Value b, bool& done);
+    ObjUpval* capture(size_t slot);
+    void closeUpvals(size_t from);
+    void builtins();
+    Value invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* args, const KwArgs* kw, bool& found);
+    Value binary(int op, Value a, Value b);
+    bool contains(Value container, Value item);
+};
+
+template <class T, class... A> T* VM::alloc(A&&... a) {
+    if (nobjects >= nextGc) gcPending = true;
+    if (nobjects >= limits.maxObjects) error("Za dużo obiektów w pamięci skryptu");
+    T* o = new T(std::forward<A>(a)...);
+    o->next = objects;
+    objects = o;
+    nobjects++;
+    return o;
+}
+
+/** Kompilacja źródła do funkcji modułu (używane przez VM::run). */
+ObjFunc* compile(VM& vm, const std::string& src, const std::string& name);
+
+std::string fmtNum(double d);
+
+}  // namespace vx
