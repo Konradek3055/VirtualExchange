@@ -37,18 +37,49 @@ błędem), głębokość rekurencji, rozmiar list/napisów, liczba obiektów w p
 Zgodność: istniejące skrypty działają bez zmian. Jedyna różnica: `except Exception as e` daje teraz obiekt błędu zamiast napisu
 (`print(e)` i `f"{e}"` wypisują to samo co wcześniej, komunikat jest też w `e.message`).
 
-## Wydajność (pomiary, i7-13700F / runner CI, -O2)
+## Wydajność
 
-| Test | VX | CPython 3.13 |
-|---|---|---|
-| Pętla 3 mln iteracji z arytmetyką | ~200 ms | ~170 ms |
-| 300 tys. iteracji tworzących listę, napis i słownik | ~200 ms (wcześniej ~260) | ~40 ms |
+Pomiar: Release (-O2), 1 rozgrzewka + 9 pomiarów, mediana i rozrzut (min–max) w ms; kompilacja skryptu poza pomiarem;
+te same programy w VX i CPython 3.13, wyniki obliczeń sprawdzane (muszą być identyczne). „przed” = VX sprzed optymalizacji.
 
-Wniosek: arytmetyka i pętle są na poziomie CPythona. Tworzenie wielu małych obiektów jest wyraźnie wolniejsze – każdy obiekt to
-osobne `new`, a pola obiektów są w `unordered_map`. To jest następny cel optymalizacji (pula pamięci dla obiektów, małe mapy pól,
-natywny `Vec3`). Sama zmiana standardu na C++20 nie przyspiesza kodu – daje nowocześniejsze, bezpieczniejsze narzędzia
-(`std::span`, `std::to_chars`, `[[likely]]`, koncepty) do dalszej pracy. JIT nie ma sensu bez dowodu z benchmarków, że VM jest
-wąskim gardłem w prawdziwych grach.
+```
+test          przed (med min-max)   po                    python               
+petla_arytm    212.1 (197.7-234.9)    91.7 ( 91.4- 98.8)   152.9 (150.3-219.3) wynik zgodny
+obiekty        193.1 (177.3-271.1)    91.1 ( 89.4- 92.5)    44.9 ( 40.4- 69.2) wynik zgodny
+wywolania       75.1 ( 73.0-116.7)    40.4 ( 39.8- 42.2)    51.9 ( 49.8- 86.8) wynik zgodny
+klasy          101.2 ( 85.9-146.8)    41.7 ( 40.6- 44.7)    38.7 ( 37.7- 40.0) wynik zgodny
+listy_sort      72.0 ( 69.1- 79.2)    47.4 ( 46.6- 49.2)    50.8 ( 48.7- 52.9) wynik zgodny
+rekurencja      19.4 ( 18.6- 20.0)    10.7 ( 10.7- 11.1)     9.0 (  8.7- 10.1) wynik zgodny
+slowniki        52.4 ( 31.9- 55.6)    24.0 ( 23.7- 25.1)    23.8 ( 22.5- 29.9) wynik zgodny
+napisy          54.7 ( 53.2- 68.9)    10.8 ( 10.2- 11.8)     7.4 (  6.5- 10.3) wynik zgodny
+wektory_vx     115.7 (106.5-195.2)    52.2 ( 51.5- 55.0)    36.7 ( 34.4- 72.3) wynik zgodny
+zbiory_while    22.9 ( 22.6- 24.1)    16.5 ( 16.2- 17.0)    14.1 ( 13.4- 14.9) wynik zgodny
+```
+
+Co dało zysk (każda zmiana mierzona osobno, przy każdej testy + ASan/UBSan):
+- instrukcje złożone w kompilatorze: `x op= v` na zmiennej lokalnej, działanie/porównanie ze stałą, pętla `for` z zapisem do
+  zmiennej lokalnej, `obiekt.pole` na zmiennej lokalnej (mniej instrukcji na obrót pętli),
+- pamięć podręczna zmiennych globalnych w instrukcjach (indeks sprawdzany przy każdym użyciu),
+- pola obiektów w tablicy zamiast `unordered_map` (bez alokacji na każde pole), małe słowniki bez tablicy mieszającej,
+- pula pamięci obiektów należąca do VM (zwalniana razem z VM, z limitem `maxPoolBytes`),
+- własna tablica internowania napisów, f-napisy bez napisów pośrednich, metody specjalnych operatorów bez tworzenia obiektu metody,
+- limit pracy sprawdzany co 64 instrukcje (licznik w rejestrze) zamiast przy każdej instrukcji.
+
+Sprawdzone i odrzucone: własny alokator dla tablic list/słowników (zysk niestały, pogarszał inne testy), zmiana `VT` na
+`uint32_t` (brak zysku). VX jest szybszy od CPythona w pętlach, wywołaniach i listach; wolniejszy przy masowym tworzeniu
+drobnych obiektów i napisów – następny krok to natywne `Vec3` i mniejsza reprezentacja wartości.
+
+## Bezpieczeństwo (piaskownica)
+
+- Limit pracy obejmuje każdą instrukcję (co 64), wywołania, wyjątki i kosztowne funkcje wbudowane (sortowanie, zamiana na listę,
+  mnożenie list i napisów). Przekroczenie limitu czasu lub pamięci jest **nie do złapania** przez `except` (także `except:` i
+  zagnieżdżone `try/finally`).
+- Rozmiary sprawdzane bez przepełnienia mnożenia (`'a' * 2**62`), szerokość/precyzja formatowania ograniczona już podczas
+  parsowania.
+- Brak rekurencji C++ sterowanej przez skrypt: limit zagnieżdżenia kodu w parserze (150), limit głębokości przy wypisywaniu,
+  porównywaniu i haszowaniu danych (lista zawierająca samą siebie, 100 000 zagnieżdżonych krotek), iteratory `__iter__`/`__next__`
+  bez rekurencji.
+- Testy CI: wszystkie przypadki także pod AddressSanitizer + UBSan.
 
 ## Czego dalej brakuje (priorytety)
 

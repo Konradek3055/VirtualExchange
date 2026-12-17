@@ -172,7 +172,16 @@ public:
         return out;
     }
 
+    // Ograniczenie zagnieżdżenia: parser i kompilator są rekurencyjne – bez limitu bardzo głęboki kod przepełniłby stos C++
+    int nest = 0;
+    struct Nest {
+        Parser& p;
+        Nest(Parser& pp, int line) : p(pp) { if (++p.nest > 150) throw VxError("Za głęboko zagnieżdżony kod (limit 150 poziomów)", line); }
+        ~Nest() { p.nest--; }
+    };
+
     EP expr() {
+        Nest guard(*this, peek().line);
         if (at("lambda")) {
             int l = next().line;
             auto e = std::make_unique<Expr>(EK::Lambda, l);
@@ -212,6 +221,7 @@ private:
     }
 
     Block block() {
+        Nest guard(*this, peek().line);
         expect(":");
         Block out;
         if (peek().t != TT::Newline) {
@@ -554,6 +564,7 @@ private:
         return a;
     }
     EP unary() {
+        Nest guard(*this, peek().line);
         if (peek().t == TT::Op && (peek().s == "-" || peek().s == "+" || peek().s == "~")) {
             Tok t = next();
             auto e = std::make_unique<Expr>(EK::Unary, t.line);

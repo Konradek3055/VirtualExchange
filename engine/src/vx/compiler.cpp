@@ -140,6 +140,13 @@ private:
         return (int)fs->upvalNames.size() - 1;
     }
 
+    /** Slot zmiennej lokalnej (bez upvalue/globalnej) albo -1. */
+    int localSlot(const std::string& n) {
+        if (cur->module || cur->globals.count(n)) return -1;
+        auto it = cur->locals.find(n);
+        return it == cur->locals.end() ? -1 : it->second;
+    }
+
     void loadName(const std::string& n, int line) {
         if (!cur->module && !cur->globals.count(n)) {
             auto it = cur->locals.find(n);
@@ -205,7 +212,9 @@ private:
             case SK::Aug: {
                 Expr* t = s->e.get();
                 uint32_t op = binop(s->op, l);
-                if (t->k == EK::Name) {
+                if (int sl = t->k == EK::Name ? localSlot(t->s) : -1; sl >= 0 && sl < 0x10000) {
+                    expr(s->v.get()); emit(OP_AUG_LOCAL, (uint32_t)sl | (op << 16), l);   // x op= v na zmiennej lokalnej
+                } else if (t->k == EK::Name) {
                     loadName(t->s, l); expr(s->v.get()); emit(OP_BIN, op, l); storeName(t->s, l);
                 } else if (t->k == EK::Attr) {
                     expr(t->a.get()); emit(OP_DUP, 0, l); emit(OP_GET_ATTR, nameConst(t->s), l);
@@ -250,9 +259,10 @@ private:
                 emit(OP_SET_LOCAL, it, l);
                 uint32_t start = here();
                 cur->loops.push_back({start, {}, {}, cur->tries.size()});
-                size_t fi = emit(OP_FOR_ITER, it, l);
-                raw(0, l);                      // cel skoku po wyczerpaniu
-                store(s->e.get());
+                int vs = s->e->k == EK::Name ? localSlot(s->e->s) : -1;
+                size_t fi;
+                if (vs >= 0 && vs < 0x1000 && it < 0x1000) { fi = emit(OP_FOR_LOCAL, (uint32_t)it | ((uint32_t)vs << 12), l); raw(0, l); }
+                else { fi = emit(OP_FOR_ITER, it, l); raw(0, l); store(s->e.get()); }
                 block(s->body);
                 emit(OP_JUMP, start, l);
                 patchRaw(fi + 1, here());
@@ -485,11 +495,25 @@ private:
                 expr(e->a.get());
                 emit(e->s == "not" ? OP_NOT : e->s == "-" ? OP_NEG : e->s == "~" ? OP_BNOT : OP_POS, 0, l);
                 break;
-            case EK::Bin: expr(e->a.get()); expr(e->b.get()); emit(OP_BIN, binop(e->s, l), l); break;
+            case EK::Bin: {
+                expr(e->a.get());
+                uint32_t op = binop(e->s, l);
+                if (e->b->k == EK::Num) { uint32_t k = constant(Value::num(e->b->num)); if (k < 0x100000) { emit(OP_BIN_K, op | (k << 4), l); break; } }
+                expr(e->b.get());
+                emit(OP_BIN, op, l);
+                break;
+            }
             case EK::And: { expr(e->a.get()); size_t j = emit(OP_JUMP_IF_FALSE_KEEP, 0, l); emit(OP_POP, 0, l); expr(e->b.get()); patch(j, here()); break; }
             case EK::Or: { expr(e->a.get()); size_t j = emit(OP_JUMP_IF_TRUE_KEEP, 0, l); emit(OP_POP, 0, l); expr(e->b.get()); patch(j, here()); break; }
             case EK::Compare: {
-                if (e->ops.size() == 1) { expr(e->items[0].get()); expr(e->items[1].get()); emit(OP_CMP, cmpop(e->ops[0]), l); break; }
+                if (e->ops.size() == 1) {
+                    expr(e->items[0].get());
+                    uint32_t c = cmpop(e->ops[0]);
+                    if (e->items[1]->k == EK::Num && c <= C_NE) { uint32_t k = constant(Value::num(e->items[1]->num)); if (k < 0x100000) { emit(OP_CMP_K, c | (k << 4), l); break; } }
+                    expr(e->items[1].get());
+                    emit(OP_CMP, c, l);
+                    break;
+                }
                 int t = newTemp();
                 std::vector<size_t> ends;
                 expr(e->items[0].get());
@@ -524,6 +548,10 @@ private:
                 break;
             case EK::Attr:
                 if (isSuper(e->a.get())) { loadSelf(l); emit(OP_GET_SUPER, nameConst(e->s), l); break; }
+                if (int sl = e->a->k == EK::Name ? localSlot(e->a->s) : -1; sl >= 0 && sl < 0x100) {
+                    uint32_t k = nameConst(e->s);
+                    if (k < 0x10000) { emit(OP_LOCAL_ATTR, (uint32_t)sl | (k << 8), l); break; }     // self.x
+                }
                 expr(e->a.get());
                 emit(OP_GET_ATTR, nameConst(e->s), l);
                 break;

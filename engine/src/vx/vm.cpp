@@ -12,7 +12,9 @@ namespace vx {
 
 // ====================================================================== wartości
 
-size_t ValueHash::operator()(const Value& v) const {
+static size_t hashDepth(const Value& v, int depth);
+size_t ValueHash::operator()(const Value& v) const { return hashDepth(v, 0); }
+static size_t hashDepth(const Value& v, int depth) {
     switch (v.t) {
         case VT::Nil: return 0x9e3779b9;
         case VT::Bool: return v.b ? 1231 : 1237;
@@ -21,7 +23,8 @@ size_t ValueHash::operator()(const Value& v) const {
             if (v.o->type == OT::Str) return ((ObjStr*)v.o)->hash;
             if (v.o->type == OT::List && ((ObjList*)v.o)->tuple) {
                 size_t h = 17;
-                for (auto& x : ((ObjList*)v.o)->v) h = h * 31 + ValueHash()(x);
+                if (depth > 32) return h;           // głębsze poziomy nie wchodzą do skrótu (bez rekurencji bez końca)
+                for (auto& x : ((ObjList*)v.o)->v) h = h * 31 + hashDepth(x, depth + 1);
                 return h;
             }
             return std::hash<void*>()(v.o);
@@ -29,7 +32,9 @@ size_t ValueHash::operator()(const Value& v) const {
     return 0;
 }
 
-bool ValueEq::operator()(const Value& a, const Value& b) const {
+static bool eqDepth(const Value& a, const Value& b, int depth);
+bool ValueEq::operator()(const Value& a, const Value& b) const { return eqDepth(a, b, 0); }
+static bool eqDepth(const Value& a, const Value& b, int depth) {
     if (a.t != b.t) return false;
     switch (a.t) {
         case VT::Nil: return true;
@@ -40,7 +45,8 @@ bool ValueEq::operator()(const Value& a, const Value& b) const {
             if (a.o->type == OT::List && b.o->type == OT::List && ((ObjList*)a.o)->tuple && ((ObjList*)b.o)->tuple) {
                 auto& x = ((ObjList*)a.o)->v; auto& y = ((ObjList*)b.o)->v;
                 if (x.size() != y.size()) return false;
-                for (size_t i = 0; i < x.size(); i++) if (!(*this)(x[i], y[i])) return false;
+                if (depth > 200) throw VxError("Za głębokie zagnieżdżenie krotek w kluczu");
+                for (size_t i = 0; i < x.size(); i++) if (!eqDepth(x[i], y[i], depth + 1)) return false;
                 return true;
             }
             return false;   // napisy są internowane – równe napisy to ten sam obiekt
@@ -87,17 +93,92 @@ VM::VM() {
 
 VM::~VM() {
     Obj* o = objects;
-    while (o) { Obj* n = o->next; delete o; o = n; }
+    while (o) { Obj* n = o->next; freeObj(o); o = n; }
     delete globals;
     delete modules;
+    for (void* c : poolChunks) ::operator delete(c);
 }
 
-ObjStr* VM::str(const std::string& s) {
-    auto it = strings.find(s);
-    if (it != strings.end()) return it->second;
+
+void VM::stackOverflow() { error("Przepełnienie stosu"); }
+void VM::outOfBudget() {
+    instructionsLeft = 1000;   // zapas na obsługę błędu
+    VxError e("Skrypt liczy za długo bez przerwy (nieskończona pętla?) – limit instrukcji na klatkę");
+    e.fatal = true;            // except tego nie złapie – inaczej skrypt mógłby łapać limit w pętli bez końca
+    throw e;
+}
+void VM::outOfMemory() {
+    VxError e("Za dużo obiektów w pamięci skryptu");
+    e.fatal = true;
+    throw e;
+}
+
+void* VM::poolAlloc(size_t n, uint8_t& cls) {
+    if (n > POOL_MAX) {
+        cls = 0;
+        if (poolBytes + n > limits.maxPoolBytes) outOfMemory();
+        void* p = ::operator new(n);
+        poolBytes += n;
+        return p;
+    }
+    size_t c = (n + POOL_GRAN - 1) / POOL_GRAN;
+    FreeNode*& head = freeLists[c];
+    if (!head) {
+        // nowy kawałek 256 KB pocięty na bloki tej klasy (bloki co 16 B → wyrównanie 16 B)
+        constexpr size_t CHUNK = 256 * 1024;
+        if (poolBytes + CHUNK > limits.maxPoolBytes) outOfMemory();
+        char* mem = (char*)::operator new(CHUNK);
+        try { poolChunks.push_back(mem); } catch (...) { ::operator delete(mem); throw; }
+        poolBytes += CHUNK;
+        size_t sz = c * POOL_GRAN;
+        for (size_t off = 0; off + sz <= CHUNK; off += sz) { auto* f = (FreeNode*)(mem + off); f->next = head; head = f; }
+    }
+    FreeNode* r = head;
+    head = r->next;
+    cls = (uint8_t)c;
+    return r;
+}
+
+void VM::poolFree(void* p, uint8_t c, size_t big) {
+    if (!c) { ::operator delete(p); poolBytes -= std::min(poolBytes, big); return; }
+    auto* f = (FreeNode*)p;
+    f->next = freeLists[c];
+    freeLists[c] = f;
+}
+
+void VM::freeObj(Obj* o) {
+    uint8_t c = o->pool;
+    size_t big = o->bigSize;
+    o->~Obj();
+    if (!c) { ::operator delete((void*)o); poolBytes -= std::min(poolBytes, big); return; }
+    auto* f = (FreeNode*)(void*)o;
+    f->next = freeLists[c];
+    freeLists[c] = f;
+}
+
+void VM::internInsert(ObjStr* s) {
+    size_t mask = itab.size() - 1;
+    size_t h = s->hash & mask;
+    while (itab[h]) h = (h + 1) & mask;
+    itab[h] = s;
+}
+
+ObjStr* VM::str(std::string_view s) {
+    size_t h = std::hash<std::string_view>()(s);
+    if (!itab.empty()) {
+        size_t mask = itab.size() - 1;
+        for (size_t i = h & mask; itab[i]; i = (i + 1) & mask)
+            if (itab[i]->hash == h && itab[i]->s == s) return itab[i];
+    }
     if (s.size() > limits.maxString) error("Napis jest za długi");
-    ObjStr* o = alloc<ObjStr>(s, std::hash<std::string>()(s));
-    strings.emplace(s, o);
+    if ((icount + 1) * 2 > itab.size()) {
+        std::vector<ObjStr*> old = std::move(itab);
+        itab.assign(std::max<size_t>(1024, old.size() * 2), nullptr);
+        for (ObjStr* x : old) if (x) internInsert(x);
+    }
+    ObjStr* o = alloc<ObjStr>(std::string(s), h);
+    internInsert(o);
+    icount++;
     return o;
 }
 
@@ -206,15 +287,26 @@ void VM::gc() {
     for (auto& [n, c] : errClasses) markObj(c);
     for (ObjUpval* u = openUpvals; u; u = u->nextOpen) markObj(u);
     markObj(s_init); markObj(s_str); markObj(s_len);
+    for (auto& [k, v] : nameCache) markObj(v);
     if (markHost) markHost(*this);
     // Słaba tablica napisów
-    for (auto it = strings.begin(); it != strings.end();) { if (!it->second->marked) it = strings.erase(it); else ++it; }
+    {
+        // tablica napisów: zostają tylko żywe (bez nowej alokacji, chyba że tablica jest dużo za duża)
+        static thread_local std::vector<ObjStr*> live;
+        live.clear();
+        for (ObjStr* x : itab) if (x && x->marked) live.push_back(x);
+        size_t n = itab.size();
+        if (n > 4096 && live.size() * 8 < n) { n = 1024; while (n < live.size() * 3) n *= 2; itab.assign(n, nullptr); }
+        else std::fill(itab.begin(), itab.end(), nullptr);
+        for (ObjStr* x : live) internInsert(x);
+        icount = live.size();
+    }
     Obj** link = &objects;
     size_t live = 0;
     while (*link) {
         Obj* o = *link;
         if (o->marked) { o->marked = false; link = &o->next; live++; }
-        else { *link = o->next; delete o; }
+        else { *link = o->next; freeObj(o); }
     }
     nobjects = live;
     nextGc = std::max<size_t>(50000, live * 2);
@@ -272,7 +364,16 @@ int64_t VM::intArg(Value v, const char* what) {
     return (int64_t)std::floor(d);
 }
 
+// Ochrona przed rekurencją C++ na danych skryptu (lista zawierająca samą siebie, bardzo głębokie zagnieżdżenie)
+struct DepthGuard {
+    int& d;
+    explicit DepthGuard(int& x) : d(x) { d++; }
+    ~DepthGuard() { d--; }
+};
+
 std::string VM::toStr(Value v, bool repr) {
+    if (v.isObj() && (v.o->type == OT::List || v.o->type == OT::Dict) && dataDepth >= 100) return "[…]";
+    DepthGuard g(dataDepth);
     switch (v.t) {
         case VT::Nil: return "None";
         case VT::Bool: return v.b ? "True" : "False";
@@ -323,6 +424,8 @@ std::string VM::toStr(Value v, bool repr) {
 }
 
 bool VM::equal(Value a, Value b) {
+    if (dataDepth >= 200) error("Za głębokie zagnieżdżenie danych przy porównaniu");
+    DepthGuard g(dataDepth);
     if (a.t != b.t) {
         if (a.isNum() && b.isBool()) return a.n == (b.b ? 1 : 0);
         if (a.isBool() && b.isNum()) return b.n == (a.b ? 1 : 0);
@@ -347,6 +450,8 @@ bool VM::equal(Value a, Value b) {
 }
 
 int VM::compare(Value a, Value b) {
+    if (dataDepth >= 200) error("Za głębokie zagnieżdżenie danych przy porównaniu");
+    DepthGuard g(dataDepth);
     if (a.isNum() && b.isNum()) return a.n < b.n ? -1 : a.n > b.n ? 1 : 0;
     if ((a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) { double x = numArg(a, ""), y = numArg(b, ""); return x < y ? -1 : x > y ? 1 : 0; }
     if (a.isObj() && b.isObj()) {
@@ -362,7 +467,7 @@ int VM::compare(Value a, Value b) {
             if (done) return truthy(r) ? -1 : (equal(a, b) ? 0 : 1);
         }
     }
-    error(std::string("Nie można porównać: ") + typeName(a) + " i " + typeName(b));
+    fail("TypeError", std::string("Nie można porównać: ") + typeName(a) + " i " + typeName(b));
 }
 
 int64_t VM::length(Value v) {
@@ -384,12 +489,19 @@ int64_t VM::length(Value v) {
 Value VM::instanceOp(Value a, const char* name, Value b, bool& done) {
     done = false;
     if (!a.isObj() || a.o->type != OT::Inst) return Value::nil();
-    Value* m = ((ObjInst*)a.o)->cls->lookup(str(name));
+    // nazwy metod specjalnych internowane raz (klucz: adres stałego napisu w kodzie C++)
+    ObjStr*& key = nameCache[name];
+    if (!key) key = str(name);
+    Value* m = ((ObjInst*)a.o)->cls->lookup(key);
     if (!m) return Value::nil();
     done = true;
+    bool unary = b.isNil() && (std::strcmp(name, "__len__") == 0 || std::strcmp(name, "__neg__") == 0);
+    if (m->isObj() && (m->o->type == OT::Closure || m->o->type == OT::Native)) {
+        Value args[2] = {a, b};               // metoda: self jako pierwszy argument, bez tworzenia obiektu metody
+        return callValue(*m, unary ? 1 : 2, args);
+    }
     Value fn = Value::obj(alloc<ObjBound>(a, *m));
-    if (b.isNil() && std::strcmp(name, "__len__") == 0) return callValue(fn, 0, nullptr);
-    return callValue(fn, 1, &b);
+    return unary ? callValue(fn, 0, nullptr) : callValue(fn, 1, &b);
 }
 
 static int64_t normIndex(VM& vm, int64_t i, int64_t n) {
@@ -424,7 +536,7 @@ Value VM::getIndex(Value obj, Value idx) {
         case OT::Inst: { bool done = false; Value r = instanceOp(obj, "__getitem__", idx, done); if (done) return r; break; }
         default: break;
     }
-    error(std::string("Nie można indeksować typu ") + typeName(obj));
+    fail("TypeError", std::string("Nie można indeksować typu ") + typeName(obj));
 }
 
 void VM::setIndex(Value obj, Value idx, Value v) {
@@ -506,14 +618,30 @@ Value VM::iterate(Value src) {
             case OT::Iter: return src;
             case OT::List: case OT::Str: case OT::Dict: case OT::Range: return Value::obj(alloc<ObjIter>(src));
             case OT::Inst: {
-                Value* m = ((ObjInst*)src.o)->cls->lookup(str("__iter__"));
-                if (m) return iterate(callValue(Value::obj(alloc<ObjBound>(src, *m)), 0, nullptr));
-                break;
+                // protokół iteratora: __iter__() zwraca kolekcję albo obiekt z __next__ (StopIteration kończy)
+                Value cur = src;
+                for (int depth = 0; depth < 8; depth++) {
+                    if (!cur.isObj() || cur.o->type != OT::Inst) return iterate(cur);
+                    auto* in = (ObjInst*)cur.o;
+                    if (depth > 0 && in->cls->lookup(str("__next__"))) return Value::obj(alloc<ObjIter>(cur));
+                    Value* m = in->cls->lookup(str("__iter__"));
+                    if (!m) {
+                        if (in->cls->lookup(str("__next__"))) return Value::obj(alloc<ObjIter>(cur));
+                        break;
+                    }
+                    Value next = callValue(*m, 1, &cur);
+                    if (next.isObj() && next.o == cur.o) {      // __iter__ zwraca self
+                        if (!in->cls->lookup(str("__next__"))) error("__iter__ zwrócił obiekt bez __next__");
+                        return Value::obj(alloc<ObjIter>(cur));
+                    }
+                    cur = next;
+                }
+                error("Za głęboko zagnieżdżone __iter__");
             }
             default: break;
         }
     }
-    error(std::string("Nie można iterować po typie ") + typeName(src));
+    fail("TypeError", std::string("Nie można iterować po typie ") + typeName(src));
 }
 
 bool VM::iterNext(ObjIter* it, Value& out) {
@@ -530,6 +658,27 @@ bool VM::iterNext(ObjIter* it, Value& out) {
             it->i = e;
             out = strv(str_.substr(st, e - st));
             return true;
+        }
+        case OT::Inst: {
+            Value* m = ((ObjInst*)s.o)->cls->lookup(str("__next__"));
+            if (!m) return false;
+            // StopIteration kończy pętlę; stan VM (ramki, stos, bloki try) wraca do sprzed wywołania
+            size_t fr = frames.size(), st = sp, hd = handlers.size();
+            try {
+                out = callValue(*m, 1, &s);
+                return true;
+            } catch (VxError& e) {
+                if (e.fatal) throw;
+                bool stop = e.kind == "StopIteration";
+                if (!stop && e.payload.isObj() && e.payload.o->type == OT::Inst) {
+                    auto c = errClasses.find("StopIteration");
+                    for (ObjClass* k = ((ObjInst*)e.payload.o)->cls; k && c != errClasses.end(); k = k->base) if (k == c->second) { stop = true; break; }
+                }
+                if (!stop) throw;
+                closeUpvals(st);
+                frames.resize(fr); sp = st; handlers.resize(hd);
+                return false;
+            }
         }
         default: return false;
     }
@@ -551,11 +700,11 @@ bool VM::contains(Value c, Value item) {
         case OT::Inst: { bool done = false; Value r = instanceOp(c, "__contains__", item, done); if (done) return truthy(r); break; }
         default: break;
     }
-    error(std::string("'in' nie działa dla typu ") + typeName(c));
+    fail("TypeError", std::string("'in' nie działa dla typu ") + typeName(c));
 }
 
 static std::string percentFormat(VM& vm, const std::string& fmt, Value args) {
-    std::vector<Value> a;
+    ValVec a;
     if (args.isObj() && args.o->type == OT::List && ((ObjList*)args.o)->tuple) a = ((ObjList*)args.o)->v; else a.push_back(args);
     std::string out;
     size_t k = 0;
@@ -565,6 +714,7 @@ static std::string percentFormat(VM& vm, const std::string& fmt, Value args) {
         size_t j = i + 1;
         std::string spec;
         while (j < fmt.size() && std::strchr("0123456789.-+ ", fmt[j])) spec += fmt[j++];
+        if (spec.size() > 6) vm.error("%: za długa specyfikacja formatu");     // szerokość/precyzja ograniczone
         if (j >= fmt.size()) break;
         char t = fmt[j];
         if (k >= a.size()) vm.error("Za mało argumentów dla %");
@@ -629,7 +779,8 @@ Value VM::binary(int op, Value a, Value b) {
         if (op == B_MUL && b.isNum()) {
             int64_t n = intArg(b, "*");
             if (n <= 0) return strv("");
-            if ((size_t)n * s.size() > limits.maxString) error("Napis byłby za długi");
+            if (!s.empty() && (uint64_t)n > limits.maxString / s.size()) error("Napis byłby za długi");     // bez przepełnienia mnożenia
+            budget((int64_t)(n * s.size() / 256) + 1);
             std::string t; t.reserve(s.size() * n); for (int64_t i = 0; i < n; i++) t += s;
             return strv(t);
         }
@@ -641,6 +792,7 @@ Value VM::binary(int op, Value a, Value b) {
         if (op == B_ADD && b.isObj() && b.o->type == OT::List) {
             ObjList* r2 = list(); r2->tuple = l->tuple;
             if (l->v.size() + ((ObjList*)b.o)->v.size() > limits.maxCollection) error("Lista byłaby za długa");
+            budget((int64_t)(l->v.size() + ((ObjList*)b.o)->v.size()) / 32 + 1);
             r2->v = l->v; r2->v.insert(r2->v.end(), ((ObjList*)b.o)->v.begin(), ((ObjList*)b.o)->v.end());
             return Value::obj(r2);
         }
@@ -648,7 +800,8 @@ Value VM::binary(int op, Value a, Value b) {
             int64_t n = intArg(b, "*");
             ObjList* r2 = list(); r2->tuple = l->tuple;
             if (n > 0) {
-                if ((size_t)n * l->v.size() > limits.maxCollection) error("Lista byłaby za długa");
+                if (!l->v.empty() && (uint64_t)n > limits.maxCollection / l->v.size()) error("Lista byłaby za długa");
+                budget((int64_t)(n * l->v.size()) / 32 + 1);
                 for (int64_t i = 0; i < n; i++) r2->v.insert(r2->v.end(), l->v.begin(), l->v.end());
             }
             return Value::obj(r2);
@@ -672,11 +825,11 @@ static std::string formatSpec(VM& vm, Value v, const std::string& spec) {
     bool zero = false;
     if (i < spec.size() && spec[i] == '0') { zero = true; i++; }
     int width = 0;
-    while (i < spec.size() && std::isdigit((unsigned char)spec[i])) width = width * 10 + (spec[i++] - '0');
+    while (i < spec.size() && std::isdigit((unsigned char)spec[i])) { width = width * 10 + (spec[i++] - '0'); if (width > 100000) vm.error("format: za duża szerokość"); }
     bool comma = false;
     if (i < spec.size() && (spec[i] == ',' || spec[i] == '_')) { comma = true; i++; }
     int prec = -1;
-    if (i < spec.size() && spec[i] == '.') { i++; prec = 0; while (i < spec.size() && std::isdigit((unsigned char)spec[i])) prec = prec * 10 + (spec[i++] - '0'); }
+    if (i < spec.size() && spec[i] == '.') { i++; prec = 0; while (i < spec.size() && std::isdigit((unsigned char)spec[i])) { prec = prec * 10 + (spec[i++] - '0'); if (prec > 100) vm.error("format: za duża precyzja"); } }
     char type = i < spec.size() ? spec[i] : 0;
     std::string body;
     char b[512];
@@ -747,6 +900,7 @@ void VM::closeUpvals(size_t from) {
 }
 
 void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const KwArgs* kw, bool init) {
+    budget(8);
     if ((int)frames.size() >= std::min(limits.maxDepth, 1000)) error("Za głęboka rekurencja (limit " + std::to_string(limits.maxDepth) + ")");
     ObjFunc* f = cl->fn;
     const int self = f->isMethod ? 1 : 0;
@@ -894,14 +1048,11 @@ void VM::execute(size_t stopDepth) {
 #define SAVE() (f->ip = ip)
 #define KSTR(i) ((ObjStr*)(*consts)[i].o)
 
+    int tick = 64;      // budżet liczony co 64 instrukcje (lokalny licznik w rejestrze – tanio)
     while (true) {
         try {
             while (true) {
-                if (--instructionsLeft < 0) {
-                    SAVE();
-                    instructionsLeft = 1000;   // zapas na obsługę błędu
-                    throw VxError("Skrypt liczy za długo bez przerwy (nieskończona pętla?) – limit instrukcji na klatkę");
-                }
+                if (--tick == 0) [[unlikely]] { tick = 64; SAVE(); budget(64); }
                 uint32_t w = *ip++;
                 uint32_t arg = argOf(w);
                 switch (opOf(w)) {
@@ -916,12 +1067,29 @@ void VM::execute(size_t stopDepth) {
                     case OP_GET_LOCAL: push(slots[arg]); break;
                     case OP_SET_LOCAL: slots[arg] = pop(); break;
                     case OP_GET_GLOBAL: {
-                        Value* v = globals->find((*consts)[arg]);
-                        if (!v) { SAVE(); error("Nazwa '" + KSTR(arg)->s + "' nie istnieje"); }
-                        push(*v);
+                        // pamięć podręczna: indeks zmiennej w globals (sprawdzany, bo słownik może się zmienić)
+                        auto& gc_ = f->cl->fn->gcache;
+                        if (gc_.size() <= arg) gc_.resize(f->cl->fn->consts.size(), 0);
+                        uint32_t c = gc_[arg];
+                        const Value& key = (*consts)[arg];
+                        if (c && c <= globals->keys.size() && globals->keys[c - 1].o == key.o) [[likely]] { push(globals->vals[c - 1]); break; }
+                        size_t i = globals->slot(key);
+                        if (i == SIZE_MAX) { SAVE(); error("Nazwa '" + KSTR(arg)->s + "' nie istnieje"); }
+                        gc_[arg] = (uint32_t)(i + 1);
+                        push(globals->vals[i]);
                         break;
                     }
-                    case OP_SET_GLOBAL: globals->set((*consts)[arg], pop()); break;
+                    case OP_SET_GLOBAL: {
+                        auto& gc_ = f->cl->fn->gcache;
+                        if (gc_.size() <= arg) gc_.resize(f->cl->fn->consts.size(), 0);
+                        uint32_t c = gc_[arg];
+                        const Value& key = (*consts)[arg];
+                        if (c && c <= globals->keys.size() && globals->keys[c - 1].o == key.o) [[likely]] { globals->vals[c - 1] = pop(); break; }
+                        globals->set(key, pop());
+                        size_t i = globals->slot(key);
+                        if (i != SIZE_MAX) gc_[arg] = (uint32_t)(i + 1);
+                        break;
+                    }
                     case OP_GET_UPVAL: push(*f->cl->up[arg]->loc); break;
                     case OP_SET_UPVAL: *f->cl->up[arg]->loc = pop(); break;
                     case OP_GET_ATTR: { SAVE(); Value o = pop(); push(getAttr(o, KSTR(arg))); break; }
@@ -988,11 +1156,116 @@ void VM::execute(size_t stopDepth) {
                         } else fail("TypeError", std::string("Wycinek nie działa dla typu ") + typeName(o));
                         break;
                     }
+                    case OP_BIN_K: {
+                        Value b = (*consts)[arg >> 4], a = pop();
+                        if (a.isNum()) [[likely]] {
+                            double x = a.n, y = b.n;
+                            switch (arg & 15) {
+                                case B_ADD: push(Value::num(x + y)); continue;
+                                case B_SUB: push(Value::num(x - y)); continue;
+                                case B_MUL: push(Value::num(x * y)); continue;
+                                case B_DIV: if (y != 0) { push(Value::num(x / y)); continue; } break;
+                                case B_MOD: if (y > 0 && x >= 0 && x < 9007199254740992.0 && x == (int64_t)x && y == (int64_t)y) { push(Value::num((double)((int64_t)x % (int64_t)y))); continue; } break;
+                                default: break;
+                            }
+                        }
+                        SAVE();
+                        push(binary(arg & 15, a, b));
+                        break;
+                    }
+                    case OP_AUG_LOCAL: {
+                        Value b = pop();
+                        Value& a = slots[arg & 0xFFFF];
+                        uint32_t op = arg >> 16;
+                        if (a.isNum() && b.isNum()) [[likely]] {
+                            if (op == B_ADD) { a.n += b.n; break; }
+                            if (op == B_SUB) { a.n -= b.n; break; }
+                            if (op == B_MUL) { a.n *= b.n; break; }
+                        }
+                        SAVE();
+                        Value r = binary((int)op, a, b);
+                        slots[arg & 0xFFFF] = r;
+                        break;
+                    }
+                    case OP_CMP_K: {
+                        Value b = (*consts)[arg >> 4], a = pop();
+                        if (a.isNum()) [[likely]] {
+                            double x = a.n, y = b.n;
+                            bool r;
+                            switch (arg & 15) {
+                                case C_LT: r = x < y; break; case C_GT: r = x > y; break;
+                                case C_LE: r = x <= y; break; case C_GE: r = x >= y; break;
+                                case C_EQ: r = x == y; break; default: r = x != y;
+                            }
+                            push(Value::boolean(r));
+                            break;
+                        }
+                        SAVE();
+                        bool r;
+                        switch (arg & 15) {
+                            case C_EQ: r = equal(a, b); break;
+                            case C_NE: r = !equal(a, b); break;
+                            case C_LT: r = compare(a, b) < 0; break;
+                            case C_GT: r = compare(a, b) > 0; break;
+                            case C_LE: r = compare(a, b) <= 0; break;
+                            default: r = compare(a, b) >= 0;
+                        }
+                        push(Value::boolean(r));
+                        break;
+                    }
+                    case OP_LOCAL_ATTR: {
+                        Value o = slots[arg & 0xFF];
+                        ObjStr* name = KSTR(arg >> 8);
+                        if (o.isObj() && o.o->type == OT::Inst) {
+                            auto& fl = ((ObjInst*)o.o)->fields;
+                            auto it = fl.find(name);
+                            if (it != fl.end()) { push(it->second); break; }
+                        }
+                        SAVE();
+                        push(getAttr(o, name));
+                        break;
+                    }
+                    case OP_FOR_LOCAL: {
+                        uint32_t target = *ip++;
+                        auto* it = (ObjIter*)slots[arg & 0xFFF].o;
+                        Value& var = slots[arg >> 12];
+                        if (it->src.isObj() && it->src.o->type == OT::Range) [[likely]] {
+                            auto* r = (ObjRange*)it->src.o;
+                            double v = r->start + (double)it->i * r->step;
+                            if (r->step > 0 ? v < r->stop : v > r->stop) { it->i++; var = Value::num(v); }
+                            else ip = f->cl->fn->code.data() + target;
+                            break;
+                        }
+                        if (it->src.isObj() && it->src.o->type == OT::List) {
+                            auto& lv = ((ObjList*)it->src.o)->v;
+                            if (it->i < (int64_t)lv.size()) var = lv[it->i++];
+                            else ip = f->cl->fn->code.data() + target;
+                            break;
+                        }
+                        SAVE();
+                        Value x;
+                        if (iterNext(it, x)) slots[arg >> 12] = x;
+                        else ip = f->cl->fn->code.data() + target;
+                        break;
+                    }
                     case OP_BIN: {
                         Value b = pop(), a = pop();
-                        if (a.isNum() && b.isNum() && arg <= B_MUL) {
-                            push(Value::num(arg == B_ADD ? a.n + b.n : arg == B_SUB ? a.n - b.n : a.n * b.n));
-                            break;
+                        if (a.isNum() && b.isNum()) [[likely]] {
+                            double x = a.n, y = b.n;
+                            switch (arg) {
+                                case B_ADD: push(Value::num(x + y)); continue;
+                                case B_SUB: push(Value::num(x - y)); continue;
+                                case B_MUL: push(Value::num(x * y)); continue;
+                                case B_DIV: if (y != 0) { push(Value::num(x / y)); continue; } break;
+                                case B_IDIV: if (y != 0) { push(Value::num(std::floor(x / y))); continue; } break;
+                                case B_MOD: if (y != 0) {
+                                    double r = (y > 0 && x >= 0 && x < 9007199254740992.0 && y < 9007199254740992.0 && x == (int64_t)x && y == (int64_t)y)
+                                        ? (double)((int64_t)x % (int64_t)y) : std::fmod(x, y);
+                                    if (r != 0 && ((r < 0) != (y < 0))) r += y;
+                                    push(Value::num(r)); continue;
+                                } break;
+                                default: break;
+                            }
                         }
                         SAVE();
                         push(binary(arg, a, b));
@@ -1036,7 +1309,12 @@ void VM::execute(size_t stopDepth) {
                         push(Value::boolean(r));
                         break;
                     }
-                    case OP_JUMP: ip = f->cl->fn->code.data() + arg; if (gcPending) safePoint(); break;
+                    case OP_JUMP: {
+                        const uint32_t* to = f->cl->fn->code.data() + arg;
+                        if (to < ip && gcPending) { SAVE(); safePoint(); }
+                        ip = to;
+                        break;
+                    }
                     case OP_JUMP_IF_FALSE: { Value c = pop(); if (!truthy(c)) ip = f->cl->fn->code.data() + arg; break; }
                     case OP_JUMP_IF_FALSE_KEEP: if (!truthy(peek())) ip = f->cl->fn->code.data() + arg; break;
                     case OP_JUMP_IF_TRUE_KEEP: if (truthy(peek())) ip = f->cl->fn->code.data() + arg; break;
@@ -1152,7 +1430,7 @@ void VM::execute(size_t stopDepth) {
                     case OP_UNPACK: {
                         SAVE();
                         Value v = pop();
-                        std::vector<Value> items;
+                        ValVec items;
                         if (v.isObj() && v.o->type == OT::List) items = ((ObjList*)v.o)->v;
                         else {
                             Value it = iterate(v);
@@ -1166,14 +1444,34 @@ void VM::execute(size_t stopDepth) {
                     case OP_GET_ITER: { SAVE(); Value v = pop(); push(iterate(v)); break; }
                     case OP_FOR_ITER: {
                         uint32_t target = *ip++;
+                        auto* it = (ObjIter*)slots[arg].o;
+                        if (it->src.isObj() && it->src.o->type == OT::Range) [[likely]] {
+                            auto* r = (ObjRange*)it->src.o;
+                            double v = r->start + (double)it->i * r->step;
+                            if (r->step > 0 ? v < r->stop : v > r->stop) { it->i++; push(Value::num(v)); }
+                            else ip = f->cl->fn->code.data() + target;
+                            break;
+                        }
+                        if (it->src.isObj() && it->src.o->type == OT::List) {
+                            auto& lv = ((ObjList*)it->src.o)->v;
+                            if (it->i < (int64_t)lv.size()) push(lv[it->i++]);
+                            else ip = f->cl->fn->code.data() + target;
+                            break;
+                        }
+                        SAVE();
                         Value x;
-                        if (iterNext((ObjIter*)slots[arg].o, x)) push(x);
+                        if (iterNext(it, x)) push(x);
                         else ip = f->cl->fn->code.data() + target;
                         break;
                     }
                     case OP_BUILD_STRING: {
                         std::string s;
-                        for (size_t i = sp - arg; i < sp; i++) s += ((ObjStr*)stack[i].o)->s;
+                        for (size_t i = sp - arg; i < sp; i++) {
+                            const Value& part = stack[i];
+                            if (part.isObj()) s += ((ObjStr*)part.o)->s;
+                            else s += toStr(part);
+                            if (s.size() > limits.maxString) { SAVE(); error("Napis jest za długi"); }
+                        }
                         sp -= arg;
                         SAVE();
                         push(strv(s));
@@ -1182,7 +1480,8 @@ void VM::execute(size_t stopDepth) {
                     case OP_FORMAT: {
                         SAVE();
                         Value v = pop();
-                        if (arg == 0xFFFFFF) push(v.isObj() && v.o->type == OT::Str ? v : strv(toStr(v)));
+                        // liczby, napisy itp. bez formatu: zamiana na tekst dopiero w BUILD_STRING (bez napisów pośrednich)
+                        if (arg == 0xFFFFFF) push(!v.isObj() || v.o->type == OT::Str ? v : strv(toStr(v)));
                         else push(strv(formatSpec(*this, v, KSTR(arg)->s)));
                         break;
                     }
@@ -1222,6 +1521,7 @@ void VM::execute(size_t stopDepth) {
                     case OP_TRY_END: if (!handlers.empty()) handlers.pop_back(); break;
                     case OP_RAISE: {
                         SAVE();
+                        budget(16);
                         Value v = arg == 1 ? curExc : pop();
                         if (arg == 1 && v.isNil()) error("raise bez argumentu działa tylko w bloku except");
                         throwValue(v);
@@ -1263,7 +1563,7 @@ void VM::execute(size_t stopDepth) {
                         if (gcPending) safePoint();
                         Value starKw = pop(), named = pop(), star = pop(), pos = pop();
                         size_t callee = sp - 1;
-                        std::vector<Value> args = ((ObjList*)pos.o)->v;
+                        ValVec args = ((ObjList*)pos.o)->v;
                         if (!star.isNil()) {
                             if (star.isObj() && star.o->type == OT::List) { auto& v = ((ObjList*)star.o)->v; args.insert(args.end(), v.begin(), v.end()); }
                             else { Value it = iterate(star); push(it); Value x; while (iterNext((ObjIter*)it.o, x)) { args.push_back(x); if (args.size() > 10000) error("*lista: za dużo argumentów"); } sp--; }
@@ -1317,7 +1617,7 @@ void VM::execute(size_t stopDepth) {
                         int64_t n = (int64_t)l.size();
                         auto bound = [&](Value b, int64_t def) { if (b.isNil()) return def; int64_t k = intArg(b, "wycinek"); if (k < 0) k += n; return std::max<int64_t>(0, std::min<int64_t>(n, k)); };
                         int64_t a = bound(lo, 0), b = std::max(a, bound(hi, n));
-                        std::vector<Value> items;
+                        ValVec items;
                         if (v.isObj() && v.o->type == OT::List) items = ((ObjList*)v.o)->v;
                         else { Value it = iterate(v); Value x; while (iterNext((ObjIter*)it.o, x)) items.push_back(x); }
                         l.erase(l.begin() + a, l.begin() + b);
@@ -1331,7 +1631,7 @@ void VM::execute(size_t stopDepth) {
         } catch (VxError& e) {
             int line = e.line ? e.line : currentLine();
             // Najbliższy blok try w ramkach tego wykonania
-            if (!handlers.empty() && handlers.back().frame >= stopDepth && handlers.back().frame < frames.size()) {
+            if (!e.fatal && !handlers.empty() && handlers.back().frame >= stopDepth && handlers.back().frame < frames.size()) {
                 Handler h = handlers.back();
                 handlers.pop_back();
                 closeUpvals(h.stack);
@@ -1350,6 +1650,7 @@ void VM::execute(size_t stopDepth) {
             }
             VxError up(e.what(), line, e.kind);
             up.payload = e.payload;
+            up.fatal = e.fatal;
             throw up;
         }
     }

@@ -16,6 +16,8 @@ enum Op : uint8_t {
     OP_CLASS, OP_INHERIT, OP_METHOD, OP_GET_SUPER,
     OP_TRY_BEGIN, OP_TRY_END, OP_RAISE, OP_IMPORT, OP_IMPORT_STAR, OP_LIST_APPEND, OP_DICT_SET, OP_SET_SLICE,
     OP_BNOT, OP_EXC_MATCH, OP_CALL_EX, OP_BUILD_SET,
+    // instrukcje złożone (mniej skoków w pętli VM): arg = pola bitowe, patrz compiler.cpp
+    OP_BIN_K, OP_CMP_K, OP_AUG_LOCAL, OP_FOR_LOCAL, OP_LOCAL_ATTR,
 };
 
 // Operatory dla OP_BIN / OP_CMP

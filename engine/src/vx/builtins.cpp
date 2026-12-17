@@ -82,18 +82,22 @@ Value kwarg(const KwArgs* kw, const char* name) {
     return Value::nil();
 }
 
-std::vector<Value> toVec(VM& vm, Value v) {
+ValVec toVec(VM& vm, Value v) {
     if (v.isObj() && v.o->type == OT::List) return ((ObjList*)v.o)->v;
-    std::vector<Value> out;
+    ValVec out;
     Value it = vm.iterate(v);
     vm.roots.push_back(it);
     Value x;
-    while (vm.iterNext((ObjIter*)it.o, x)) { out.push_back(x); if (out.size() > vm.limits.maxCollection) vm.error("Za dużo elementów"); }
+    while (vm.iterNext((ObjIter*)it.o, x)) {
+        out.push_back(x);
+        if (out.size() > vm.limits.maxCollection) vm.error("Za dużo elementów");
+        if ((out.size() & 63) == 0) vm.budget(16);      // praca funkcji wbudowanej też liczy się do limitu
+    }
     vm.roots.pop_back();
     return out;
 }
 
-Value newList(VM& vm, std::vector<Value> v, bool tuple = false) {
+Value newList(VM& vm, ValVec v, bool tuple = false) {
     ObjList* l = vm.list();
     l->v = std::move(v);
     l->tuple = tuple;
@@ -101,7 +105,8 @@ Value newList(VM& vm, std::vector<Value> v, bool tuple = false) {
 }
 
 
-void sortValues(VM& vm, std::vector<Value>& v, Value key, bool reverse) {
+void sortValues(VM& vm, ValVec& v, Value key, bool reverse) {
+    vm.budget((int64_t)v.size() * 2 + 1);
     if (!key.isNil()) {
         std::vector<std::pair<Value, Value>> kv;
         ObjList* keep = vm.list();
@@ -143,7 +148,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             return strv(strip(s, chars, m != "rstrip", m != "lstrip"));
         }
         if (m == "split") {
-            std::vector<Value> out;
+            ValVec out;
             if (argc == 0 || a[0].isNil()) {
                 size_t i = 0;
                 while (i < s.size()) {
@@ -162,7 +167,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             return newList(*this, std::move(out));
         }
         if (m == "splitlines") {
-            std::vector<Value> out; size_t st = 0, k;
+            ValVec out; size_t st = 0, k;
             while ((k = s.find('\n', st)) != std::string::npos) { out.push_back(strv(s.substr(st, k - st))); st = k + 1; }
             if (st < s.size()) out.push_back(strv(s.substr(st)));
             return newList(*this, std::move(out));
@@ -270,7 +275,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             if (m == "clear") { v.clear(); return Value::nil(); }
             if (m == "reverse") { std::reverse(v.begin(), v.end()); return Value::nil(); }
             if (m == "sort") {
-                std::vector<Value> tmp = v;
+                ValVec tmp = v;
                 sortValues(*this, tmp, kwarg(kw, "key"), truthy(kwarg(kw, "reverse")));
                 l->v = tmp;
                 return Value::nil();
@@ -316,7 +321,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         if (m == "keys") return newList(*this, d->keys);
         if (m == "values") return newList(*this, d->vals);
         if (m == "items") {
-            std::vector<Value> out;
+            ValVec out;
             ObjList* keep = list();
             roots.push_back(Value::obj(keep));
             for (size_t i = 0; i < d->keys.size(); i++) { Value t = newList(*this, {d->keys[i], d->vals[i]}, true); keep->v.push_back(t); out.push_back(t); }
@@ -384,7 +389,7 @@ void VM::builtins() {
     def("abs", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::fabs(vm.numArg(a[0], "abs"))); });
     auto minmax = [](bool isMax) {
         return [isMax](VM& vm, int argc, Value* a, const KwArgs* kw) {
-            std::vector<Value> v = argc == 1 ? toVec(vm, a[0]) : std::vector<Value>(a, a + argc);
+            ValVec v = argc == 1 ? toVec(vm, a[0]) : ValVec(a, a + argc);
             if (v.empty()) { Value d = kwarg(kw, "default"); if (kw && !d.isNil()) return d; vm.error(isMax ? "max() z pustej listy" : "min() z pustej listy"); }
             Value key = kwarg(kw, "key");
             Value best = v[0];
@@ -450,13 +455,13 @@ void VM::builtins() {
         return Value::obj(out);
     });
     def("zip", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        std::vector<std::vector<Value>> cols;
+        std::vector<ValVec> cols;
         for (int i = 0; i < argc; i++) cols.push_back(toVec(vm, a[i]));
         size_t n = cols.empty() ? 0 : SIZE_MAX;
         for (auto& c : cols) n = std::min(n, c.size());
         ObjList* out = vm.list();
         vm.roots.push_back(Value::obj(out));
-        for (size_t i = 0; i < n; i++) { std::vector<Value> row; for (auto& c : cols) row.push_back(c[i]); out->v.push_back(newList(vm, row, true)); }
+        for (size_t i = 0; i < n; i++) { ValVec row; for (auto& c : cols) row.push_back(c[i]); out->v.push_back(newList(vm, row, true)); }
         vm.roots.pop_back();
         return Value::obj(out);
     });
@@ -470,7 +475,7 @@ void VM::builtins() {
     });
     def("filter", [](VM& vm, int, Value* a, const KwArgs*) {
         auto v = toVec(vm, a[1]);
-        std::vector<Value> out;
+        ValVec out;
         for (auto& x : v) if (a[0].isNil() ? vm.truthy(x) : vm.truthy(vm.callValue(a[0], 1, &x))) out.push_back(x);
         return newList(vm, std::move(out));
     });
@@ -479,7 +484,7 @@ void VM::builtins() {
     def("isinstance", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "isinstance", argc, 2, 2);
         Value v = a[0], c = a[1];
-        std::vector<Value> classes = (c.isObj() && c.o->type == OT::List) ? ((ObjList*)c.o)->v : std::vector<Value>{c};
+        ValVec classes = (c.isObj() && c.o->type == OT::List) ? ((ObjList*)c.o)->v : ValVec{c};
         for (auto& k : classes) {
             if (k.isObj() && k.o->type == OT::Class && v.isObj() && v.o->type == OT::Inst)
                 for (ObjClass* x = ((ObjInst*)v.o)->cls; x; x = x->base) if (x == (ObjClass*)k.o) return Value::boolean(true);

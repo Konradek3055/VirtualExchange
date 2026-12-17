@@ -43,6 +43,17 @@ static std::vector<Case> cases = {
     {"bitowe", "x = 0b0 if False else 5\nflagi = 1 | 4\nflagi |= 8\nprint(5 & 3, 5 | 3, 5 ^ 3, ~5, 1 << 4, 256 >> 2, flagi, flagi & 4 != 0)", "1 7 6 -6 16 64 13 True\n"},
     {"zbiory", "s = {3, 1, 3, 2}\ns.add(5); s.discard(1)\nt = set([2, 9])\nprint(s, len(s), 2 in s, s | t, s & t, s - t, s ^ t)\nodw = set()\nodw.add((1, 2))\nprint((1, 2) in odw, {x % 3 for x in range(10)}, isinstance(s, set), type(s).__name__ if False else 'z')", "{3, 2, 5} 3 True {3, 2, 5, 9} {2} {3, 5} {3, 5, 9}\nTrue {0, 1, 2} True z\n"},
     {"zdarzenia", "@on('moneta')\ndef zbierz(ile, kto='gracz'):\n    print('moneta', ile, kto)\non('moneta', lambda ile, kto='x': print('licznik', ile))\nprint(send('moneta', 5), send('brak'))\noff('moneta', zbierz)\nsend('moneta', 1, kto='bot')", "moneta 5 gracz\nlicznik 5\n2 0\nlicznik 1\n"},
+    // instrukcje złożone (BIN_K, CMP_K, AUG_LOCAL, FOR_LOCAL, LOCAL_ATTR) – przypadki brzegowe
+    {"zlozone_domkniecia", "def f():\n    n = 0\n    def inc(k):\n        nonlocal n\n        n += k\n    for i in range(5):\n        inc(i)\n        n += 10\n    fs = [lambda i=i: i * 2 for i in range(3)]\n    return n, [g() for g in fs]\nprint(f())", "(60, [0, 2, 4])\n"},
+    {"zlozone_globalne", "x = 1\nx += 2\ndef f():\n    global x\n    x += 3\n    for x in range(2): pass\nf()\nprint(x)", "1\n"},
+    {"zlozone_petle", "def f():\n    out = []\n    for i in range(4):\n        for j in range(4):\n            if j == 2: break\n            if (i + j) % 2: continue\n            out.append((i, j))\n    else:\n        out.append('else')\n    for k in []: pass\n    else: out.append('puste')\n    for k in range(3):\n        if k == 1: break\n    else: out.append('nie')\n    return out, k\nprint(f())", "([(0, 0), (1, 1), (2, 0), (3, 1), 'else', 'puste'], 1)\n"},
+    {"zlozone_atrybuty", "class A:\n    def __init__(s): s.x = 5\n    def get(s): return s.x\n    def run(s):\n        m = s.get\n        t = 'abc'\n        return m() + s.x, t.upper(), s.get()\nprint(A().run())", "(10, 'ABC', 5)\n"},
+    {"zlozone_typy", "def f(x, s):\n    r = [x == 3, x != 3, s == 3, s * 3, '%d!' % 7, x / 2, x // 2, -7 % 3, 2**60 % 7, x % -2]\n    x += 0.5\n    s += 'b'\n    return r, x, s\nprint(f(3, 'a'))", "([True, False, False, 'aaa', '7!', 1.5, 1, 2, 1, -1], 3.5, 'ab')\n"},
+    {"zlozone_bledy", "def f(z):\n    try:\n        return 1 / z\n    except ZeroDivisionError:\n        return 'zero'\ndef g(s):\n    try:\n        return s < 3\n    except TypeError:\n        return 'typ'\nprint(f(0), g('a'), f(4))", "zero typ 0.25\n"},
+    {"for_iter_wlasny", "class R:\n    def __init__(s): s.i = 0\n    def __iter__(s): return s\n    def __next__(s):\n        s.i += 1\n        if s.i > 3: raise StopIteration\n        return s.i\ndef f():\n    t = 0\n    for v in R(): t += v\n    return t\nprint(f())", "6\n"},
+    {"lista_w_sobie", "a = [1]\na.append(a)\nprint(len(str(a)) > 10, a[1][1][0])", "True 1\n"},
+    {"iteratory", "class Self:\n    def __init__(s, n): s.n = n\n    def __iter__(s): return s\n    def __next__(s):\n        if s.n <= 0: raise StopIteration\n        s.n -= 1\n        return s.n\nclass Inna:\n    def __iter__(s): return [7, 8]\nclass Pusty:\n    def __iter__(s): return s\n    def __next__(s): raise StopIteration\nprint(list(Self(3)), [x for x in Inna()], list(Pusty()), sum(Self(4)))", "[2, 1, 0] [7, 8] [] 6\n"},
+    {"iterator_blad", "class Zly:\n    def __iter__(s): return s\n    def __next__(s): raise ValueError('zepsuty')\ntry:\n    for x in Zly(): pass\nexcept ValueError as e:\n    print('złapany', e)", "złapany zepsuty\n"},
     {"del", "a=[1,2,3]\ndel a[0]\nd={'k':1}\ndel d['k']\nprint(a,d)", "[2, 3] {}\n"},
 };
 
@@ -80,11 +91,43 @@ int main() {
     expectError("wciecie", "if True:\nprint(1)", "wcięcia");
     expectError("indeks", "a=[1]\nprint(a[5])", "Linia 2: Indeks poza zakresem");
     expectError("lista_za_duza", "a=[0]*10\nwhile True: a = a + a", "");
+    expectError("niezainicjowana", "def f():\n    x += 1\nf()", "None");
+    expectError("limit_nie_do_zlapania", "while True:\n    try:\n        while True: pass\n    except Error:\n        pass\n    except:\n        pass", "nieskończona pętla");
+    expectError("mnozenie_napisu", "x = 'ab' * (2**62)", "za długi");
+    expectError("mnozenie_listy", "x = [1, 2] * (2**62)", "za długa");
+    expectError("format_szerokosc", "print(f'{1:99999999999}')", "szerokość");
+    expectError("format_procent", "print('%99999999999d' % 1)", "za długa");
+    expectError("zagniezdzenie_kodu", ("x = " + std::string(5000, '(') + "1" + std::string(5000, ')')).c_str(), "Za głęboko zagnieżdżony");
+    expectError("zagniezdzenie_danych", "a = []\nfor i in range(100000): a = [a]\nb = []\nfor i in range(100000): b = [b]\nprint(a == b)", "Za głębokie zagnieżdżenie");
+    expectError("glebokie_krotki", "t = ()\nu = ()\nfor i in range(100000):\n    t = (t,)\n    u = (u,)\nd = {t: 1}\nprint(d[u])", "Za głębokie");
+    expectError("limit_except_zagniezdzony", "def f():\n    try:\n        try:\n            while True: pass\n        finally:\n            pass\n    except:\n        return 'złapane'\nwhile True:\n    try:\n        f()\n    except Error:\n        pass", "nieskończona pętla");
+    expectError("iter_bez_next", "class A:\n    def __iter__(s): return s\nfor x in A(): pass", "bez __next__");
     expectError("nieobsluzony", "class Brak(Error): pass\nraise Brak('nie ma')", "Brak: nie ma");
     expectError("zly_kwarg", "def f(a): pass\nf(1, b=2)", "nie ma parametru 'b'");
     expectError("krok_zero", "print([1][::0])", "nie może być zerem");
     expectError("raise_poza", "raise", "tylko w bloku except");
     expectError("brak_modulu_os", "import os", "Nieznany moduł 'os'");
+    // Limity piaskownicy: kod bez pętli, praca funkcji wbudowanych, pamięć
+    {
+        std::string longCode;
+        for (int i = 0; i < 3000; i++) longCode += "x = " + std::to_string(i) + "\n";
+        vx::VM vm; vm.limits.instructionsPerRun = 2000;
+        std::string err;
+        try { vm.run(longCode); } catch (vx::VxError& e) { err = e.full(); }
+        if (err.find("nieskończona") == std::string::npos) { printf("FAIL limit_kod_liniowy: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_kod_liniowy\n");
+        vx::VM vm2; vm2.limits.instructionsPerRun = 20000;
+        err.clear();
+        try { vm2.run("a = list(range(100000))\nfor i in range(100): a.sort()"); } catch (vx::VxError& e) { err = e.full(); }
+        if (err.find("nieskończona") == std::string::npos) { printf("FAIL limit_natywne: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_natywne\n");
+        vx::VM vm3; vm3.limits.maxObjects = 5000;
+        err.clear();
+        try { vm3.run("keep = []\ntry:\n    while True: keep.append([1])\nexcept:\n    print('złapane')"); } catch (vx::VxError& e) { err = e.full(); }
+        if (err.find("Za dużo obiektów") == std::string::npos) { printf("FAIL limit_pamieci: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_pamieci\n");
+        vx::VM vm4; vm4.limits.instructionsPerRun = 100000;
+        err.clear();
+        try { vm4.run("def f(n): return f(n + 1) if n < 10**9 else 0\ntry:\n    f(0)\nexcept Error:\n    pass\ndef g(): return [g2() for _ in range(3)]\ndef g2(): return g()\ng()"); } catch (vx::VxError& e) { err = e.full(); }
+        if (err.empty()) { printf("FAIL limit_rekurencja: brak błędu\n"); failures++; } else printf("ok   limit_rekurencja → %s\n", err.c_str());
+    }
     // Wydajność: pętla 3 mln iteracji
     {
         vx::VM vm;

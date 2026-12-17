@@ -15,13 +15,22 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <new>
 #include <unordered_map>
 #include <vector>
+
+#if defined(_MSC_VER)
+#define VX_INLINE __forceinline
+#else
+#define VX_INLINE inline __attribute__((always_inline))
+#endif
 
 namespace vx {
 
 struct Obj;
 struct VM;
+
 
 enum class VT : uint8_t { Nil, Bool, Num, Obj };
 
@@ -44,6 +53,8 @@ enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, 
 struct Obj {
     OT type;
     bool marked = false;
+    uint8_t pool = 0;       // klasa rozmiaru w puli VM (0 = zwykłe new/delete)
+    uint32_t bigSize = 0;   // rozmiar dużego obiektu poza pulą (rozliczany w limicie pamięci)
     Obj* next = nullptr;
     explicit Obj(OT t) : type(t) {}
     virtual ~Obj() = default;
@@ -58,8 +69,10 @@ struct ObjStr : Obj {
 struct ValueHash { size_t operator()(const Value& v) const; };
 struct ValueEq { bool operator()(const Value& a, const Value& b) const; };
 
+using ValVec = std::vector<Value>;     // tablica wartości (listy, słowniki); zwykły alokator – własna pula nie dała stałego zysku
+
 struct ObjList : Obj {
-    std::vector<Value> v;
+    ValVec v;
     bool tuple = false;
     ObjList() : Obj(OT::List) {}
 };
@@ -68,7 +81,7 @@ struct ObjList : Obj {
  *  Małe słowniki (do SMALL elementów) bez tablicy mieszającej – szukanie liniowe jest szybsze i nie alokuje. */
 struct ObjDict : Obj {
     static constexpr size_t SMALL = 8;
-    std::vector<Value> keys, vals;
+    ValVec keys, vals;
     bool isSet = false;     // zbiór: te same struktury, wartości nieużywane
     std::unordered_map<Value, size_t, ValueHash, ValueEq> index;    // pusty, dopóki słownik jest mały
     ObjDict() : Obj(OT::Dict) {}
@@ -112,6 +125,7 @@ struct ObjFunc : Obj {
     std::vector<int> lines;
     std::vector<Value> consts;
     std::vector<UpvalDesc> upvals;
+    std::vector<uint32_t> gcache;   // pamięć podręczna zmiennych globalnych: stała → indeks w globals + 1
     bool isMethod = false;
     int npos = 0;               // parametry pozycyjne przed *args
     int varargs = -1, varkw = -1;   // sloty *args / **kwargs (−1: brak)
@@ -156,9 +170,54 @@ struct ObjClass : Obj {
     }
 };
 
+/** Pola obiektu: tablica par (kolejność dodania) + przy większej liczbie pól mały indeks mieszający.
+ *  Bez alokacji na każde pole (std::unordered_map alokuje węzeł na pole) – tworzenie obiektów jest kilka razy szybsze. */
+class FieldMap {
+public:
+    using Entry = std::pair<ObjStr*, Value>;
+    using iterator = std::vector<Entry>::iterator;
+    iterator begin() { return items.begin(); }
+    iterator end() { return items.end(); }
+    size_t size() const { return items.size(); }
+    bool empty() const { return items.empty(); }
+    iterator find(ObjStr* k) {
+        if (table.empty()) {
+            for (auto it = items.begin(); it != items.end(); ++it) if (it->first == k) return it;
+            return items.end();
+        }
+        size_t mask = table.size() - 1;
+        for (size_t h = hash(k) & mask;; h = (h + 1) & mask) {
+            uint32_t i = table[h];
+            if (i == 0) return items.end();
+            if (items[i - 1].first == k) return items.begin() + (i - 1);
+        }
+    }
+    size_t count(ObjStr* k) { return find(k) != end() ? 1 : 0; }
+    Value& operator[](ObjStr* k) {
+        auto it = find(k);
+        if (it != items.end()) return it->second;
+        items.emplace_back(k, Value());
+        if (!table.empty()) { if (items.size() * 2 > table.size()) rehash(table.size() * 2); else insertIndex(items.size() - 1); }
+        else if (items.size() > SMALL) rehash(32);
+        return items.back().second;
+    }
+private:
+    static constexpr size_t SMALL = 8;
+    std::vector<Entry> items;
+    std::vector<uint32_t> table;     // 0 = pusto, inaczej indeks+1
+    static size_t hash(ObjStr* k) { auto x = (uintptr_t)k; x ^= x >> 17; x *= 0xed5ad4bbu; x ^= x >> 11; return (size_t)x; }
+    void insertIndex(size_t i) {
+        size_t mask = table.size() - 1;
+        size_t h = hash(items[i].first) & mask;
+        while (table[h]) h = (h + 1) & mask;
+        table[h] = (uint32_t)(i + 1);
+    }
+    void rehash(size_t n) { table.assign(n, 0); for (size_t i = 0; i < items.size(); i++) insertIndex(i); }
+};
+
 struct ObjInst : Obj {
     ObjClass* cls;
-    std::unordered_map<ObjStr*, Value> fields;
+    FieldMap fields;
     /** Dane gospodarza (np. obiekt sceny silnika) – nie są dostępne ze skryptu. */
     void* host = nullptr;
     explicit ObjInst(ObjClass* c) : Obj(OT::Inst), cls(c) {}
@@ -187,6 +246,7 @@ struct VxError : std::runtime_error {
     int line;
     std::string kind;       // klasa błędu dla skryptu (pusty = Error)
     Value payload;          // obiekt błędu zgłoszony przez raise (nil = utworzyć z kind i komunikatu)
+    bool fatal = false;     // limit piaskownicy (czas, pamięć): skrypt nie może go złapać przez except
     VxError(const std::string& m, int l = 0, std::string k = {}) : std::runtime_error(m), line(l), kind(std::move(k)) {}
     std::string full() const { return line > 0 ? "Linia " + std::to_string(line) + ": " + what() : what(); }
 };
@@ -197,6 +257,7 @@ struct Limits {
     size_t maxCollection = 1'000'000;
     size_t maxString = 1'000'000;
     size_t maxObjects = 2'000'000;
+    size_t maxPoolBytes = 256u << 20;         // pamięć puli obiektów VM (zwalniana razem z VM)
 };
 
 struct CallFrame {
@@ -234,8 +295,8 @@ struct VM {
     std::function<void(VM&)> markHost;
 
     // ---- obiekty
-    ObjStr* str(const std::string& s);
-    Value strv(const std::string& s) { return Value::obj(str(s)); }
+    ObjStr* str(std::string_view s);
+    Value strv(std::string_view s) { return Value::obj(str(s)); }
     ObjList* list();
     ObjDict* dict();
     template <class T, class... A> T* alloc(A&&... a);
@@ -278,16 +339,33 @@ struct VM {
     std::vector<Value> stack;     // stały rozmiar (wskaźniki upvalue wskazują na sloty)
     size_t sp = 0;
     std::vector<CallFrame> frames;
-    void push(Value v) { if (sp >= STACK_MAX) error("Przepełnienie stosu"); stack[sp++] = v; }
-    Value pop() { return stack[--sp]; }
-    Value& peek(size_t d = 0) { return stack[sp - 1 - d]; }
+    VX_INLINE void push(Value v) { if (sp >= STACK_MAX) [[unlikely]] stackOverflow(); stack[sp++] = v; }
+    [[noreturn]] void stackOverflow();
+    VX_INLINE Value pop() { return stack[--sp]; }
+    VX_INLINE Value& peek(size_t d = 0) { return stack[sp - 1 - d]; }
+    /** Limit pracy: liczony na skokach wstecz (pętle) i wywołaniach – nie na każdej instrukcji. */
+    void budget(int64_t cost) { if ((instructionsLeft -= cost) < 0) [[unlikely]] outOfBudget(); }
+    [[noreturn]] void outOfBudget();
+    [[noreturn]] void outOfMemory();
     std::vector<Handler> handlers;
     ObjDict* globals;
     ObjDict* modules;
     /** Rejestruje moduł dostępny przez import (np. math, random, silnik). */
     ObjDict* module(const std::string& name);
     ObjUpval* openUpvals = nullptr;
-    std::unordered_map<std::string, ObjStr*> strings;
+    // Internowanie napisów: własna tablica z otwartym adresowaniem (hash liczony raz, bez kopii tekstu)
+    std::vector<ObjStr*> itab;
+    size_t icount = 0;
+    void internInsert(ObjStr* s);
+    // Pula pamięci dla małych obiektów (klasy rozmiaru co 16 B do 256 B)
+    static constexpr size_t POOL_GRAN = 16, POOL_MAX = 256;
+    struct FreeNode { FreeNode* next; };
+    FreeNode* freeLists[POOL_MAX / POOL_GRAN + 1] = {};
+    std::vector<void*> poolChunks;
+    size_t poolBytes = 0;
+    void* poolAlloc(size_t n, uint8_t& cls);
+    void freeObj(Obj* o);
+    void poolFree(void* p, uint8_t cls, size_t big = 0);
     Obj* objects = nullptr;
     size_t nobjects = 0;
     size_t nextGc = 50000;
@@ -296,6 +374,8 @@ struct VM {
     struct NativeScope { VM& vm; explicit NativeScope(VM& v) : vm(v) { vm.nativeDepth++; } ~NativeScope() { vm.nativeDepth--; } };
     void safePoint() { if (gcPending && nativeDepth == 0) gc(); }
     ObjStr* s_init; ObjStr* s_str; ObjStr* s_len;
+    std::unordered_map<const char*, ObjStr*> nameCache;
+    int dataDepth = 0;      // głębokość rekurencji toStr/equal/compare
 
     void execute(size_t stopDepth);
     void callAt(size_t callee, int argc, const KwArgs* kw, bool selfInSlot);
@@ -311,8 +391,14 @@ struct VM {
 
 template <class T, class... A> T* VM::alloc(A&&... a) {
     if (nobjects >= nextGc) gcPending = true;
-    if (nobjects >= limits.maxObjects) error("Za dużo obiektów w pamięci skryptu");
-    T* o = new T(std::forward<A>(a)...);
+    if (nobjects >= limits.maxObjects) [[unlikely]] outOfMemory();
+    uint8_t cls = 0;
+    static_assert(alignof(T) <= POOL_GRAN, "pula daje wyrównanie 16 B");
+    void* mem = poolAlloc(sizeof(T), cls);
+    T* o;
+    try { o = new (mem) T(std::forward<A>(a)...); } catch (...) { poolFree(mem, cls, cls ? 0 : sizeof(T)); throw; }
+    o->pool = cls;
+    if (!cls) o->bigSize = (uint32_t)sizeof(T);
     o->next = objects;
     objects = o;
     nobjects++;
