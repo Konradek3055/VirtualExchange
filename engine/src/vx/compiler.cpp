@@ -493,7 +493,14 @@ private:
     void expr(Expr* e) {
         int l = e->line;
         switch (e->k) {
-            case EK::Num: emit(OP_CONST, constant(Value::numf(e->num, e->isFloat)), l); break;
+            case EK::Num: {
+                if (!e->isFloat && std::fabs(e->num) >= 9007199254740992.0 && !e->s.empty()) {   // exact big integer literal
+                    Value big;
+                    if (parseBigInt(vm, e->s, big)) { emit(OP_CONST, constant(big), l); break; }
+                }
+                emit(OP_CONST, constant(Value::numf(e->num, e->isFloat)), l);
+                break;
+            }
             case EK::Str: emit(OP_CONST, constant(vm.strv(e->s)), l); break;
             case EK::Bytes: emit(OP_CONST, constant(vm.bytes(e->s)), l); break;
             case EK::Nil: emit(OP_NIL, 0, l); break;
@@ -539,7 +546,7 @@ private:
             case EK::Bin: {
                 expr(e->a.get());
                 uint32_t op = binop(e->s, l);
-                if (e->b->k == EK::Num) { uint32_t k = constant(Value::numf(e->b->num, e->b->isFloat)); if (k < 0x100000) { emit(OP_BIN_K, op | (k << 4), l); break; } }
+                if (e->b->k == EK::Num && (e->b->isFloat || std::fabs(e->b->num) < 9007199254740992.0)) { uint32_t k = constant(Value::numf(e->b->num, e->b->isFloat)); if (k < 0x100000) { emit(OP_BIN_K, op | (k << 4), l); break; } }
                 expr(e->b.get());
                 emit(OP_BIN, op, l);
                 break;
@@ -550,7 +557,7 @@ private:
                 if (e->ops.size() == 1) {
                     expr(e->items[0].get());
                     uint32_t c = cmpop(e->ops[0]);
-                    if (e->items[1]->k == EK::Num && c <= C_NE) { uint32_t k = constant(Value::numf(e->items[1]->num, e->items[1]->isFloat)); if (k < 0x100000) { emit(OP_CMP_K, c | (k << 4), l); break; } }
+                    if (e->items[1]->k == EK::Num && c <= C_NE && (e->items[1]->isFloat || std::fabs(e->items[1]->num) < 9007199254740992.0)) { uint32_t k = constant(Value::numf(e->items[1]->num, e->items[1]->isFloat)); if (k < 0x100000) { emit(OP_CMP_K, c | (k << 4), l); break; } }
                     expr(e->items[1].get());
                     emit(OP_CMP, c, l);
                     break;

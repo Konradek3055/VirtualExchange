@@ -776,7 +776,7 @@ private:
     EP atom() {
         Tok t = next();
         switch (t.t) {
-            case TT::Num: { auto e = std::make_unique<Expr>(EK::Num, t.line); e->num = t.num; e->isFloat = t.isFloat; return e; }
+            case TT::Num: { auto e = std::make_unique<Expr>(EK::Num, t.line); e->num = t.num; e->isFloat = t.isFloat; if (t.s.rfind("0x", 0) != 0 && t.s.rfind("0b", 0) != 0) e->s = t.s; return e; }
             case TT::Str: {
                 auto e = std::make_unique<Expr>(EK::Str, t.line);
                 e->s = t.s;

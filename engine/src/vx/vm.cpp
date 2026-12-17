@@ -22,6 +22,7 @@ static size_t hashDepth(const Value& v, int depth) {
         case VT::Obj:
             if (v.o->type == OT::Str) return ((ObjStr*)v.o)->hash;
             if (v.o->type == OT::Bytes) return std::hash<std::string>()(((ObjBytes*)v.o)->data) ^ 0x5bd1e995;
+            if (v.o->type == OT::BigInt) return bigHash(v);
             if (v.o->type == OT::List && ((ObjList*)v.o)->tuple) {
                 size_t h = 17;
                 if (depth > 32) return h;           // głębsze poziomy nie wchodzą do skrótu (bez rekurencji bez końca)
@@ -44,6 +45,7 @@ static bool eqDepth(const Value& a, const Value& b, int depth) {
         case VT::Obj:
             if (a.o == b.o) return true;
             if (a.o->type == OT::Bytes && b.o->type == OT::Bytes) return ((ObjBytes*)a.o)->data == ((ObjBytes*)b.o)->data;
+            if (a.o->type == OT::BigInt && b.o->type == OT::BigInt) { auto *x = (ObjBigInt*)a.o, *y = (ObjBigInt*)b.o; return x->neg == y->neg && x->mag == y->mag; }
             if (a.o->type == OT::List && b.o->type == OT::List && ((ObjList*)a.o)->tuple && ((ObjList*)b.o)->tuple) {
                 auto& x = ((ObjList*)a.o)->v; auto& y = ((ObjList*)b.o)->v;
                 if (x.size() != y.size()) return false;
@@ -256,7 +258,7 @@ void VM::markObj(Obj* root) {
         Obj* o = work.back();
         work.pop_back();
         switch (o->type) {
-            case OT::Str: case OT::Bytes: break;
+            case OT::Str: case OT::Bytes: case OT::BigInt: break;
             case OT::List: for (auto& x : ((ObjList*)o)->v) pv(x); break;
             case OT::Dict: { auto* d = (ObjDict*)o; for (auto& x : d->keys) pv(x); for (auto& x : d->vals) pv(x); break; }
             case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); break; }
@@ -338,6 +340,7 @@ const char* VM::typeName(Value v) {
                 case OT::Range: return "range";
                 case OT::Gen: return "generator";
                 case OT::Bytes: return "bytes";
+                case OT::BigInt: return "int";
                 case OT::Lazy: { static const char* n[] = {"map", "filter", "zip", "enumerate"}; return n[((ObjLazy*)v.o)->kind]; }
                 case OT::Desc: return ((ObjDesc*)v.o)->kind == ObjDesc::Property ? "property" : ((ObjDesc*)v.o)->kind == ObjDesc::Static ? "staticmethod" : "classmethod";
                 case OT::Vec: return "Vec3";
@@ -356,6 +359,7 @@ bool VM::truthy(Value v) const {
             switch (v.o->type) {
                 case OT::Str: return !((ObjStr*)v.o)->s.empty();
                 case OT::Bytes: return !((ObjBytes*)v.o)->data.empty();
+                case OT::BigInt: return true;
                 case OT::List: return !((ObjList*)v.o)->v.empty();
                 case OT::Dict: return !((ObjDict*)v.o)->keys.empty();
                 case OT::Range: return ((ObjRange*)v.o)->size() > 0;
@@ -368,12 +372,14 @@ bool VM::truthy(Value v) const {
 double VM::numArg(Value v, const char* what) {
     if (v.isNum()) return v.n;
     if (v.isBool()) return v.b ? 1 : 0;
+    if (v.isObj() && v.o->type == OT::BigInt) return bigToDouble(v);
     fail("TypeError", std::string(what) + ": expected a number, got " + typeName(v));
 }
 
 int64_t VM::intArg(Value v, const char* what) {
     double d = numArg(v, what);
     if (!std::isfinite(d)) error(std::string(what) + ": number must be finite");
+    if (std::fabs(d) >= 9.2e18) fail("OverflowError", std::string(what) + ": integer too large");     // no UB in the conversion
     return (int64_t)std::floor(d);
 }
 
@@ -396,6 +402,7 @@ std::string VM::toStr(Value v, bool repr) {
         case VT::Obj: break;
     }
     switch (v.o->type) {
+        case OT::BigInt: return bigToString(v);
         case OT::Bytes: {        // b'...' like Python (str() and repr() are the same)
             auto& bd = ((ObjBytes*)v.o)->data;
             char q = bd.find('\'') != std::string::npos && bd.find('"') == std::string::npos ? '"' : '\'';
@@ -466,6 +473,10 @@ std::string VM::toStr(Value v, bool repr) {
 bool VM::equal(Value a, Value b) {
     if (dataDepth >= 200) error("Data nested too deeply to compare");
     DepthGuard g(dataDepth);
+    if ((a.isObj() && a.o->type == OT::BigInt) || (b.isObj() && b.o->type == OT::BigInt)) {
+        bool an = a.isNum() || a.isBool() || (a.isObj() && a.o->type == OT::BigInt), bn = b.isNum() || b.isBool() || (b.isObj() && b.o->type == OT::BigInt);
+        return an && bn && bigCompare(*this, a, b) == 0;
+    }
     if (a.t != b.t) {
         if (a.isNum() && b.isBool()) return a.n == (b.b ? 1 : 0);
         if (a.isBool() && b.isNum()) return b.n == (a.b ? 1 : 0);
@@ -495,6 +506,7 @@ int VM::compare(Value a, Value b) {
     if (dataDepth >= 200) error("Data nested too deeply to compare");
     DepthGuard g(dataDepth);
     if (a.isNum() && b.isNum()) return a.n < b.n ? -1 : a.n > b.n ? 1 : 0;
+    if ((a.isObj() && a.o->type == OT::BigInt) || (b.isObj() && b.o->type == OT::BigInt)) return bigCompare(*this, a, b);
     if ((a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) { double x = numArg(a, ""), y = numArg(b, ""); return x < y ? -1 : x > y ? 1 : 0; }
     if (a.isObj() && b.isObj()) {
         if (a.o->type == OT::Str && b.o->type == OT::Str) { int c = ((ObjStr*)a.o)->s.compare(((ObjStr*)b.o)->s); return c < 0 ? -1 : c > 0 ? 1 : 0; }
@@ -935,9 +947,31 @@ static std::string percentFormat(VM& vm, const std::string& fmt, Value args) {
 }
 
 Value VM::binary(int op, Value a, Value b) {
+    // sequence * huge int: the result could never fit (Python: OverflowError)
+    if (op == B_MUL && b.isObj() && b.o->type == OT::BigInt && a.isObj() && (a.o->type == OT::Str || a.o->type == OT::List || a.o->type == OT::Bytes))
+        fail("OverflowError", std::string(typeName(a)) + " repetition count too large: result would be too long");
+    if (op == B_MUL && a.isObj() && a.o->type == OT::BigInt && b.isObj() && (b.o->type == OT::Str || b.o->type == OT::List || b.o->type == OT::Bytes))
+        fail("OverflowError", std::string(typeName(b)) + " repetition count too large: result would be too long");
+    // exact integers outside ±2^53
+    if ((a.isObj() && a.o->type == OT::BigInt) || (b.isObj() && b.o->type == OT::BigInt)) {
+        Value r;
+        if (op != B_DIV && bigArith(*this, op, a, b, r)) return r;
+        bool aNum = a.isNum() || a.isBool() || (a.isObj() && a.o->type == OT::BigInt), bNum = b.isNum() || b.isBool() || (b.isObj() && b.o->type == OT::BigInt);
+        if (aNum && bNum) {          // mixed with a float, true division, negative power → float result
+            if (op >= B_AND && op <= B_SHR) fail("OverflowError", "bit operations on integers beyond 2^53 are not supported yet");
+            return binary(op, Value::fnum(numArg(a, "")), Value::fnum(numArg(b, "")));
+        }
+    }
     if (a.isNum() && b.isNum()) {
         double x = a.n, y = b.n;
         bool fl = a.fl || b.fl;     // int op int → int; anything with a float → float (like Python)
+        if (!fl && (op == B_ADD || op == B_SUB || op == B_MUL || op == B_POW)) {
+            double r = op == B_ADD ? x + y : op == B_SUB ? x - y : op == B_MUL ? x * y : std::pow(x, y);
+            if (std::fabs(r) >= 9007199254740992.0 && x == std::floor(x) && y == std::floor(y) && (op != B_POW || y >= 0)) {
+                Value out;
+                if (bigArith(*this, op, a, b, out)) return out;     // exact result
+            }
+        }
         switch (op) {
             case B_ADD: return Value::numf(x + y, fl);
             case B_SUB: return Value::numf(x - y, fl);
@@ -1483,10 +1517,11 @@ void VM::execute(size_t stopDepth) {
                         if (a.isNum()) [[likely]] {
                             double x = a.n, y = b.n;
                             bool fl = a.fl || b.fl;
+                            constexpr double SAFE = 9007199254740992.0;
                             switch (arg & 15) {
-                                case B_ADD: push(Value::numf(x + y, fl)); continue;
-                                case B_SUB: push(Value::numf(x - y, fl)); continue;
-                                case B_MUL: push(Value::numf(x * y, fl)); continue;
+                                case B_ADD: { double r = x + y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
+                                case B_SUB: { double r = x - y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
+                                case B_MUL: { double r = x * y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
                                 case B_DIV: if (y != 0) { push(Value::fnum(x / y)); continue; } break;
                                 case B_MOD: if (y > 0 && x >= 0 && x < 9007199254740992.0 && x == (int64_t)x && y == (int64_t)y) { push(Value::numf((double)((int64_t)x % (int64_t)y), fl)); continue; } break;
                                 default: break;
@@ -1501,9 +1536,9 @@ void VM::execute(size_t stopDepth) {
                         Value& a = slots[arg & 0xFFFF];
                         uint32_t op = arg >> 16;
                         if (a.isNum() && b.isNum()) [[likely]] {
-                            if (op == B_ADD) { a.n += b.n; a.fl |= b.fl; break; }
-                            if (op == B_SUB) { a.n -= b.n; a.fl |= b.fl; break; }
-                            if (op == B_MUL) { a.n *= b.n; a.fl |= b.fl; break; }
+                            bool fl = a.fl || b.fl;
+                            double r = op == B_ADD ? a.n + b.n : op == B_SUB ? a.n - b.n : op == B_MUL ? a.n * b.n : 0;
+                            if ((op == B_ADD || op == B_SUB || op == B_MUL) && (fl || std::fabs(r) < 9007199254740992.0)) { a.n = r; a.fl = fl; break; }
                         }
                         SAVE();
                         Value r = binary((int)op, a, b);
@@ -1582,10 +1617,11 @@ void VM::execute(size_t stopDepth) {
                         if (a.isNum() && b.isNum()) [[likely]] {
                             double x = a.n, y = b.n;
                             bool fl = a.fl || b.fl;
+                            constexpr double SAFE = 9007199254740992.0;
                             switch (arg) {
-                                case B_ADD: push(Value::numf(x + y, fl)); continue;
-                                case B_SUB: push(Value::numf(x - y, fl)); continue;
-                                case B_MUL: push(Value::numf(x * y, fl)); continue;
+                                case B_ADD: { double r = x + y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
+                                case B_SUB: { double r = x - y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
+                                case B_MUL: { double r = x * y; if (fl || std::fabs(r) < SAFE) [[likely]] { push(Value::numf(r, fl)); continue; } break; }
                                 case B_DIV: if (y != 0) { push(Value::fnum(x / y)); continue; } break;
                                 case B_IDIV: if (y != 0) { push(Value::numf(std::floor(x / y), fl)); continue; } break;
                                 case B_MOD: if (y != 0) {
@@ -1606,6 +1642,7 @@ void VM::execute(size_t stopDepth) {
                         if (a.isNum()) { push(Value::numf(-a.n, a.fl)); break; }
                         SAVE();
                         if (a.isObj() && a.o->type == OT::Vec) { auto* w = (ObjVec*)a.o; push(vec(-w->x, -w->y, -w->z)); break; }
+                        if (a.isObj() && a.o->type == OT::BigInt) { push(binary(B_SUB, Value::num(0), a)); break; }
                         bool done = false;
                         Value r = instanceOp(a, "__neg__", Value::nil(), done);
                         if (!done) error(std::string("Unary minus is not supported for type ") + typeName(a));

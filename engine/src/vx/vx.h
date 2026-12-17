@@ -51,7 +51,7 @@ struct Value {
     bool isObj() const { return t == VT::Obj; }
 };
 
-enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes };
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes, BigInt };
 
 struct Obj {
     OT type;
@@ -191,6 +191,21 @@ struct ObjClass : Obj {
         return false;
     }
 };
+
+/** Exact integer outside ±2^53 (sign + magnitude, base 2^32). Smaller integers are plain numbers. */
+struct ObjBigInt : Obj {
+    bool neg = false;
+    std::vector<uint32_t> mag;
+    ObjBigInt() : Obj(OT::BigInt) {}
+};
+struct VM;
+bool isIntLike(Value v);
+double bigToDouble(Value v);
+bool bigArith(VM& vm, int op, Value a, Value b, Value& out);
+int bigCompare(VM& vm, Value a, Value b);
+std::string bigToString(Value v);
+size_t bigHash(Value v);
+bool parseBigInt(VM& vm, const std::string& s, Value& out);
 
 /** Immutable byte string (Python `bytes`): b"..." literals, str.encode(), bytes(...). Not interned. */
 struct ObjBytes : Obj {

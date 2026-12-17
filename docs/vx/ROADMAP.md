@@ -63,7 +63,7 @@ Platforms:
    - `26` vs `26.0`, `/` always gives a float, `//`, `%` and `**` follow Python, `isinstance(x, int)`, `float()`, and `math.floor` returns an int;
    - a mixed test script gives output identical to CPython.
    
-   Still to do: ints are exact only up to 2^53. Planned: an int64 overflow check, then big-int.
+   Integers beyond 2^53 switch to exact big integers automatically (see the checklist).
 3. **Values are 16 bytes.** NaN-boxing to 8 bytes would speed up allocation-heavy code (currently about 2x slower than CPython). It must come as its own stage with benchmarks.
 4. **Missing language features:**
    - ~~`import` of other `.vx` files~~ **done**: each module has its own globals, with builtins as the fallback. Modules are cached and run once; circular imports raise `ImportError`. `from m import *` skips `_private` names, and `import a.b as x` loads `a/b.vx` or `a/b/init.vx`. The host supplies `VM::moduleLoader`: the `vx` CLI uses the program's folder plus `VX_PATH`, and the sandbox has no loader, so it gets no file access;
@@ -226,7 +226,7 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | Item | Status |
 |---|---|
 | `int`/`float` distinction, `/` `//` `%` `**` like Python | done (stage 2a) |
-| int exact beyond 2^53 (int64 + overflow → big-int) | todo (stage 2b) |
+| int exact beyond 2^53: arbitrary precision (`ObjBigInt`, `bigint.cpp`) used only outside ±2^53 so small ints keep the fast path; `+ - * // % **`, `pow(a, b, m)`, comparisons, hashing, `int(str, base)` strict like Python, big literals; limit ≈ 39 000 digits, work charged to the budget | done, identical to CPython on the test script; bit operations on big ints todo |
 | `chr`/`ord` full Unicode (4-byte UTF-8, range checks) | done |
 | `math.isclose(rel_tol, abs_tol)` | done |
 | `str.format` with format spec, `!r`, safe index parsing | done |

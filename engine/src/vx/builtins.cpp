@@ -4,6 +4,7 @@
 #include <cstring>
 #include <random>
 
+#include "ops.h"
 #include "unicode.h"
 #include "vx.h"
 
@@ -40,6 +41,7 @@ class AssertionError(Error): pass
 class ImportError(Error): pass
 class OSError(Error): pass
 class FileNotFoundError(OSError): pass
+class OverflowError(Error): pass
 class NameError(Error): pass
 Exception = Error
 
@@ -522,10 +524,34 @@ void VM::builtins() {
     def("int", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc == 0) return Value::num(0);
         if (a[0].isObj() && a[0].o->type == OT::Str) {
-            try { size_t k; double d = std::stod(((ObjStr*)a[0].o)->s, &k); return Value::num(std::trunc(d)); }
-            catch (...) { vm.fail("ValueError", "invalid literal for int(): " + vm.toStr(a[0], true)); }
+            // int("123"), int(" -42 "), int("1_000"), exact for any size; "3.5" or "12abc" are errors (like Python)
+            Value r;
+            if (argc > 1) {
+                int64_t base = vm.intArg(a[1], "int");
+                if (base < 2 || base > 36) vm.fail("ValueError", "int() base must be >= 2 and <= 36");
+                std::string s = ((ObjStr*)a[0].o)->s;
+                size_t i = 0; while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
+                bool neg = false; if (i < s.size() && (s[i] == '-' || s[i] == '+')) neg = s[i++] == '-';
+                if (base == 16 && s.compare(i, 2, "0x") == 0) i += 2; else if (base == 2 && s.compare(i, 2, "0b") == 0) i += 2; else if (base == 8 && s.compare(i, 2, "0o") == 0) i += 2;
+                Value acc = Value::num(0); size_t nd = 0;
+                for (; i < s.size() && !std::isspace((unsigned char)s[i]); i++) {
+                    if (s[i] == '_') continue;
+                    int d = std::isdigit((unsigned char)s[i]) ? s[i] - '0' : std::isalpha((unsigned char)s[i]) ? std::tolower((unsigned char)s[i]) - 'a' + 10 : 99;
+                    if (d >= base) vm.fail("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + vm.toStr(a[0], true));
+                    acc = vm.binary(B_ADD, vm.binary(B_MUL, acc, Value::num((double)base)), Value::num(d)); nd++;
+                }
+                if (nd == 0) vm.fail("ValueError", "invalid literal for int() with base " + std::to_string(base) + ": " + vm.toStr(a[0], true));
+                return neg ? vm.binary(B_SUB, Value::num(0), acc) : acc;
+            }
+            if (parseBigInt(vm, ((ObjStr*)a[0].o)->s, r)) return r;
+            vm.fail("ValueError", "invalid literal for int(): " + vm.toStr(a[0], true));
         }
-        return Value::num(std::trunc(vm.numArg(a[0], "int")));
+        if (a[0].isObj() && a[0].o->type == OT::BigInt) return a[0];
+        double d = vm.numArg(a[0], "int");
+        if (!std::isfinite(d)) vm.fail("OverflowError", "cannot convert float infinity or NaN to integer");
+        d = std::trunc(d);
+        if (std::fabs(d) >= 9007199254740992.0) { Value r; if (parseBigInt(vm, [&] { char b[64]; snprintf(b, sizeof b, "%.0f", d); return std::string(b); }(), r)) return r; }
+        return Value::num(d);
     });
     def("float", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc == 0) return Value::num(0);
@@ -539,7 +565,10 @@ void VM::builtins() {
     def("str", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? vm.strv("") : vm.strv(vm.toStr(a[0])); });
     def("repr", [](VM& vm, int, Value* a, const KwArgs*) { return vm.strv(vm.toStr(a[0], true)); });
     def("bool", [](VM& vm, int argc, Value* a, const KwArgs*) { return Value::boolean(argc > 0 && vm.truthy(a[0])); });
-    def("abs", [](VM& vm, int, Value* a, const KwArgs*) { return Value::numf(std::fabs(vm.numArg(a[0], "abs")), a[0].fl); });
+    def("abs", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (a[0].isObj() && a[0].o->type == OT::BigInt) return ((ObjBigInt*)a[0].o)->neg ? vm.binary(B_SUB, Value::num(0), a[0]) : a[0];
+        return Value::numf(std::fabs(vm.numArg(a[0], "abs")), a[0].fl);
+    });
     auto minmax = [](bool isMax) {
         return [isMax](VM& vm, int argc, Value* a, const KwArgs* kw) {
             ValVec v = argc == 1 ? toVec(vm, a[0]) : ValVec(a, a + argc);
@@ -650,6 +679,7 @@ void VM::builtins() {
                 if (((ObjInst*)v.o)->cls->isSubclassOf((ObjClass*)k.o)) return Value::boolean(true);
             if (k.isObj() && k.o->type == OT::Native) {
                 auto& n = ((ObjNative*)k.o)->name;
+                if (n == "int" && v.isObj() && v.o->type == OT::BigInt) return Value::boolean(true);
                 if ((n == "int" || n == "float") && v.isNum()) return Value::boolean(n == "float" ? (v.fl || v.n != std::floor(v.n)) : (!v.fl && v.n == std::floor(v.n)));
                 if (n == "str" && v.isObj() && v.o->type == OT::Str) return Value::boolean(true);
                 if (n == "list" && v.isObj() && v.o->type == OT::List && !((ObjList*)v.o)->tuple) return Value::boolean(true);
@@ -705,7 +735,21 @@ void VM::builtins() {
         return Value::num(((c & 0x07) << 18) | ((b(1) & 0x3F) << 12) | ((b(2) & 0x3F) << 6) | (b(3) & 0x3F));
     });
     def("divmod", [](VM& vm, int, Value* a, const KwArgs*) { return newList(vm, {vm.binary(4, a[0], a[1]), vm.binary(5, a[0], a[1])}, true); });
-    def("pow", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::pow(vm.numArg(a[0], "pow"), vm.numArg(a[1], "pow"))); });
+    def("pow", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc < 2 || argc > 3) vm.fail("TypeError", "pow() takes 2 or 3 arguments");
+        if (argc == 3) {     // modular power, exact for integers
+            if (!isIntLike(a[0]) || !isIntLike(a[1]) || !isIntLike(a[2])) vm.fail("TypeError", "pow() 3-argument form requires integers");
+            Value base = vm.binary(B_MOD, a[0], a[2]), e = a[1], r = Value::num(1);
+            if (vm.compare(e, Value::num(0)) < 0) vm.fail("ValueError", "pow() negative exponent with modulus is not supported");
+            while (vm.compare(e, Value::num(0)) > 0) {
+                if (vm.truthy(vm.binary(B_MOD, e, Value::num(2)))) r = vm.binary(B_MOD, vm.binary(B_MUL, r, base), a[2]);
+                base = vm.binary(B_MOD, vm.binary(B_MUL, base, base), a[2]);
+                e = vm.binary(B_IDIV, e, Value::num(2));
+            }
+            return r;
+        }
+        return vm.binary(B_POW, a[0], a[1]);
+    });
     // hash: 53 bits (exact in a VX number); equal values hash equally (1 == 1.0, same strings)
     def("hash", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num((double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 53) - 1))); });
     // id: unique while the object lives (address; 48-bit on all supported 64-bit platforms)
@@ -889,7 +933,7 @@ void VM::builtins() {
     // ---- część języka napisana w VX: klasy błędów i zdarzenia
     run(LANG_PRELUDE, "vx");
     for (const char* n : {"Error", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError",
-                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError", "OSError", "FileNotFoundError"}) {
+                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError", "OSError", "FileNotFoundError", "OverflowError"}) {
         Value c = global(n);
         if (c.isObj() && c.o->type == OT::Class) errClasses[n] = (ObjClass*)c.o;
     }
