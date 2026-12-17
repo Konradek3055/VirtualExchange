@@ -82,6 +82,27 @@ jobs:
           name: VX-Engine-screens
           path: engine-shots/
 
+  engine-pc:
+    # VX Engine na Windows: vxengine.exe + przykłady (artefakt do pobrania)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build
+        run: |
+          cmake -S engine -B build -DVXE_DESKTOP=ON
+          cmake --build build --config Release --target vxengine
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item build/Release/vxengine.exe out/
+          Copy-Item -Recurse engine/assets/vx out/examples
+          Set-Content out/CZYTAJ.txt "VX Engine (PC)`r`nUruchom vxengine.exe (przyklady z folderu examples) albo przeciagnij plik .vx na vxengine.exe.`r`nCtrl+1..9 - zmiana przykladu, F5 - przeladuj, F11 - pelny ekran, F12 - zrzut, Esc - wyjscie.`r`nPlik .vx przeladowuje sie sam po zapisaniu w edytorze."
+      - uses: actions/upload-artifact@v6
+        with:
+          name: VXEngine-Windows
+          path: out/
+
   android:
     runs-on: ubuntu-latest
     steps:
