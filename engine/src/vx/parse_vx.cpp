@@ -396,7 +396,7 @@ private:
 
     void checkTarget(Expr* e) {
         switch (e->k) {
-            case EK::Name: case EK::Index: case EK::Attr: return;
+            case EK::Name: case EK::Index: case EK::Attr: case EK::Slice: return;
             case EK::List: case EK::Tuple: for (auto& x : e->items) checkTarget(x.get()); return;
             default: throw VxError("Nie można przypisać do tego wyrażenia", e->line);
         }

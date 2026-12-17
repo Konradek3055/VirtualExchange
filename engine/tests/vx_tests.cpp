@@ -30,6 +30,7 @@ static std::vector<Case> cases = {
     {"ternary", "print('tak' if 2>1 else 'nie', [1,2][0] or 9, 0 or 'x', 1 and 2)", "tak 1 x 2\n"},
     {"zip_enum", "for i,(a,b) in enumerate(zip('xy',[1,2])): print(i,a,b)", "0 x 1\n1 y 2\n"},
     {"str_metody", "print(' a,b ,c '.strip().split(','), '-'.join(['1','2']), 'abc'.replace('b','X'), 'Ala'.startswith('A'), '%d i %.1f' % (3, 2.25))", "['a', 'b ', 'c'] 1-2 aXc True 3 i 2.2\n"},
+    {"wycinek_przypisanie", "a=[1,2,3,4]\na[1:3]=[9]\na[:]=[x for x in a if x>1]\nprint(a)", "[9, 4]\n"},
     {"del", "a=[1,2,3]\ndel a[0]\nd={'k':1}\ndel d['k']\nprint(a,d)", "[2, 3] {}\n"},
 };
 

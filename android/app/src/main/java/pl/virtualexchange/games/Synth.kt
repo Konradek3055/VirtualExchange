@@ -41,6 +41,17 @@ class Synth {
 
     fun sfx(name: String) { if (!muted && queue.size < 8) queue.add(name) }
 
+    /** Dźwięk o danej częstotliwości (Hz) i długości (s) – dla skryptów silnika VX. */
+    fun tone(freq: Double, seconds: Double) {
+        if (!muted && queue.size < 8) queue.add("tone:" + freq.coerceIn(20.0, 8000.0) + ":" + seconds.coerceIn(0.01, 3.0))
+        if (!running) start()
+    }
+
+    /** Wycisza muzykę (efekty grają dalej). */
+    fun stopMusic() { synchronized(this) { music = null; melody = IntArray(0) } }
+
+    fun ensureRunning() { if (!running) start() }
+
     private fun start() {
         running = true
         thread = Thread({ loop() }, "synth").also { it.isDaemon = true; it.start() }
@@ -71,6 +82,13 @@ class Synth {
             while (running) {
                 while (true) {
                     val name = queue.poll() ?: break
+                    if (name.startsWith("tone:")) {
+                        val p = name.split(":")
+                        val f = p.getOrNull(1)?.toDoubleOrNull() ?: 440.0
+                        voices += Voice(f, f, ((p.getOrNull(2)?.toDoubleOrNull() ?: 0.2) * rate).toInt().coerceAtLeast(1), 0)
+                        if (voices.size > 6) voices.removeAt(0)
+                        continue
+                    }
                     voices += when (name) {
                         "jump" -> Voice(300.0, 700.0, rate / 8, 0)
                         "coin", "match" -> Voice(988.0, 1319.0, rate / 10, 0)

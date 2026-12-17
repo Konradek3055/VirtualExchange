@@ -1,0 +1,57 @@
+# Demo 3D: kulka skacze po platformach i zbiera monety. Sterowanie: pad (drążek + A).
+import math
+from random import uniform
+
+score = 0
+
+class Player(Behaviour):
+    def start(self):
+        self.speed = 7
+    def update(self, dt):
+        p = pad()
+        e = self.entity
+        e.vx = p["x"] * self.speed
+        e.vz = p["y"] * self.speed
+        if p["a"] and e.on_ground:
+            e.vy = 9
+            sfx("jump")
+        e.ry += e.vx * dt * 40
+        if e.y < -10:
+            e.x, e.y, e.z = 0, 3, 0
+            e.vx = e.vy = e.vz = 0
+
+class Coin(Behaviour):
+    def update(self, dt):
+        global score
+        c = self.entity
+        c.ry += 120 * dt
+        c.y = c.base + math.sin(time() * 3 + c.x) * 0.2
+        if c.distance(player) < 1.1:
+            score += 1
+            sfx("coin")
+            c.destroy()
+
+def start():
+    global player
+    use_pad(True)
+    sky("#5aa0e6", "#cfe6f5")
+    fog("#cfe6f5", 25, 70)
+    sun(-0.5, -1, -0.35)
+    spawn("plane", 0, 0, 0, size=(14, 1, 14), color="grass")
+    for i in range(8):
+        a = i / 8 * math.tau
+        x, z = math.cos(a) * 9, math.sin(a) * 9
+        spawn("cube", x, 0.6 + i * 0.25, z, size=(3, 1.2 + i * 0.5, 3), color=(0.55 + i * 0.04, 0.45, 0.35), body="static")
+        c = spawn("cylinder", x, 2 + i * 0.5, z, size=(0.7, 0.12, 0.7), color="gold", emissive=0.4, shadow=True)
+        c.rx = 90
+        c.base = c.y
+        c.add(Coin())
+    for i in range(6):
+        spawn("cone", uniform(-6, 6), 1, uniform(-6, 6), size=(1, 2, 1), color="#2e7d32", body="static")
+    player = spawn("sphere", 0, 2, 0, size=1, color="#ff7043", body="dynamic", name="gracz")
+    player.add(Player())
+    camera_follow(player, distance=9, height=5, rotate=False)
+
+def draw():
+    text(f"Monety: {score}/8", 16, 16, 24, "white")
+    text("VX Engine · 3D", width() - 16, 16, 16, (1, 1, 1, 0.7), "right")

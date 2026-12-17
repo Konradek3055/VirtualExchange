@@ -1135,6 +1135,21 @@ void VM::execute(size_t stopDepth) {
                         l->v.push_back(v);
                         break;
                     }
+                    case OP_SET_SLICE: {
+                        SAVE();
+                        Value hi = pop(), lo = pop(), o = pop(), v = pop();
+                        if (!o.isObj() || o.o->type != OT::List || ((ObjList*)o.o)->tuple) error("Przypisanie do wycinka działa tylko dla list");
+                        auto& l = ((ObjList*)o.o)->v;
+                        int64_t n = (int64_t)l.size();
+                        auto bound = [&](Value b, int64_t def) { if (b.isNil()) return def; int64_t k = intArg(b, "wycinek"); if (k < 0) k += n; return std::max<int64_t>(0, std::min<int64_t>(n, k)); };
+                        int64_t a = bound(lo, 0), b = std::max(a, bound(hi, n));
+                        std::vector<Value> items;
+                        if (v.isObj() && v.o->type == OT::List) items = ((ObjList*)v.o)->v;
+                        else { Value it = iterate(v); Value x; while (iterNext((ObjIter*)it.o, x)) items.push_back(x); }
+                        l.erase(l.begin() + a, l.begin() + b);
+                        l.insert(l.begin() + a, items.begin(), items.end());
+                        break;
+                    }
                     case OP_DICT_SET: { Value v = pop(), k = pop(); ((ObjDict*)slots[arg].o)->set(k, v); break; }
                     default: SAVE(); error("Nieznana instrukcja");
                 }

@@ -16,3 +16,6 @@
 # Czytelne ślady stosu w zgłoszeniach błędów.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Silnik VX: metody JNI
+-keep class pl.virtualexchange.vxengine.VxNative { native <methods>; }

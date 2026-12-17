@@ -168,6 +168,12 @@ private:
                 expr(t->a.get()); expr(t->b.get());
                 emit(OP_SET_INDEX, 1, t->line);     // arg 1: wartość jest pod obiektem i indeksem
                 break;
+            case EK::Slice:
+                expr(t->a.get());
+                if (t->b) expr(t->b.get()); else emit(OP_NIL, 0, t->line);
+                if (t->c) expr(t->c.get()); else emit(OP_NIL, 0, t->line);
+                emit(OP_SET_SLICE, 0, t->line);
+                break;
             case EK::List: case EK::Tuple:
                 emit(OP_UNPACK, (uint32_t)t->items.size(), t->line);
                 for (auto& x : t->items) store(x.get());
