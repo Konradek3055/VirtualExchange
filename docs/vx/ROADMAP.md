@@ -236,7 +236,7 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | Multiple imports `import a, b`; `from m import x as y` | done |
 | `str.encode()` returns the string itself – needs a real `bytes`/`bytearray` type | todo (stage 2b) |
 | `upper`/`lower`/`isalpha` are ASCII-only – full Unicode case tables | todo |
-| `map`/`filter`/`zip`/`enumerate` return lists – should be lazy iterators | todo (with generators, stage 4) |
+| `map`/`filter`/`zip`/`enumerate` lazy (native `ObjLazy`), `map` with several iterables, `enumerate(start=)`, short-circuit `any`/`all` | done, identical to CPython |
 | `yield` generators, `yield from`, `next()`, `iter()` | done: resumable frames that save the frame's stack slice and try-blocks; output identical to CPython on the test script. Limit: a closure created inside a generator gets a snapshot of the generator's locals at each `yield`; `send()`/`throw()`/`close()` are not done yet |
 | `with` (`__enter__`/`__exit__`, several managers, suppression by returning True, return/break inside) | done (desugared to try/except/finally); identical to CPython |
 | `async/await`, `match` | todo |

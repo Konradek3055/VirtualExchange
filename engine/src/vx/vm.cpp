@@ -268,6 +268,7 @@ void VM::markObj(Obj* root) {
             case OT::Upval: pv(((ObjUpval*)o)->closed); pv(*((ObjUpval*)o)->loc); break;
             case OT::Native: pv(((ObjNative*)o)->self); break;
             case OT::Desc: { auto* d = (ObjDesc*)o; pv(d->fn); pv(d->setter); break; }
+            case OT::Lazy: { auto* z = (ObjLazy*)o; pv(z->fn); for (auto& x : z->its) pv(x); break; }
             case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->base); for (auto* b : c->bases) push(b); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
             case OT::Inst: { auto* i = (ObjInst*)o; push(i->cls); for (auto& kv : i->fields) { push(kv.first); pv(kv.second); } break; }
             case OT::Bound: pv(((ObjBound*)o)->self); pv(((ObjBound*)o)->method); break;
@@ -334,6 +335,7 @@ const char* VM::typeName(Value v) {
                 case OT::Inst: return ((ObjInst*)v.o)->cls->name->s.c_str();
                 case OT::Range: return "range";
                 case OT::Gen: return "generator";
+                case OT::Lazy: { static const char* n[] = {"map", "filter", "zip", "enumerate"}; return n[((ObjLazy*)v.o)->kind]; }
                 case OT::Desc: return ((ObjDesc*)v.o)->kind == ObjDesc::Property ? "property" : ((ObjDesc*)v.o)->kind == ObjDesc::Static ? "staticmethod" : "classmethod";
                 case OT::Vec: return "Vec3";
                 default: return "object";
@@ -429,6 +431,7 @@ std::string VM::toStr(Value v, bool repr) {
         }
         case OT::Range: { auto* r = (ObjRange*)v.o; return "range(" + fmtNum(r->start) + ", " + fmtNum(r->stop) + ")"; }
         case OT::Gen: return "<generator " + ((ObjGen*)v.o)->cl->fn->name + ">";
+        case OT::Lazy: return std::string("<") + typeName(v) + " object>";
         case OT::Vec: {
             auto* w = (ObjVec*)v.o;
             char b[128];
@@ -729,7 +732,7 @@ Value VM::iterate(Value src) {
     if (src.isObj()) {
         switch (src.o->type) {
             case OT::Iter: return src;
-            case OT::List: case OT::Str: case OT::Dict: case OT::Range: case OT::Gen: return Value::obj(alloc<ObjIter>(src));
+            case OT::List: case OT::Str: case OT::Dict: case OT::Range: case OT::Gen: case OT::Lazy: return Value::obj(alloc<ObjIter>(src));
             case OT::Vec: {     // x, y, z = wektor
                 auto* w = (ObjVec*)src.o;
                 ObjList* l = list(); l->tuple = true;
@@ -773,6 +776,52 @@ bool VM::iterNext(ObjIter* it, Value& out) {
         case OT::Dict: { auto& k = ((ObjDict*)s.o)->keys; if (it->i >= (int64_t)k.size()) return false; out = k[it->i++]; return true; }
         case OT::Range: { auto* r = (ObjRange*)s.o; if (it->i >= r->size()) return false; out = Value::num(r->start + (it->i++) * r->step); return true; }
         case OT::Gen: return resumeGen((ObjGen*)s.o, out);
+        case OT::Lazy: {
+            auto* z = (ObjLazy*)s.o;
+            if (z->done) return false;
+            auto nextOf = [&](size_t i, Value& x) { return iterNext((ObjIter*)z->its[i].o, x); };
+            switch (z->kind) {
+                case ObjLazy::Map: {
+                    Value args[16];
+                    for (size_t i = 0; i < z->its.size(); i++) if (!nextOf(i, args[i])) { z->done = true; return false; }
+                    out = callValue(z->fn, (int)z->its.size(), args);
+                    return true;
+                }
+                case ObjLazy::Filter: {
+                    Value x;
+                    while (nextOf(0, x)) {
+                        if (z->fn.isNil() ? truthy(x) : truthy(callValue(z->fn, 1, &x))) { out = x; return true; }
+                        budget(1);
+                    }
+                    z->done = true;
+                    return false;
+                }
+                case ObjLazy::Zip: {
+                    ObjList* t = list(); t->tuple = true;
+                    roots.push_back(Value::obj(t));
+                    for (size_t i = 0; i < z->its.size(); i++) {
+                        Value x;
+                        if (!nextOf(i, x)) { roots.pop_back(); z->done = true; return false; }
+                        t->v.push_back(x);
+                    }
+                    roots.pop_back();
+                    if (z->its.empty()) { z->done = true; return false; }
+                    out = Value::obj(t);
+                    return true;
+                }
+                case ObjLazy::Enumerate: {
+                    Value x;
+                    if (!nextOf(0, x)) { z->done = true; return false; }
+                    roots.push_back(x);
+                    ObjList* t = list(); t->tuple = true;
+                    t->v = {Value::num(z->counter++), x};
+                    roots.pop_back();
+                    out = Value::obj(t);
+                    return true;
+                }
+            }
+            return false;
+        }
         case OT::Str: {
             auto& str_ = ((ObjStr*)s.o)->s;
             if (it->i >= (int64_t)str_.size()) return false;

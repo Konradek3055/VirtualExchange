@@ -51,7 +51,7 @@ struct Value {
     bool isObj() const { return t == VT::Obj; }
 };
 
-enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc };
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy };
 
 struct Obj {
     OT type;
@@ -190,6 +190,16 @@ struct ObjClass : Obj {
         for (ObjClass* c : mro) if (c == k) return true;
         return false;
     }
+};
+
+/** Lazy iterator of map / filter / zip / enumerate: produces items only while being iterated (like Python). */
+struct ObjLazy : Obj {
+    enum Kind : uint8_t { Map, Filter, Zip, Enumerate } kind;
+    Value fn;                   // map/filter function (filter: None = truthiness)
+    std::vector<Value> its;     // source iterators (ObjIter)
+    double counter = 0;         // enumerate
+    bool done = false;
+    explicit ObjLazy(Kind k) : Obj(OT::Lazy), kind(k) {}
 };
 
 /** Descriptor stored in a class: staticmethod, classmethod or property (getter + optional setter). */

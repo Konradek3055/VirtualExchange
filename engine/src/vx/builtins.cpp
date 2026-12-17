@@ -481,42 +481,49 @@ void VM::builtins() {
         vm.roots.pop_back();
         return Value::obj(d);
     });
-    def("enumerate", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        auto v = toVec(vm, a[0]);
+    // map / filter / zip / enumerate are lazy iterators (like Python 3); list(...) materialises them
+    auto lazy = [](VM& vm, ObjLazy::Kind k, Value fn, Value* its, int n) {
+        auto* z = vm.alloc<ObjLazy>(k);
+        Value zv = Value::obj(z);
+        vm.roots.push_back(zv);
+        z->fn = fn;
+        for (int i = 0; i < n; i++) z->its.push_back(vm.iterate(its[i]));
+        vm.roots.pop_back();
+        return zv;
+    };
+    def("enumerate", [lazy](VM& vm, int argc, Value* a, const KwArgs* kw) {
+        if (argc < 1 || argc > 2) vm.fail("TypeError", "enumerate() takes 1 or 2 arguments");
+        Value z = lazy(vm, ObjLazy::Enumerate, Value::nil(), a, 1);
         double st = argc > 1 ? vm.numArg(a[1], "enumerate") : 0;
-        ObjList* out = vm.list();
-        vm.roots.push_back(Value::obj(out));
-        for (size_t i = 0; i < v.size(); i++) out->v.push_back(newList(vm, {Value::num(st + i), v[i]}, true));
-        vm.roots.pop_back();
-        return Value::obj(out);
+        if (kw) for (auto& [k, v] : *kw) { if (k->s == "start") st = vm.numArg(v, "enumerate"); else vm.fail("TypeError", "enumerate() got an unexpected keyword argument '" + k->s + "'"); }
+        ((ObjLazy*)z.o)->counter = st;
+        return z;
     });
-    def("zip", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        std::vector<ValVec> cols;
-        for (int i = 0; i < argc; i++) cols.push_back(toVec(vm, a[i]));
-        size_t n = cols.empty() ? 0 : SIZE_MAX;
-        for (auto& c : cols) n = std::min(n, c.size());
-        ObjList* out = vm.list();
-        vm.roots.push_back(Value::obj(out));
-        for (size_t i = 0; i < n; i++) { ValVec row; for (auto& c : cols) row.push_back(c[i]); out->v.push_back(newList(vm, row, true)); }
-        vm.roots.pop_back();
-        return Value::obj(out);
+    def("zip", [lazy](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc > 16) vm.fail("TypeError", "zip() takes at most 16 iterables");
+        return lazy(vm, ObjLazy::Zip, Value::nil(), a, argc);
     });
-    def("map", [](VM& vm, int, Value* a, const KwArgs*) {
-        auto v = toVec(vm, a[1]);
-        ObjList* out = vm.list();
-        vm.roots.push_back(Value::obj(out));
-        for (auto& x : v) out->v.push_back(vm.callValue(a[0], 1, &x));
-        vm.roots.pop_back();
-        return Value::obj(out);
+    def("map", [lazy](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc < 2 || argc > 17) vm.fail("TypeError", "map() takes a function and 1–16 iterables");
+        return lazy(vm, ObjLazy::Map, a[0], a + 1, argc - 1);
     });
-    def("filter", [](VM& vm, int, Value* a, const KwArgs*) {
-        auto v = toVec(vm, a[1]);
-        ValVec out;
-        for (auto& x : v) if (a[0].isNil() ? vm.truthy(x) : vm.truthy(vm.callValue(a[0], 1, &x))) out.push_back(x);
-        return newList(vm, std::move(out));
+    def("filter", [lazy](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc != 2) vm.fail("TypeError", "filter() takes 2 arguments");
+        return lazy(vm, ObjLazy::Filter, a[0], a + 1, 1);
     });
-    def("any", [](VM& vm, int, Value* a, const KwArgs*) { for (auto& x : toVec(vm, a[0])) if (vm.truthy(x)) return Value::boolean(true); return Value::boolean(false); });
-    def("all", [](VM& vm, int, Value* a, const KwArgs*) { for (auto& x : toVec(vm, a[0])) if (!vm.truthy(x)) return Value::boolean(false); return Value::boolean(true); });
+    // any / all stop at the first decisive item (work with infinite generators)
+    def("any", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc != 1) vm.fail("TypeError", "any() takes 1 argument");
+        Value it = vm.iterate(a[0]); vm.roots.push_back(it); Value x; bool r = false;
+        while (vm.iterNext((ObjIter*)it.o, x)) if (vm.truthy(x)) { r = true; break; }
+        vm.roots.pop_back(); return Value::boolean(r);
+    });
+    def("all", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc != 1) vm.fail("TypeError", "all() takes 1 argument");
+        Value it = vm.iterate(a[0]); vm.roots.push_back(it); Value x; bool r = true;
+        while (vm.iterNext((ObjIter*)it.o, x)) if (!vm.truthy(x)) { r = false; break; }
+        vm.roots.pop_back(); return Value::boolean(r);
+    });
     def("isinstance", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "isinstance", argc, 2, 2);
         Value v = a[0], c = a[1];
@@ -707,6 +714,7 @@ void VM::builtins() {
         bool has;
         if (a[0].isObj() && a[0].o->type == OT::Gen) has = vm.resumeGen((ObjGen*)a[0].o, x);
         else if (a[0].isObj() && a[0].o->type == OT::Iter) has = vm.iterNext((ObjIter*)a[0].o, x);
+        else if (a[0].isObj() && a[0].o->type == OT::Lazy) { ObjIter tmp(a[0]); has = vm.iterNext(&tmp, x); }
         else if (a[0].isObj() && a[0].o->type == OT::Inst) { bool done = false; x = vm.instanceOp(a[0], "__next__", Value::nil(), done); if (!done) vm.fail("TypeError", "object is not an iterator"); return x; }
         else vm.fail("TypeError", std::string("'") + vm.typeName(a[0]) + "' object is not an iterator");
         if (has) return x;
