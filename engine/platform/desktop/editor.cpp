@@ -714,7 +714,7 @@ void Editor::viewport(float dt) {
     GLint prev = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    renderer.draw(eng->frameData(), eng->meshes());
+    renderer.draw(eng->frameData(), eng->meshes(), eng->textures());
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
     ImGui::Image((ImTextureID)(intptr_t)colorTex, ImVec2((float)w, (float)h), ImVec2(0, 1), ImVec2(1, 0));
     if (!play && selected) gizmo(origin.x, origin.y, mx, my, hovered, true);

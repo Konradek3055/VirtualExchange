@@ -1,0 +1,13 @@
+Zasoby przykładów VX Engine
+===========================
+
+modele/lis.glb – „Fox” z KhronosGroup/glTF-Sample-Assets
+  Model: PixelMannen (CC0 1.0). Szkielet i animacje: tomkranis (CC BY 4.0).
+  Konwersja glTF: @AsoboStudio i @scurest (CC BY 4.0).
+  https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox
+
+modele/ludzik.glb – „CesiumMan” z KhronosGroup/glTF-Sample-Assets
+  © Cesium, CC BY 4.0.
+  https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CesiumMan
+
+tekstury/*, sprite/*, dzwieki/* – wygenerowane na potrzeby VX Engine (domena publiczna).

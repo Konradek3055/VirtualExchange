@@ -7,12 +7,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 file(GLOB VX_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/vx/*.cpp)
 file(GLOB ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/engine/*.cpp)
 set(RENDER_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/render/renderer.cpp)
+set(AUDIO_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/audio/audio.cpp)
 
 if(ANDROID)
-    add_library(vxengine SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp
+    add_library(vxengine SHARED ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp
                 ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/android/vxe_jni.cpp)
     target_compile_options(vxengine PRIVATE -O2 -fexceptions -frtti)
-    target_link_libraries(vxengine GLESv3 log android)
+    target_link_libraries(vxengine GLESv3 log android dl)
 else()
     # Testy języka (bez grafiki)
     add_executable(vx_tests ${VX_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/tests/vx_tests.cpp)
@@ -31,10 +32,13 @@ else()
             ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
         target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
         target_link_libraries(imgui PUBLIC glfw)
-        add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/glload.cpp
+        add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/glload.cpp
                        ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp
                        ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor.cpp)
         target_link_libraries(vxengine imgui glfw)
+        if(UNIX)
+            target_link_libraries(vxengine pthread dl m)
+        endif()
         if(MSVC)
             target_compile_options(vxengine PRIVATE /utf-8 /O2 /EHsc)
             target_compile_options(imgui PRIVATE /utf-8)

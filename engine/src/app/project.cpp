@@ -1,7 +1,10 @@
 #include "project.h"
 
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
+#include <unordered_map>
 
 #include "../core/png.h"
 
@@ -93,6 +96,105 @@ Json check(const Json& proj) {
     return out;
 }
 
+Json makePrefab(Json& proj, int id, const std::string& sceneName) {
+    Json* root = entity(proj, id, sceneName);
+    if (!root) return Json();
+    // korzeń + wszystkie dzieci (rekurencyjnie), pozycja korzenia względem prefabu = 0
+    std::vector<int> ids{id};
+    auto& list = scene(proj, sceneName).ref("entities").items();
+    for (size_t k = 0; k < ids.size(); k++)
+        for (auto& e : list) if ((int)e["parent"].num(0) == ids[k]) ids.push_back((int)e["id"].num());
+    Json pf = Json::object(), ents = Json::array();
+    for (int i : ids) {
+        Json e = *entity(proj, i, sceneName);
+        if (i == id) { e.remove("parent"); Json z = Json::array(); z.push(0.0); z.push(0.0); z.push(0.0); e.set("pos", z); }
+        ents.push(e);
+    }
+    pf.set("entities", ents);
+    return pf;
+}
+
+Json instancePrefab(Json& proj, const std::string& name, V3 at, const std::string& sceneName) {
+    const Json& pf = proj["prefabs"][name];
+    Json added = Json::array();
+    if (!pf.isObj()) return added;
+    int next = nextId(proj);
+    std::unordered_map<int, int> remap;
+    for (auto& e : pf["entities"].items()) remap[(int)e["id"].num()] = next++;
+    for (auto& src : pf["entities"].items()) {
+        Json e = src;
+        e.set("id", remap[(int)src["id"].num()]);
+        if (src.has("parent") && remap.count((int)src["parent"].num())) e.set("parent", remap[(int)src["parent"].num()]);
+        else {
+            Json p = Json::array(); p.push(at.x); p.push(at.y); p.push(at.z);
+            e.set("pos", p);
+            e.set("prefab", name);
+        }
+        scene(proj, sceneName).ref("entities").push(e);
+        added.push(e["id"]);
+    }
+    return added;
+}
+
+AssetReader folderReader(const std::string& projectPath) {
+    std::string dir = assets::dirOf(projectPath);
+    return [dir](const std::string& n, std::vector<uint8_t>& out) {
+        std::ifstream in(dir + n, std::ios::binary);
+        if (!in) return false;
+        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        return true;
+    };
+}
+
+std::string assetKind(const std::string& name) {
+    std::string e = assets::ext(name);
+    if (e == "glb" || e == "gltf" || e == "obj") return "model";
+    if (e == "png" || e == "jpg" || e == "jpeg" || e == "tga" || e == "bmp" || e == "gif") return "image";
+    if (e == "wav" || e == "mp3" || e == "ogg" || e == "flac") return "sound";
+    if (e == "vx") return "script";
+    return "other";
+}
+
+std::string importAsset(Json& proj, const std::string& projectPath, const std::string& file, bool embed, std::string& err) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path src(file);
+    std::ifstream in(file, std::ios::binary);
+    if (!in) { err = "Nie można otworzyć " + file; return ""; }
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string kind = assetKind(file);
+    std::string folder = kind == "model" ? "modele/" : kind == "image" ? "tekstury/" : kind == "sound" ? "dzwieki/" : "zasoby/";
+    std::string name = folder + src.filename().string();
+    Json a = Json::object();
+    a.set("type", kind);
+    if (embed || projectPath.empty()) {
+        if (bytes.size() > 24 * 1024 * 1024) { err = "Plik za duży do osadzenia (ponad 24 MB) – zapisz projekt i dodaj jako plik"; return ""; }
+        a.set("data", assets::base64Encode(bytes.data(), bytes.size()));
+    } else {
+        fs::path dst = fs::path(assets::dirOf(projectPath)) / name;
+        fs::create_directories(dst.parent_path(), ec);
+        if (fs::absolute(src, ec) != fs::absolute(dst, ec)) fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+        if (ec) { err = "Kopiowanie: " + ec.message(); return ""; }
+        // model .gltf: pliki .bin i tekstury z tego samego folderu
+        if (assets::ext(file) == "gltf") {
+            for (auto& f : fs::directory_iterator(src.parent_path(), ec)) {
+                std::string e2 = assets::ext(f.path().string());
+                if (e2 == "bin" || assetKind(f.path().string()) == "image")
+                    fs::copy_file(f.path(), dst.parent_path() / f.path().filename(), fs::copy_options::overwrite_existing, ec);
+            }
+        }
+        if (assets::ext(file) == "obj") {
+            for (auto& f : fs::directory_iterator(src.parent_path(), ec)) {
+                std::string e2 = assets::ext(f.path().string());
+                if (e2 == "mtl" || assetKind(f.path().string()) == "image")
+                    fs::copy_file(f.path(), dst.parent_path() / f.path().filename(), fs::copy_options::overwrite_existing, ec);
+            }
+        }
+    }
+    proj.ref("assets").set(name, a);
+    return name;
+}
+
 }  // namespace project
 
 static Json ok() { Json r = Json::object(); r.set("ok", true); return r; }
@@ -105,7 +207,8 @@ Json Api::handle(const Json& c) {
             Json r = ok();
             r.set("commands", "new{name} open{path} save{path?} get_project set_project{project} list add{entity} set{id,entity} remove{id} "
                               "env{environment} set_script{file,code} get_script{file} delete_script{file} check run{frames,keys,screenshot,width,height} "
-                              "screenshot{path,edit,width,height}");
+                              "screenshot{path,edit,width,height} assets import_asset{file,embed} add_asset{name,data_base64} remove_asset{name} "
+                              "scenes add_scene{name} set_start_scene{name} prefabs make_prefab{id,name} delete_prefab{name}");
             return r;
         }
         if (cmd == "new") { proj = project::create(c["name"].str("Nowy projekt")); path.clear(); return ok(); }
@@ -172,6 +275,65 @@ Json Api::handle(const Json& c) {
             if (!err.empty()) r.set("syntax_error", err);
             return r;
         }
+        if (cmd == "assets") {
+            Json r = ok(), list = Json::array();
+            for (auto& [n, a] : proj["assets"].fields()) {
+                Json x = Json::object();
+                x.set("name", n); x.set("type", a["type"].str(project::assetKind(n))); x.set("embedded", a["data"].isStr());
+                list.push(x);
+            }
+            r.set("assets", list);
+            return r;
+        }
+        if (cmd == "import_asset") {
+            std::string err, name = project::importAsset(proj, path, c["file"].str(), c["embed"].boolean(path.empty()), err);
+            if (name.empty()) return fail(err);
+            Json r = ok(); r.set("name", name); return r;
+        }
+        if (cmd == "add_asset") {
+            std::string n = c["name"].str();
+            if (!assets::safeName(n)) return fail("Zła nazwa zasobu (względna, bez ..)");
+            Json a = Json::object();
+            a.set("type", project::assetKind(n));
+            a.set("data", c["data_base64"].str());
+            proj.ref("assets").set(n, a);
+            return ok();
+        }
+        if (cmd == "remove_asset") { proj.ref("assets").remove(c["name"].str()); return ok(); }
+        if (cmd == "scenes") {
+            Json r = ok(), list = Json::array();
+            for (auto& [n, sc] : proj["scenes"].fields()) list.push(n);
+            r.set("scenes", list);
+            r.set("start_scene", proj["settings"]["start_scene"].str("main"));
+            return r;
+        }
+        if (cmd == "add_scene") {
+            std::string n = c["name"].str();
+            if (n.empty() || proj["scenes"].has(n)) return fail("Podaj nową nazwę sceny");
+            Json sc = project::scene(proj);   // kopia środowiska bieżącej sceny, bez obiektów
+            sc.set("entities", Json::array());
+            proj.ref("scenes").set(n, sc);
+            return ok();
+        }
+        if (cmd == "set_start_scene") {
+            if (!proj["scenes"].has(c["name"].str())) return fail("Nie ma takiej sceny");
+            proj.ref("settings").set("start_scene", c["name"].str());
+            return ok();
+        }
+        if (cmd == "prefabs") {
+            Json r = ok(), list = Json::array();
+            for (auto& [n, p] : proj["prefabs"].fields()) list.push(n);
+            r.set("prefabs", list);
+            return r;
+        }
+        if (cmd == "make_prefab") {
+            Json pf = project::makePrefab(proj, (int)c["id"].num());
+            if (!pf.isObj()) return fail("Nie ma obiektu o id " + std::to_string((int)c["id"].num()));
+            std::string n = c["name"].str(pf["entities"][0]["name"].str("Prefab"));
+            proj.ref("prefabs").set(n, pf);
+            Json r = ok(); r.set("name", n); return r;
+        }
+        if (cmd == "delete_prefab") { proj.ref("prefabs").remove(c["name"].str()); return ok(); }
         if (cmd == "get_script") { Json r = ok(); r.set("code", proj["scripts"][c["file"].str()]); return r; }
         if (cmd == "delete_script") { proj.ref("scripts").remove(c["file"].str()); return ok(); }
         if (cmd == "check") { Json r = ok(); r.set("scripts", project::check(proj)); return r; }
@@ -181,6 +343,7 @@ Json Api::handle(const Json& c) {
             bool edit = c["edit"].boolean(false);
             Engine eng;
             eng.setTouchUi(c["touch_ui"].boolean(false));
+            if (!path.empty()) eng.setAssetReader(project::folderReader(path));
             std::string err = eng.loadProject(proj, edit);
             std::vector<uint8_t> px;
             for (int i = 0; i < frames && err.empty(); i++) {

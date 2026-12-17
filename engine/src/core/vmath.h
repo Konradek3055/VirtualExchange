@@ -16,6 +16,7 @@ struct V3 {
     float dot(V3 o) const { return x * o.x + y * o.y + z * o.z; }
     V3 cross(V3 o) const { return {y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x}; }
     float len() const { return std::sqrt(dot(*this)); }
+    V3 operator*(V3 o) const { return {x * o.x, y * o.y, z * o.z}; }
     V3 norm() const { float l = len(); return l > 1e-8f ? *this * (1.0f / l) : V3(0, 0, 0); }
 };
 
@@ -71,5 +72,64 @@ struct M4 {
 };
 
 struct Color { float r = 1, g = 1, b = 1, a = 1; };
+
+/** Kwaternion (x, y, z, w) – obroty kości i węzłów modeli. */
+struct Quat {
+    float x = 0, y = 0, z = 0, w = 1;
+    Quat() = default;
+    Quat(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {}
+    Quat operator*(const Quat& q) const {
+        return {w * q.x + x * q.w + y * q.z - z * q.y, w * q.y - x * q.z + y * q.w + z * q.x,
+                w * q.z + x * q.y - y * q.x + z * q.w, w * q.w - x * q.x - y * q.y - z * q.z};
+    }
+    float dot(const Quat& q) const { return x * q.x + y * q.y + z * q.z + w * q.w; }
+    Quat norm() const { float l = std::sqrt(dot(*this)); return l > 1e-12f ? Quat(x / l, y / l, z / l, w / l) : Quat(); }
+    /** Interpolacja sferyczna (najkrótszą drogą). */
+    static Quat slerp(Quat a, Quat b, float t) {
+        float d = a.dot(b);
+        if (d < 0) { b = Quat(-b.x, -b.y, -b.z, -b.w); d = -d; }
+        if (d > 0.9995f) return Quat(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t).norm();
+        float th = std::acos(d), s = std::sin(th);
+        float wa = std::sin((1 - t) * th) / s, wb = std::sin(t * th) / s;
+        return Quat(a.x * wa + b.x * wb, a.y * wa + b.y * wb, a.z * wa + b.z * wb, a.w * wa + b.w * wb);
+    }
+};
+
+/** Macierz z przesunięcia, obrotu (kwaternion) i skali – kolejność T·R·S jak w glTF. */
+inline M4 trs(V3 t, Quat q, V3 s) {
+    M4 r = M4::identity();
+    float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z, xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z, wx = q.w * q.x, wy = q.w * q.y, wz = q.w * q.z;
+    r.m[0] = (1 - 2 * (yy + zz)) * s.x; r.m[1] = 2 * (xy + wz) * s.x; r.m[2] = 2 * (xz - wy) * s.x;
+    r.m[4] = 2 * (xy - wz) * s.y; r.m[5] = (1 - 2 * (xx + zz)) * s.y; r.m[6] = 2 * (yz + wx) * s.y;
+    r.m[8] = 2 * (xz + wy) * s.z; r.m[9] = 2 * (yz - wx) * s.z; r.m[10] = (1 - 2 * (xx + yy)) * s.z;
+    r.m[12] = t.x; r.m[13] = t.y; r.m[14] = t.z;
+    return r;
+}
+
+inline M4 inverse(const M4& M) {
+    const float* m = M.m;
+    M4 r{};
+    float* inv = r.m;
+    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+    float det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    if (std::fabs(det) < 1e-20f) return M4::identity();
+    for (int i = 0; i < 16; i++) inv[i] /= det;
+    return r;
+}
 
 }  // namespace vxe

@@ -9,14 +9,14 @@ import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
-import pl.virtualexchange.games.Music
-import pl.virtualexchange.games.Synth
 
 /** Funkcje silnika VX (C++, libvxengine.so). Wszystkie poza [check] wołane z wątku GL. */
 object VxNative {
     val available: Boolean = try { System.loadLibrary("vxengine"); true } catch (_: Throwable) { false }
 
-    @JvmStatic external fun create(script: String): Long
+    /** [base] – folder zasobów w APK (np. "vx/"), [filesDir] – folder projektu w pamięci aplikacji (może być pusty). */
+    @JvmStatic external fun create(script: String, assets: android.content.res.AssetManager?, base: String, filesDir: String): Long
+    @JvmStatic external fun setPaused(handle: Long, paused: Boolean)
     @JvmStatic external fun destroy(handle: Long)
     @JvmStatic external fun surfaceCreated(handle: Long): String
     @JvmStatic external fun frame(handle: Long, dt: Float, width: Int, height: Int, touches: FloatArray?, buttons: Int)
@@ -29,15 +29,15 @@ object VxNative {
 
 /**
  * Widok gry silnika VX: OpenGL ES 3 z wygładzaniem krawędzi (MSAA 4×, gdy telefon pozwala),
- * dotyk wielopalcowy, klawiatura/pad sprzętowy i dźwięk z syntezatora aplikacji.
+ * dotyk wielopalcowy, klawiatura/pad sprzętowy. Dźwięk (efekty, muzyka, pliki WAV/MP3/OGG) gra sam silnik C++.
  */
 @SuppressLint("ViewConstructor")
-class VxEngineView(context: Context, private val script: String, private val onStatus: (error: String, log: String) -> Unit) :
+class VxEngineView(context: Context, private val script: String, private val assetBase: String = "vx/", private val filesDir: String = "",
+                   private val onStatus: (error: String, log: String) -> Unit) :
     GLSurfaceView(context) {
 
     private val touches = HashMap<Int, FloatArray>()
     @Volatile private var buttons = 0
-    val synth = Synth()
     private var handle = 0L
 
     init {
@@ -53,7 +53,7 @@ class VxEngineView(context: Context, private val script: String, private val onS
             private var statusAt = 0L
 
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-                if (handle == 0L) handle = VxNative.create(script)
+                if (handle == 0L) handle = VxNative.create(script, context.assets, assetBase, filesDir)
                 val err = VxNative.surfaceCreated(handle)
                 if (err.isNotEmpty()) post { onStatus("Grafika: $err", "") }
                 last = 0L
@@ -72,8 +72,7 @@ class VxEngineView(context: Context, private val script: String, private val onS
                     for ((id, p) in touches) { t[i++] = id.toFloat(); t[i++] = p[0]; t[i++] = p[1] }
                 }
                 VxNative.frame(handle, dt, w, h, t, buttons)
-                val audio = VxNative.takeAudio(handle)
-                if (audio.isNotEmpty()) for (line in audio.split('\n')) playAudio(line)
+                VxNative.takeAudio(handle)   // zdarzenia dźwiękowe gra silnik; tu tylko czyścimy kolejkę
                 if (now - statusAt > 500_000_000L) {
                     statusAt = now
                     val err = VxNative.error(handle)
@@ -82,17 +81,6 @@ class VxEngineView(context: Context, private val script: String, private val onS
                 }
             }
         })
-    }
-
-    private fun playAudio(line: String) {
-        if (line.isBlank()) return
-        val p = line.split(':')
-        when (p[0]) {
-            "sfx" -> { synth.ensureRunning(); synth.sfx(p.getOrElse(1) { "" }) }
-            "tone" -> synth.tone(p.getOrNull(1)?.toDoubleOrNull() ?: 440.0, p.getOrNull(2)?.toDoubleOrNull() ?: 0.2)
-            "music" -> if (p.getOrNull(1) == "stop") synth.stopMusic()
-                else synth.play(Music(p.getOrNull(1)?.toDoubleOrNull()?.toLong() ?: 1L, (p.getOrNull(2)?.toDoubleOrNull() ?: 0.8).toFloat()))
-        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -131,9 +119,20 @@ class VxEngineView(context: Context, private val script: String, private val onS
         buttons = buttons and b.inv(); return true
     }
 
+    override fun onPause() {
+        super.onPause()
+        val h = handle
+        if (h != 0L) queueEvent { VxNative.setPaused(h, true) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val h = handle
+        if (h != 0L) queueEvent { VxNative.setPaused(h, false) }
+    }
+
     /** Zwalnia silnik (na wątku GL) i dźwięk. */
     fun release() {
-        synth.stop()
         val h = handle
         handle = 0L
         if (h != 0L) queueEvent { VxNative.destroy(h) }

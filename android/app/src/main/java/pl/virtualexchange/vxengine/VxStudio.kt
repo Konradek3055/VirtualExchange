@@ -40,18 +40,31 @@ private val Accent = Color(0xFF58A6FF)
 
 /** Gra silnika VX na pełnym ekranie (C++ przez JNI). */
 @Composable
-fun VxPlayer(script: String, title: String = "Gra VX", onClose: () -> Unit) {
+fun VxPlayer(script: String, title: String = "Gra VX", assetBase: String = "vx/", filesDir: String = "", onClose: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var log by remember { mutableStateOf("") }
     var showLog by remember { mutableStateOf(false) }
     var view by remember { mutableStateOf<VxEngineView?>(null) }
     DisposableEffect(Unit) { onDispose { view?.release() } }
+    // Aplikacja w tle → silnik i dźwięk wstrzymane
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, view) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+            when (ev) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> view?.onPause()
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> view?.onResume()
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (!VxNative.available) {
             Text("Silnik VX nie jest dostępny na tym urządzeniu (brak biblioteki dla tego procesora).", color = Color.White,
                 modifier = Modifier.align(Alignment.Center).padding(24.dp))
         } else {
-            AndroidView(factory = { ctx -> VxEngineView(ctx, script) { e, l -> error = e; log = l }.also { view = it; it.requestFocus() } },
+            AndroidView(factory = { ctx -> VxEngineView(ctx, script, assetBase, filesDir) { e, l -> error = e; log = l }.also { view = it; it.requestFocus() } },
                 modifier = Modifier.fillMaxSize(),
                 onRelease = { it.release() })
         }

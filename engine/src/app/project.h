@@ -20,6 +20,16 @@ bool load(const std::string& path, Json& out, std::string& err);
 bool save(const std::string& path, const Json& proj, std::string& err);
 /** Sprawdza składnię wszystkich skryptów: {plik: błąd} (puste = OK). */
 Json check(const Json& proj);
+/** Prefab z obiektu i jego dzieci: {"entities":[...]} (korzeń w punkcie 0,0,0). */
+Json makePrefab(Json& proj, int id, const std::string& sceneName = "");
+/** Wstawia prefab do sceny w punkcie at; zwraca listę nowych id (pierwsze = korzeń). */
+Json instancePrefab(Json& proj, const std::string& name, V3 at, const std::string& sceneName = "");
+/** Czytnik zasobów: pliki względem folderu projektu (projectPath = ścieżka pliku .vxp). */
+AssetReader folderReader(const std::string& projectPath);
+/** Dodaje plik do projektu: kopiuje do folderu projektu (assets/...) albo osadza w JSON (embed=true). Zwraca nazwę zasobu. */
+std::string importAsset(Json& proj, const std::string& projectPath, const std::string& file, bool embed, std::string& err);
+/** Rodzaj zasobu po rozszerzeniu: model, image, sound, script, other. */
+std::string assetKind(const std::string& name);
 }  // namespace project
 
 /**

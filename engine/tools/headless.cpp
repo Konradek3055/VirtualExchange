@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -33,6 +34,16 @@ int main(int argc, char** argv) {
     std::stringstream ss; ss << f.rdbuf();
     vxe::Engine eng;
     std::string src = ss.str();
+    // zasoby projektu: pliki obok projektu
+    std::string dir = argv[1];
+    size_t sl = dir.find_last_of('/');
+    dir = sl == std::string::npos ? "" : dir.substr(0, sl + 1);
+    eng.setAssetReader([dir](const std::string& n, std::vector<uint8_t>& out) {
+        std::ifstream in(dir + n, std::ios::binary);
+        if (!in) return false;
+        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        return true;
+    });
     bool edit = argc > 7 && std::string(argv[7]) == "edit";
     std::string err;
     if (!src.empty() && src[0] == '{') {
@@ -51,7 +62,7 @@ int main(int argc, char** argv) {
         if (i % 60 < 8) in.keysDown.push_back("space");
         if (i % 90 == 45) in.touches.push_back({1, W * 0.5f, H * 0.4f, true});
         eng.frame(1.0f / 60, W, H, in);
-        r.draw(eng.frameData(), eng.meshes());
+        r.draw(eng.frameData(), eng.meshes(), eng.textures());
         if (i % every == 0 || i == frames) {
             glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
             char name[512]; snprintf(name, sizeof name, "%s_%04d.ppm", argv[2], i);

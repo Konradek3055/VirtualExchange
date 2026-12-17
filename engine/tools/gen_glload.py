@@ -63,7 +63,24 @@ glDepthFunc:void(GLenum)
 glBlendFunc:void(GLenum,GLenum)
 glClearColor:void(GLfloat,GLfloat,GLfloat,GLfloat)
 glReadPixels:void(GLint,GLint,GLsizei,GLsizei,GLenum,GLenum,void*)
-glGetError:GLenum(void)""".splitlines()
+glGetError:GLenum(void)
+glGenerateMipmap:void(GLenum)
+glTexSubImage2D:void(GLenum,GLint,GLint,GLint,GLsizei,GLsizei,GLenum,GLenum,const void*)
+glRenderbufferStorageMultisample:void(GLenum,GLsizei,GLenum,GLsizei,GLsizei)
+glBlitFramebuffer:void(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum)
+glVertexAttrib4f:void(GLuint,GLfloat,GLfloat,GLfloat,GLfloat)
+glDisableVertexAttribArray:void(GLuint)
+glUniform3fv:void(GLint,GLsizei,const GLfloat*)
+glUniform4fv:void(GLint,GLsizei,const GLfloat*)
+glUniform1fv:void(GLint,GLsizei,const GLfloat*)
+glDeleteRenderbuffers:void(GLsizei,const GLuint*)
+glDeleteBuffers:void(GLsizei,const GLuint*)
+glDeleteVertexArrays:void(GLsizei,const GLuint*)
+glDeleteProgram:void(GLuint)
+glCullFace:void(GLenum)
+glLineWidth:void(GLfloat)
+glColorMask:void(GLboolean,GLboolean,GLboolean,GLboolean)
+glScissor:void(GLint,GLint,GLsizei,GLsizei)""".splitlines()
 CONSTS = {"GL_FALSE": "0", "GL_TRUE": "1", "GL_TRIANGLES": "0x0004", "GL_UNSIGNED_BYTE": "0x1401", "GL_UNSIGNED_INT": "0x1405",
           "GL_FLOAT": "0x1406", "GL_DEPTH_BUFFER_BIT": "0x00000100", "GL_COLOR_BUFFER_BIT": "0x00004000", "GL_LEQUAL": "0x0203",
           "GL_SRC_ALPHA": "0x0302", "GL_ONE_MINUS_SRC_ALPHA": "0x0303", "GL_ONE": "1", "GL_NONE": "0", "GL_CULL_FACE": "0x0B44",
@@ -76,7 +93,12 @@ CONSTS = {"GL_FALSE": "0", "GL_TRUE": "1", "GL_TRIANGLES": "0x0004", "GL_UNSIGNE
           "GL_DEPTH_COMPONENT24": "0x81A6", "GL_TEXTURE_COMPARE_MODE": "0x884C", "GL_TEXTURE_COMPARE_FUNC": "0x884D",
           "GL_COMPARE_REF_TO_TEXTURE": "0x884E", "GL_FRAMEBUFFER": "0x8D40", "GL_RENDERBUFFER": "0x8D41", "GL_DEPTH_ATTACHMENT": "0x8D00",
           "GL_COLOR_ATTACHMENT0": "0x8CE0", "GL_FRAMEBUFFER_COMPLETE": "0x8CD5", "GL_FRAMEBUFFER_BINDING": "0x8CA6",
-          "GL_MULTISAMPLE": "0x809D", "GL_FRAMEBUFFER_SRGB": "0x8DB9"}
+          "GL_MULTISAMPLE": "0x809D", "GL_FRAMEBUFFER_SRGB": "0x8DB9", "GL_LINES": "0x0001", "GL_REPEAT": "0x2901", "GL_NEAREST": "0x2600",
+          "GL_LINEAR_MIPMAP_LINEAR": "0x2703", "GL_RGBA32F": "0x8814", "GL_RGBA16F": "0x881A", "GL_HALF_FLOAT": "0x140B", "GL_READ_FRAMEBUFFER": "0x8CA8",
+          "GL_DRAW_FRAMEBUFFER": "0x8CA9", "GL_MAX_SAMPLES": "0x8D57", "GL_FRONT": "0x0404", "GL_BACK": "0x0405", "GL_TEXTURE2": "0x84C2",
+          "GL_TEXTURE3": "0x84C3", "GL_TEXTURE4": "0x84C4", "GL_TEXTURE5": "0x84C5", "GL_TEXTURE6": "0x84C6", "GL_TEXTURE7": "0x84C7",
+          "GL_DYNAMIC_DRAW": "0x88E8", "GL_SCISSOR_TEST": "0x0C11", "GL_DEPTH24_STENCIL8": "0x88F0", "GL_DEPTH_STENCIL_ATTACHMENT": "0x821A",
+          "GL_MAX_TEXTURE_SIZE": "0x0D33", "GL_RGB": "0x1907"}
 h = ["// Minimalny loader OpenGL 3.3 dla PC (wskaźniki z glfwGetProcAddress). Wygenerowany: tools/gen_glload.py", "#pragma once",
      "#include <cstddef>", "#include <cstdint>",
      "typedef unsigned int GLenum; typedef unsigned char GLboolean; typedef unsigned int GLbitfield; typedef int GLint; typedef int GLsizei;",

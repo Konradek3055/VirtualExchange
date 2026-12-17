@@ -61,6 +61,30 @@ typedef unsigned int GLuint; typedef float GLfloat; typedef char GLchar; typedef
 #define GL_FRAMEBUFFER_BINDING 0x8CA6
 #define GL_MULTISAMPLE 0x809D
 #define GL_FRAMEBUFFER_SRGB 0x8DB9
+#define GL_LINES 0x0001
+#define GL_REPEAT 0x2901
+#define GL_NEAREST 0x2600
+#define GL_LINEAR_MIPMAP_LINEAR 0x2703
+#define GL_RGBA32F 0x8814
+#define GL_RGBA16F 0x881A
+#define GL_HALF_FLOAT 0x140B
+#define GL_READ_FRAMEBUFFER 0x8CA8
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#define GL_MAX_SAMPLES 0x8D57
+#define GL_FRONT 0x0404
+#define GL_BACK 0x0405
+#define GL_TEXTURE2 0x84C2
+#define GL_TEXTURE3 0x84C3
+#define GL_TEXTURE4 0x84C4
+#define GL_TEXTURE5 0x84C5
+#define GL_TEXTURE6 0x84C6
+#define GL_TEXTURE7 0x84C7
+#define GL_DYNAMIC_DRAW 0x88E8
+#define GL_SCISSOR_TEST 0x0C11
+#define GL_DEPTH24_STENCIL8 0x88F0
+#define GL_DEPTH_STENCIL_ATTACHMENT 0x821A
+#define GL_MAX_TEXTURE_SIZE 0x0D33
+#define GL_RGB 0x1907
 typedef GLuint (VXGL_API *PFN_glCreateShader)(GLenum);
 extern PFN_glCreateShader vxgl_glCreateShader;
 #define glCreateShader vxgl_glCreateShader
@@ -238,5 +262,56 @@ extern PFN_glReadPixels vxgl_glReadPixels;
 typedef GLenum (VXGL_API *PFN_glGetError)();
 extern PFN_glGetError vxgl_glGetError;
 #define glGetError vxgl_glGetError
+typedef void (VXGL_API *PFN_glGenerateMipmap)(GLenum);
+extern PFN_glGenerateMipmap vxgl_glGenerateMipmap;
+#define glGenerateMipmap vxgl_glGenerateMipmap
+typedef void (VXGL_API *PFN_glTexSubImage2D)(GLenum,GLint,GLint,GLint,GLsizei,GLsizei,GLenum,GLenum,const void*);
+extern PFN_glTexSubImage2D vxgl_glTexSubImage2D;
+#define glTexSubImage2D vxgl_glTexSubImage2D
+typedef void (VXGL_API *PFN_glRenderbufferStorageMultisample)(GLenum,GLsizei,GLenum,GLsizei,GLsizei);
+extern PFN_glRenderbufferStorageMultisample vxgl_glRenderbufferStorageMultisample;
+#define glRenderbufferStorageMultisample vxgl_glRenderbufferStorageMultisample
+typedef void (VXGL_API *PFN_glBlitFramebuffer)(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum);
+extern PFN_glBlitFramebuffer vxgl_glBlitFramebuffer;
+#define glBlitFramebuffer vxgl_glBlitFramebuffer
+typedef void (VXGL_API *PFN_glVertexAttrib4f)(GLuint,GLfloat,GLfloat,GLfloat,GLfloat);
+extern PFN_glVertexAttrib4f vxgl_glVertexAttrib4f;
+#define glVertexAttrib4f vxgl_glVertexAttrib4f
+typedef void (VXGL_API *PFN_glDisableVertexAttribArray)(GLuint);
+extern PFN_glDisableVertexAttribArray vxgl_glDisableVertexAttribArray;
+#define glDisableVertexAttribArray vxgl_glDisableVertexAttribArray
+typedef void (VXGL_API *PFN_glUniform3fv)(GLint,GLsizei,const GLfloat*);
+extern PFN_glUniform3fv vxgl_glUniform3fv;
+#define glUniform3fv vxgl_glUniform3fv
+typedef void (VXGL_API *PFN_glUniform4fv)(GLint,GLsizei,const GLfloat*);
+extern PFN_glUniform4fv vxgl_glUniform4fv;
+#define glUniform4fv vxgl_glUniform4fv
+typedef void (VXGL_API *PFN_glUniform1fv)(GLint,GLsizei,const GLfloat*);
+extern PFN_glUniform1fv vxgl_glUniform1fv;
+#define glUniform1fv vxgl_glUniform1fv
+typedef void (VXGL_API *PFN_glDeleteRenderbuffers)(GLsizei,const GLuint*);
+extern PFN_glDeleteRenderbuffers vxgl_glDeleteRenderbuffers;
+#define glDeleteRenderbuffers vxgl_glDeleteRenderbuffers
+typedef void (VXGL_API *PFN_glDeleteBuffers)(GLsizei,const GLuint*);
+extern PFN_glDeleteBuffers vxgl_glDeleteBuffers;
+#define glDeleteBuffers vxgl_glDeleteBuffers
+typedef void (VXGL_API *PFN_glDeleteVertexArrays)(GLsizei,const GLuint*);
+extern PFN_glDeleteVertexArrays vxgl_glDeleteVertexArrays;
+#define glDeleteVertexArrays vxgl_glDeleteVertexArrays
+typedef void (VXGL_API *PFN_glDeleteProgram)(GLuint);
+extern PFN_glDeleteProgram vxgl_glDeleteProgram;
+#define glDeleteProgram vxgl_glDeleteProgram
+typedef void (VXGL_API *PFN_glCullFace)(GLenum);
+extern PFN_glCullFace vxgl_glCullFace;
+#define glCullFace vxgl_glCullFace
+typedef void (VXGL_API *PFN_glLineWidth)(GLfloat);
+extern PFN_glLineWidth vxgl_glLineWidth;
+#define glLineWidth vxgl_glLineWidth
+typedef void (VXGL_API *PFN_glColorMask)(GLboolean,GLboolean,GLboolean,GLboolean);
+extern PFN_glColorMask vxgl_glColorMask;
+#define glColorMask vxgl_glColorMask
+typedef void (VXGL_API *PFN_glScissor)(GLint,GLint,GLsizei,GLsizei);
+extern PFN_glScissor vxgl_glScissor;
+#define glScissor vxgl_glScissor
 /** Wczytuje funkcje GL; zwraca false, gdy którejś brakuje. */
 bool vxglLoad(void* (*getProc)(const char*));

@@ -53,7 +53,7 @@ static std::vector<uint8_t> offscreen(Renderer& r, Engine& eng, int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb);
-    r.draw(eng.frameData(), eng.meshes());
+    r.draw(eng.frameData(), eng.meshes(), eng.textures());
     std::vector<uint8_t> px((size_t)w * h * 4);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -88,6 +88,9 @@ static int runPlay(const std::string& path) {
     if (!rerr.empty()) { fprintf(stderr, "Shadery: %s\n", rerr.c_str()); return 1; }
     Engine eng;
     eng.setTouchUi(false);
+    eng.setAssetReader(project::folderReader(path));
+    audio::Device snd;
+    snd.open(&eng.mixer());
     std::string e = eng.loadProject(proj, false);
     if (!e.empty()) fprintf(stderr, "%s\n", e.c_str());
     glfwSetKeyCallback(win, [](GLFWwindow*, int key, int, int action, int) {
@@ -132,7 +135,7 @@ static int runPlay(const std::string& path) {
             in.a = gp.buttons[GLFW_GAMEPAD_BUTTON_A];
             in.b = gp.buttons[GLFW_GAMEPAD_BUTTON_B];
         }
-        if (fbw > 0 && fbh > 0) { eng.frame(dt, fbw, fbh, in); r.draw(eng.frameData(), eng.meshes()); }
+        if (fbw > 0 && fbh > 0) { eng.frame(dt, fbw, fbh, in); r.draw(eng.frameData(), eng.meshes(), eng.textures()); }
         for (; shown < eng.log().size(); shown++) printf("%s\n", eng.log()[shown].c_str());
         eng.takeAudio();
         glfwSwapBuffers(win);
