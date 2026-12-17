@@ -77,7 +77,8 @@ private fun Chip(label: String, color: Color = Color(0x99000000), onClick: () ->
 
 // ------------------------------------------------------------------ kolorowanie składni
 
-private val KEYWORDS = setOf("def", "class", "if", "elif", "else", "while", "for", "in", "return", "break", "continue", "pass", "and", "or",
+private val KEYWORDS = setOf("void", "int", "float", "var", "new", "this", "true", "false", "null", "public", "private", "using", "foreach",
+    "set", "loop", "block", "def", "class", "if", "elif", "else", "while", "for", "in", "return", "break", "continue", "pass", "and", "or",
     "not", "is", "None", "True", "False", "global", "nonlocal", "import", "from", "as", "lambda", "del", "try", "except", "finally", "raise", "self")
 private val ENGINE = setOf("spawn", "camera", "camera_follow", "sun", "ambient", "sky", "fog", "background", "shadows", "exposure", "emit",
     "raycast", "find", "with_tag", "entities", "rect", "circle", "line", "tri", "poly", "text", "screen", "width", "height", "pad", "taps",
@@ -125,7 +126,12 @@ private fun examples(ctx: Context): List<Pair<String, String>> = try {
     } ?: emptyList()
 } catch (_: Exception) { emptyList() }
 
-const val VX_HELP = """JĘZYK VX – jak Python: def, class, if/elif/else, for, while, listy, słowniki, f"{x}", wyrażenia listowe, lambda, try/except.
+const val VX_HELP = """TRZY SKŁADNIE (ten sam silnik i te same funkcje):
+• VX (jak Python) – domyślna
+• C#/C++/JS – pierwsza linia "// lang: cs" albo klamry i średniki; class Gracz : MonoBehaviour { void Update(float dt) {...} }
+• Verse (Unreal) – pierwsza linia "#lang verse"; Wynik : int = 0, OnBegin() : void =, set X += 1, for (I := 0..9):
+
+JĘZYK VX – jak Python: def, class, if/elif/else, for, while, listy, słowniki, f"{x}", wyrażenia listowe, lambda, try/except.
 Moduły: math, random, time, engine.
 
 CYKL GRY
@@ -159,6 +165,71 @@ sfx("jump|coin|hit|boom|power|win|lose|pew")  tone(440, 0.2)  music(ziarno, jako
 time()  after(sek, funkcja)  every(sek, funkcja)  tween(obiekt, "pole", cel, czas, "smooth|in|out|bounce|elastic")
 Kolory: "#rrggbb", "red", (r, g, b) albo (r, g, b, a)."""
 
+private const val TEMPLATE_VX = """# Nowa gra VX
+def start():
+    use_pad(True)
+    sky("#4a90d9", "#cfe6f5")
+    spawn("plane", 0, 0, 0, size=(20, 1, 20), color="grass", pattern="noise")
+    global player
+    player = spawn("sphere", 0, 2, 0, color="#ff7043", body="dynamic")
+    camera_follow(player, distance=8, height=4, rotate=False)
+
+def update(dt):
+    p = pad()
+    player.vx = p["x"] * 6
+    player.vz = p["y"] * 6
+    if p["a"] and player.on_ground:
+        player.vy = 8
+
+def draw():
+    text("Moja gra", 16, 14, 24, "white")
+"""
+
+private const val TEMPLATE_CS = """// lang: cs
+Entity player;
+
+class Ruch : MonoBehaviour {
+    float speed = 6f;
+    void Update(float dt) {
+        var p = pad();
+        entity.vx = p["x"] * speed;
+        entity.vz = p["y"] * speed;
+        if (p["a"] && entity.on_ground) entity.vy = 8;
+    }
+}
+
+void Start() {
+    use_pad(true);
+    sky("#4a90d9", "#cfe6f5");
+    spawn("plane", 0, 0, 0, color: "grass", pattern: "noise");
+    player = spawn("cube", 0, 2, 0, color: "#42a5f5", body: "dynamic");
+    player.add(new Ruch());
+    camera_follow(player, distance: 8, height: 4, rotate: false);
+}
+
+void Draw() {
+    text("Moja gra (C#)", 16, 14, 24, "white");
+}
+"""
+
+private const val TEMPLATE_VERSE = """#lang verse
+Score : int = 0
+
+OnBegin() : void =
+    use_pad(true)
+    sky("#4a90d9", "#cfe6f5")
+    spawn("plane", 0, 0, 0, color = "grass", pattern = "noise")
+    camera(0, 6, 12, 0, 0, 0)
+
+Update(Dt : float) : void =
+    if (pad()["a"]):
+        set Score += 1
+        spawn("sphere", random() * 6 - 3, 8, 0, color = "#ffca28", body = "dynamic", bounce = 0.6)
+
+Draw() : void =
+    text("Kulki: {Score}", 16, 14, 24, "white")
+"""
+
 @Composable
 fun VxEditor(initial: String? = null, onSave: ((String) -> Unit)? = null) {
     val ctx = LocalContext.current
@@ -185,6 +256,9 @@ fun VxEditor(initial: String? = null, onSave: ((String) -> Unit)? = null) {
             }
             if (onSave != null) Chip("Zapisz w projekcie", Color(0xFF1F6FEB)) { onSave(code); status = "Zapisano kod w projekcie" }
             Chip("Przykłady", Panel) { pick = !pick; help = false }
+            Chip("Nowy VX", Panel) { code = TEMPLATE_VX; persist(code) }
+            Chip("Nowy C#", Panel) { code = TEMPLATE_CS; persist(code) }
+            Chip("Nowy Verse", Panel) { code = TEMPLATE_VERSE; persist(code) }
             Chip(if (help) "Zamknij pomoc" else "Pomoc API", Panel) { help = !help; pick = false }
         }
         if (status.isNotBlank()) Text(status, color = if (status.startsWith("Błąd")) Color(0xFFFF7B72) else Color(0xFF7EE787), fontSize = 12.sp,

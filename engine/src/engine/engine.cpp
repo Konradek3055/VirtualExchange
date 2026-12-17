@@ -19,6 +19,8 @@ class Behaviour:
     def update(self, dt):
         pass
 
+MonoBehaviour = Behaviour
+
 class Vec3:
     def __init__(self, x=0, y=0, z=0):
         self.x = x
@@ -35,6 +37,8 @@ class Vec3:
     def dot(self, o): return self.x * o.x + self.y * o.y + self.z * o.z
     def cross(self, o): return Vec3(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
     def __str__(self): return f"Vec3({self.x:.2f}, {self.y:.2f}, {self.z:.2f})"
+
+Vector3 = Vec3
 
 _timers = []
 _tweens = []
@@ -356,6 +360,8 @@ void Engine::bind() {
         if (!b.isObj() || b.o->type != vx::OT::Inst) vm.error("add(): oczekiwano obiektu klasy (zachowania) z metodą update")
             ;
         ((ObjInst*)b.o)->fields[vm.str("entity")] = a[0];
+        ((ObjInst*)b.o)->fields[vm.str("transform")] = a[0];
+        ((ObjInst*)b.o)->fields[vm.str("gameObject")] = a[0];
         auto key = vm.str("_scripts");
         auto it = e->inst->fields.find(key);
         ObjList* l;
@@ -630,7 +636,7 @@ void Engine::bind() {
     vm.setGlobal("Entity", Value::obj(entityClass));
     // Unity-podobne zachowanie bazowe: class Gracz(Behaviour)
     vm.run(PRELUDE, "engine");
-    for (const char* n : {"Behaviour", "Vec3", "after", "every", "tween", "cancel"}) mod->set(vm.strv(n), vm.global(n));
+    for (const char* n : {"Behaviour", "MonoBehaviour", "Vec3", "after", "every", "tween", "cancel"}) mod->set(vm.strv(n), vm.global(n));
     vm.markHost = [this](VM& v) { for (auto& e : ents) v.markObj(e->inst); };
 }
 

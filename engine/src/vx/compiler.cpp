@@ -517,8 +517,11 @@ private:
 
 }  // namespace
 
+int detectLang(const std::string& src);
+
 ObjFunc* compile(VM& vm, const std::string& src, const std::string& name) {
-    Block b = parseVx(src);
+    int lang = detectLang(src);
+    Block b = lang == 1 ? parseCLike(src) : lang == 2 ? parseVerse(src) : parseVx(src);
     Compiler c(vm);
     return c.module(b, name);
 }

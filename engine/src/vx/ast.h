@@ -56,5 +56,9 @@ Block parseVx(const std::string& src);
 Block parseVerse(const std::string& src);
 /** Parser składni C-podobnej (C++/C#): klasy, funkcje z typami, nawiasy klamrowe, średniki. */
 Block parseCLike(const std::string& src);
+/** Verse → tekst VX (do podglądu w edytorze). */
+std::string verseToVx(const std::string& src);
+/** 0 = VX, 1 = C-podobna, 2 = Verse. */
+int detectLang(const std::string& src);
 
 }  // namespace vx

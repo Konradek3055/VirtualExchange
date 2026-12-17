@@ -81,6 +81,22 @@ VM::VM() {
     s_str = str("__str__");
     s_len = str("__len__");
     builtins();
+    // Zgodność ze składnią C#/JS/C++: Math.Sin, Mathf.Clamp, Console.WriteLine, console.log, Debug.Log
+    run(R"VX(
+import math
+import random as _r
+Math = {"Sin": math.sin, "Cos": math.cos, "Tan": math.tan, "Sqrt": math.sqrt, "Abs": abs, "Min": min, "Max": max,
+        "Floor": math.floor, "Ceil": math.ceil, "Round": round, "Pow": pow, "Atan2": math.atan2, "Asin": math.asin,
+        "Acos": math.acos, "Atan": math.atan, "Clamp": clamp, "Lerp": lerp, "Exp": math.exp, "Log": math.log, "Sign": lambda x: (x > 0) - (x < 0),
+        "PI": math.pi, "Deg2Rad": math.pi / 180, "Rad2Deg": 180 / math.pi, "E": math.e,
+        "sin": math.sin, "cos": math.cos, "tan": math.tan, "sqrt": math.sqrt, "abs": abs, "min": min, "max": max,
+        "floor": math.floor, "ceil": math.ceil, "round": round, "pow": pow, "atan2": math.atan2, "random": _r.random, "PI_": math.pi,
+        "Random": _r.random, "hypot": math.hypot, "log": math.log, "exp": math.exp}
+Math["PI"] = math.pi
+__console = {"WriteLine": print, "Write": print, "Log": print, "log": print, "LogError": print, "LogWarning": print}
+console = __console
+Object = None
+)VX", "builtins");
 }
 
 VM::~VM() {
@@ -403,6 +419,7 @@ void VM::setIndex(Value obj, Value idx, Value v) {
 }
 
 Value VM::getAttr(Value obj, ObjStr* name) {
+    if (name->s == "__len" && obj.isObj() && obj.o->type != OT::Inst) return Value::num((double)length(obj));
     if (obj.isObj()) {
         switch (obj.o->type) {
             case OT::Inst: {

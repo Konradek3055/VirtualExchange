@@ -1,0 +1,57 @@
+// lang: cs  – ten sam silnik, składnia w stylu C# / Unity
+using Engine;
+
+int score = 0;
+Entity player;
+
+class PlayerController : MonoBehaviour {
+    public float speed = 6f;
+    public float jump = 8f;
+
+    void Update(float dt) {
+        var p = pad();
+        entity.vx = p["x"] * speed;
+        entity.vz = p["y"] * speed;
+        if (p["a"] && entity.on_ground) { entity.vy = jump; sfx("jump"); }
+        if (entity.y < -10) { entity.x = 0; entity.y = 3; entity.z = 0; }
+    }
+}
+
+class Spinner : MonoBehaviour {
+    float t = 0;
+    void Update(float dt) {
+        t += dt;
+        entity.ry += 90 * dt;
+        entity.y = 1.2f + Math.Sin(t * 2) * 0.25f;
+        if (entity.distance(player) < 1.2) {
+            score++;
+            emit(entity.x, entity.y, entity.z, count: 40, color: "#ffd54f", speed: 5);
+            sfx("coin");
+            entity.destroy();
+        }
+    }
+}
+
+void Start() {
+    use_pad(true);
+    sky("#2b5fa8", "#f4d6a0");
+    sun(-0.3, -0.6, -0.8, color: "#ffd9a0", power: 1.2);
+    fog("#f4d6a0", 30, 90);
+    spawn("plane", 0, 0, 0, size: new List<float> { 40, 1, 40 }, color: "#4f7a3a", pattern: "noise", pattern_scale: 0.6, pattern_color: "#2e4d22");
+    for (int i = 0; i < 10; i++) {
+        float a = i / 10f * Math.PI * 2;
+        var c = spawn("torus", Math.Cos(a) * 8, 1.2, Math.Sin(a) * 8, size: 1, color: "#ffc107", metal: 1, roughness: 0.25);
+        c.add(new Spinner());
+    }
+    for (int i = 0; i < 6; i++) {
+        spawn("cube", -12 + i * 5, 1, -12, size: new List<float> { 3, 2, 3 }, color: "#8d6e63", pattern: "wood", body: "static");
+    }
+    player = spawn("capsule", 0, 2, 0, size: new List<float> { 1, 2, 1 }, color: "#42a5f5", body: "dynamic", roughness: 0.3);
+    player.add(new PlayerController());
+    camera_follow(player, distance: 10, height: 6, rotate: false);
+}
+
+void Draw() {
+    text($"Monety: {score}/10", 16, 14, 24, "white");
+    text("C# · VX Engine", width() - 16, 14, 15, "#ffffffaa", "right");
+}
