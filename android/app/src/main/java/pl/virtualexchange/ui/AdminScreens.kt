@@ -81,7 +81,8 @@ fun AdminScreen(store: Store) {
         }
     }
     LaunchedEffect(Unit) { while (true) {
-            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania load(); delay(10_000) } }
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
+            load(); delay(10_000) } }
     val d = data ?: run { Text(loadError.ifBlank { "Wczytywanie panelu…" }, color = Tv.Muted, modifier = Modifier.padding(16.dp)); return }
     val stats = d.optJSONObject("stats") ?: JSONObject()
     val settings = d.optJSONObject("settings") ?: JSONObject()

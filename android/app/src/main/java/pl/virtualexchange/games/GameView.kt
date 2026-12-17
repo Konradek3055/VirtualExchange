@@ -508,7 +508,7 @@ private fun DrawScope.drawFilm(f: Film, t: Float, s: Float, measurer: androidx.c
         drawRect(Color.Black, Offset.Zero, size)
         val end = t > 3f
         val txt = if (end) "KONIEC\n\n${f.title}\nstudio · ${f.spec.genre}" else f.title
-        val alpha = if (end) min(1f, (t - (f.total - 3f)) * 2f) else min(1f, t * 1.2f, (3f - t) * 2f)
+        val alpha = if (end) min(1f, (t - (f.total - 3f)) * 2f) else min(min(1f, t * 1.2f), (3f - t) * 2f)
         val layout = measurer.measure(androidx.compose.ui.text.AnnotatedString(txt), androidx.compose.ui.text.TextStyle(color = Color.White.copy(alpha = alpha.coerceIn(0f, 1f)),
             fontSize = (6f * s).toSp(), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center), constraints = androidx.compose.ui.unit.Constraints(maxWidth = size.width.toInt()))
         drawText(layout, topLeft = Offset((size.width - layout.size.width) / 2, (size.height - layout.size.height) / 2))

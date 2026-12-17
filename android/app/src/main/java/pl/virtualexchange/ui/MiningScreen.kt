@@ -143,7 +143,8 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
 
     LaunchedEffect(Unit) {
         while (true) {
-            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania reload(); delay(if (Api.offline) 2500 else 4000) }
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
+            reload(); delay(if (Api.offline) 2500 else 4000) }
     }
 
     if (!Api.offline && view == null && error.isNotEmpty()) {

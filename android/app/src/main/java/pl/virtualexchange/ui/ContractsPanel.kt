@@ -68,7 +68,8 @@ fun ContractsPanel(store: Store, key: String, goodName: (String) -> String) {
     }
     LaunchedEffect(key) {
         while (true) {
-            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania reload(); delay(5000) }
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
+            reload(); delay(5000) }
     }
 
     val d = data
