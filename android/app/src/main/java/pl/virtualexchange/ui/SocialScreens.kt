@@ -58,6 +58,10 @@ const val APP_VERSION = "1.0"
 
 private val LOCAL_CHANGELOG = listOf(
     "1.0" to listOf(
+        "Studia gier i animacji: zespół, projekty na tygodnie gry, wydawcy z zaliczką, merch i rozwój do wydawcy",
+        "Glitch i Zanimation: sklepy z grami i filmami graczy – kup, zagraj, obejrzyj i oceń; 7 gatunków gier z własnym silnikiem",
+        "Gry i animacje powstają z projektu, a ich jakość zależy od zespołu (grafika, muzyka, błędy, dopracowanie)",
+        "Mniejsze zużycie baterii: w tle aplikacja nie odpytuje serwera",
         "Serwery CPU w kopalni: farma obliczeń (zlecenia firm z terminem) albo hosting (abonamenty)",
         "Procesory i pamięć RAM w gospodarce; hurtownia sprzętu zależy od produkcji Lithovy, Formosy, Nerovii, Coretexu i Memory",
         "Status serwera online na ekranie głównym (włączony, wyłączony, przerwa techniczna) i ogłoszenia właściciela",

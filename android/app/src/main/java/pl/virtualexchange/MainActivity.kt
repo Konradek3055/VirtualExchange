@@ -104,7 +104,7 @@ private object Tab {
 }
 
 /** Ekrany otwierane nad sekcją (z przyciskiem wstecz). */
-private enum class Overlay { INSTRUMENT, SETTINGS, ECONOMY, CHAT, NOTIFICATIONS, PROFILE, CHANGELOG, ADMIN, DEV, ARCADE }
+private enum class Overlay { INSTRUMENT, SETTINGS, ECONOMY, CHAT, NOTIFICATIONS, PROFILE, CHANGELOG, ADMIN, DEV, ARCADE, STUDIO }
 
 @Composable
 fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
@@ -116,7 +116,7 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
     fun open(name: String) {
         overlay = when (name) {
             "chat" -> Overlay.CHAT; "notifications" -> Overlay.NOTIFICATIONS; "profile" -> { profileOf = null; Overlay.PROFILE }
-            "changelog" -> Overlay.CHANGELOG; "admin" -> Overlay.ADMIN; "dev" -> Overlay.DEV
+            "changelog" -> Overlay.CHANGELOG; "admin" -> Overlay.ADMIN; "dev" -> Overlay.DEV; "studio" -> Overlay.STUDIO
             "intro" -> { onReplayIntro(); overlay }
             else -> null
         }
@@ -224,6 +224,10 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
                     TvBackHeader("Panel diagnostyczny", onBack = { overlay = Overlay.SETTINGS })
                     DevScreen(store, onArcade = { overlay = Overlay.ARCADE }, onAdmin = { overlay = Overlay.ADMIN })
                 }
+                Overlay.STUDIO -> Column {
+                    TvBackHeader("Studio gier i animacji", onBack = { overlay = null })
+                    pl.virtualexchange.ui.StudioScreen(store)
+                }
                 Overlay.ARCADE -> GpuArcade(listOf("NX 4090", "NX 3070"), 197.0, 460.0) { overlay = Overlay.DEV }
                 Overlay.ECONOMY -> Column {
                     TvBackHeader("Gospodarka serwera", onBack = { overlay = Overlay.SETTINGS })
@@ -251,7 +255,7 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
                     Tab.MINING -> MiningScreen(store, onTrade = { symbol ->
                         store.selected = symbol; store.tradeSide = "sell"; tab = Tab.TRADE
                     })
-                    Tab.FIRMS -> TvCompanyTab(store, scope)
+                    Tab.FIRMS -> TvCompanyTab(store, scope, onStudio = { overlay = Overlay.STUDIO })
                     else -> TvPortfolioTab(
                         store, scope,
                         onOpen = openInstrument,

@@ -1181,6 +1181,7 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
         HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
         SettingsRow("Profil", "Twój portfel, ranking i samouczek") { onOpen("profile") }
         SettingsRow("Czat graczy", "Kanały: ogólny, handel, kopalnie") { onOpen("chat") }
+        SettingsRow("Studio gier i animacji", "Gry, filmy, Glitch i Zanimation") { onOpen("studio") }
         SettingsRow("Powiadomienia", if (store.unread > 0) "${store.unread} nowych" else "Ogłoszenia i zdarzenia") { onOpen("notifications") }
         SettingsRow("Co nowego", "Wersja $APP_VERSION i lista zmian") { onOpen("changelog") }
         SettingsRow("Obejrzyj wprowadzenie", "Animacja powitalna z muzyką") { onOpen("intro") }
