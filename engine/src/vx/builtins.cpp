@@ -6,6 +6,13 @@
 
 #include "vx.h"
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+#ifndef M_E
+#define M_E 2.71828182845904523536
+#endif
+
 namespace vx {
 
 namespace {
@@ -79,11 +86,6 @@ std::string strip(const std::string& s, const std::string& chars, bool l, bool r
 Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, const KwArgs* kw, bool& found) {
     found = true;
     const std::string& m = name->s;
-    // nazwy z innych składni (C#/JS/C++): Count, Length, ToString(), Contains(), ContainsKey()
-    if (m == "__len") return Value::num((double)length(recv));
-    if (m == "__str") return strv(toStr(recv));
-    if (m == "__contains") { if (argc < 1) error("Contains(): brak argumentu"); return Value::boolean(contains(recv, a[0])); }
-    if (m == "__containskey") { if (argc < 1) error("ContainsKey(): brak argumentu"); return Value::boolean(contains(recv, a[0])); }
     if (recv.isObj() && recv.o->type == OT::Str) {
         const std::string& s = ((ObjStr*)recv.o)->s;
         if (m == "upper") { std::string t = s; for (auto& c : t) c = (char)std::toupper((unsigned char)c); return strv(t); }

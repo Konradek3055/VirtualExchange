@@ -32,7 +32,13 @@ int main(int argc, char** argv) {
     std::ifstream f(argv[1]);
     std::stringstream ss; ss << f.rdbuf();
     vxe::Engine eng;
-    std::string err = eng.load(ss.str());
+    std::string src = ss.str();
+    bool edit = argc > 7 && std::string(argv[7]) == "edit";
+    std::string err;
+    if (!src.empty() && src[0] == '{') {
+        try { err = eng.loadProject(vxe::Json::parse(src), edit); } catch (std::exception& e) { err = e.what(); }
+        if (edit) eng.setSelected(2);
+    } else err = eng.load(src);
     if (!err.empty()) fprintf(stderr, "Błąd: %s\n", err.c_str());
     vxe::Renderer r;
     std::string rerr = r.init();

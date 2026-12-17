@@ -1,8 +1,7 @@
 // VX – maszyna wirtualna skryptów silnika VirtualExchange Engine.
 //
-// Język w stylu Pythona (wcięcia, def, class, listy, słowniki, f-stringi, wyrażenia listowe) kompilowany
-// do kodu bajtowego i wykonywany przez własną VM. Inne składnie (Verse, C-podobna, węzły wizualne)
-// kompilują się do tego samego drzewa składni, więc mają te same możliwości i te same zabezpieczenia.
+// Własny język VX (wcięcia, def, class, listy, słowniki, f-stringi, wyrażenia listowe) kompilowany
+// do kodu bajtowego i wykonywany przez własną VM.
 //
 // Piaskownica: skrypt nie ma dostępu do plików, sieci ani systemu – tylko do funkcji, które zarejestruje
 // gospodarz (silnik). Limity: instrukcje na jedno wejście do VM, głębokość wywołań, rozmiar list/napisów,

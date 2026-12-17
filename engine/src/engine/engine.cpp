@@ -19,7 +19,6 @@ class Behaviour:
     def update(self, dt):
         pass
 
-MonoBehaviour = Behaviour
 
 class Vec3:
     def __init__(self, x=0, y=0, z=0):
@@ -38,7 +37,6 @@ class Vec3:
     def cross(self, o): return Vec3(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
     def __str__(self): return f"Vec3({self.x:.2f}, {self.y:.2f}, {self.z:.2f})"
 
-Vector3 = Vec3
 
 _timers = []
 _tweens = []
@@ -360,8 +358,6 @@ void Engine::bind() {
         if (!b.isObj() || b.o->type != vx::OT::Inst) vm.error("add(): oczekiwano obiektu klasy (zachowania) z metodą update")
             ;
         ((ObjInst*)b.o)->fields[vm.str("entity")] = a[0];
-        ((ObjInst*)b.o)->fields[vm.str("transform")] = a[0];
-        ((ObjInst*)b.o)->fields[vm.str("gameObject")] = a[0];
         auto key = vm.str("_scripts");
         auto it = e->inst->fields.find(key);
         ObjList* l;
@@ -636,7 +632,7 @@ void Engine::bind() {
     vm.setGlobal("Entity", Value::obj(entityClass));
     // Unity-podobne zachowanie bazowe: class Gracz(Behaviour)
     vm.run(PRELUDE, "engine");
-    for (const char* n : {"Behaviour", "MonoBehaviour", "Vec3", "after", "every", "tween", "cancel"}) mod->set(vm.strv(n), vm.global(n));
+    for (const char* n : {"Behaviour", "Vec3", "after", "every", "tween", "cancel"}) mod->set(vm.strv(n), vm.global(n));
     vm.markHost = [this](VM& v) { for (auto& e : ents) v.markObj(e->inst); };
 }
 
@@ -672,6 +668,206 @@ void Engine::callHook(const char* name, std::vector<Value> args) {
     Value fn = vmp->global(name);
     if (fn.isNil()) return;
     try { vmp->call(fn, args); } catch (vx::VxError& e) { scriptError(e.full()); } catch (std::exception& e) { scriptError(e.what()); }
+}
+
+// ====================================================================== projekty
+
+Value Engine::jsonToValue(const Json& j) {
+    VM& vm = *vmp;
+    switch (j.type()) {
+        case Json::Null: return Value::nil();
+        case Json::Bool: return Value::boolean(j.boolean());
+        case Json::Num: return Value::num(j.num());
+        case Json::Str: return vm.strv(j.str());
+        case Json::Arr: {
+            ObjList* l = vm.list();
+            l->tuple = j.size() <= 4;
+            vm.roots.push_back(Value::obj(l));
+            for (auto& x : j.items()) l->v.push_back(jsonToValue(x));
+            vm.roots.pop_back();
+            return Value::obj(l);
+        }
+        case Json::Obj: {
+            vx::ObjDict* d = vm.dict();
+            vm.roots.push_back(Value::obj(d));
+            for (auto& [k, v] : j.fields()) d->set(vm.strv(k), jsonToValue(v));
+            vm.roots.pop_back();
+            return Value::obj(d);
+        }
+    }
+    return Value::nil();
+}
+
+Value Engine::callNative(const char* name, std::vector<Value> args, std::vector<std::pair<std::string, Value>> kw) {
+    VM& vm = *vmp;
+    Value fn = vm.global(name);
+    KwArgs k;
+    for (auto& [n, v] : kw) k.push_back({vm.str(n), v});
+    std::vector<Value> keep = args;
+    for (auto& [n, v] : kw) keep.push_back(v);
+    vm.roots.insert(vm.roots.end(), keep.begin(), keep.end());
+    Value r;
+    try { r = vm.callValue(fn, (int)args.size(), args.data(), k.empty() ? nullptr : &k); }
+    catch (...) { vm.roots.resize(vm.roots.size() - keep.size()); throw; }
+    vm.roots.resize(vm.roots.size() - keep.size());
+    return r;
+}
+
+void Engine::applyEnvironment(const Json& env) {
+    VM& vm = *vmp;
+    auto col = [&](const char* k, const char* def) { return vm.strv(env[k].str(def)); };
+    auto v3 = [&](const Json& a, V3 d) { return a.isArr() && a.size() == 3 ? V3((float)a[0].num(), (float)a[1].num(), (float)a[2].num()) : d; };
+    callNative("sky", {col("sky_top", "#4a90d9"), col("sky_bottom", "#cfe6f5")});
+    V3 sd = v3(env["sun"], V3(-0.5f, -1, -0.35f));
+    callNative("sun", {Value::num(sd.x), Value::num(sd.y), Value::num(sd.z), col("sun_color", "#fff4e0"), Value::num(env["sun_power"].num(1))});
+    callNative("ambient", {col("ambient", "#8fa6c4")});
+    const Json& fogj = env["fog"];
+    callNative("fog", {vm.strv(fogj[0].str(env["sky_bottom"].str("#cfe6f5"))), Value::num(fogj[1].num(40)), Value::num(fogj[2].num(150))});
+    callNative("shadows", {Value::boolean(env["shadows"].boolean(true)), Value::num(env["shadow_size"].num(25))});
+    callNative("exposure", {Value::num(env["exposure"].num(1))});
+    callNative("gravity", {Value::num(env["gravity"].num(20))});
+    const Json& cam = env["camera"];
+    if (cam.isObj()) {
+        V3 p = v3(cam["pos"], V3(0, 5, 12)), t = v3(cam["target"], V3(0, 0, 0));
+        callNative("camera", {Value::num(p.x), Value::num(p.y), Value::num(p.z), Value::num(t.x), Value::num(t.y), Value::num(t.z), Value::num(cam["fov"].num(60))});
+    }
+    if (env.has("screen_width")) virtW = (float)env["screen_width"].num(360);
+}
+
+static Entity* findById(std::vector<std::unique_ptr<Entity>>& ents, VM& vm, int id) {
+    for (auto& e : ents) if (!e->dead && (int)fieldNum(vm, e->inst, "_id", 0) == id) return e.get();
+    return nullptr;
+}
+
+void Engine::applyEntityJson(int id, const Json& j) {
+    VM& vm = *vmp;
+    Entity* e = findById(ents, vm, id);
+    if (!e) return;
+    auto& f = e->inst->fields;
+    auto setv = [&](const char* k, Value v) { f[vm.str(k)] = v; };
+    auto trip = [&](const Json& a, const char* x, const char* y, const char* z) {
+        if (a.isArr() && a.size() == 3) { setv(x, Value::num(a[0].num())); setv(y, Value::num(a[1].num())); setv(z, Value::num(a[2].num())); }
+    };
+    trip(j["pos"], "x", "y", "z");
+    trip(j["rot"], "rx", "ry", "rz");
+    trip(j["scale"], "sx", "sy", "sz");
+    if (j.has("shape")) {
+        std::string sh = j["shape"].str("cube");
+        for (int i = 0; i < MESH_BUILTIN_COUNT; i++) if (sh == SHAPES[i]) e->mesh = i;
+        setv("shape", vm.strv(sh));
+    }
+    for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script"})
+        if (j.has(k)) setv(k, jsonToValue(j[k]));
+    for (const char* k : {"roughness", "metal", "emissive", "pattern_scale", "gravity", "bounce", "friction"})
+        if (j.has(k)) setv(k, Value::num(j[k].num()));
+    for (const char* k : {"visible", "shadow"})
+        if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
+    const Json& props = j["props"];
+    if (props.isObj()) for (auto& [k, v] : props.fields()) f[vm.str(k)] = jsonToValue(v);
+}
+
+void Engine::addEntityJson(const Json& j) {
+    VM& vm = *vmp;
+    Value inst = callNative("spawn", {vm.strv(j["shape"].str("cube"))});
+    auto* in = (ObjInst*)inst.o;
+    int id = (int)j["id"].num(0);
+    in->fields[vm.str("_id")] = Value::num(id);
+    applyEntityJson(id, j);
+    // Rodzic (po id) – ustawiany po utworzeniu wszystkich obiektów w loadProject
+}
+
+void Engine::removeEntity(int id) {
+    if (Entity* e = findById(ents, *vmp, id)) e->dead = true;
+    destroyMarked();
+}
+
+std::string Engine::loadProject(const Json& proj, bool edit, const std::string& sceneName) {
+    err.clear();
+    editMode = edit;
+    VM& vm = *vmp;
+    try {
+        if (proj["format"].str() != "vx-project") throw std::runtime_error("To nie jest projekt VX (brak \"format\": \"vx-project\")");
+        std::string sn = sceneName.empty() ? proj["settings"]["start_scene"].str("main") : sceneName;
+        const Json& scene = proj["scenes"][sn];
+        if (!scene.isObj()) throw std::runtime_error("Brak sceny '" + sn + "'");
+        if (proj["settings"].has("screen_width")) virtW = (float)proj["settings"]["screen_width"].num(360);
+        applyEnvironment(scene["environment"]);
+        // Skrypty: wszystkie pliki poza main.vx (klasy zachowań), na końcu main.vx (start/update/draw)
+        const Json& scripts = proj["scripts"];
+        if (!edit) {
+            for (auto& [name, code] : scripts.fields()) {
+                if (name == "main.vx") continue;
+                try { vm.run(code.str(), name); } catch (vx::VxError& e) { throw std::runtime_error(name + ": " + e.full()); }
+            }
+        } else {
+            for (auto& [name, code] : scripts.fields()) {
+                std::string c = vx::VM::check(code.str());
+                if (!c.empty()) logLines.push_back(name + ": " + c);
+            }
+        }
+        for (auto& e : scene["entities"].items()) addEntityJson(e);
+        // hierarchia i zachowania
+        for (auto& e : scene["entities"].items()) {
+            int pid = (int)e["parent"].num(0);
+            Entity* me = findById(ents, vm, (int)e["id"].num(0));
+            if (!me) continue;
+            if (pid) if (Entity* par = findById(ents, vm, pid)) me->inst->fields[vm.str("parent")] = Value::obj(par->inst);
+            std::string cls = e["script"].str();
+            if (!edit && !cls.empty()) {
+                Value c = vm.global(cls);
+                if (c.isNil()) throw std::runtime_error("Obiekt '" + e["name"].str() + "': nie ma klasy zachowania '" + cls + "'");
+                Value b = vm.call(c, {});
+                vm.roots.push_back(b);
+                Value* add = entityClass->lookup(vm.str("add"));
+                Value args[2] = {Value::obj(me->inst), b};
+                vm.callValue(*add, 2, args);
+                vm.roots.pop_back();
+            }
+        }
+        if (!edit && scripts.has("main.vx")) {
+            try { vm.run(scripts["main.vx"].str(), "main.vx"); } catch (vx::VxError& e) { throw std::runtime_error("main.vx: " + e.full()); }
+        }
+    } catch (vx::VxError& e) {
+        err = e.full();
+    } catch (std::exception& e) {
+        err = e.what();
+    }
+    if (edit) started = true;   // w edytorze start() nie jest wołane
+    return err;
+}
+
+int Engine::pick(float px, float py) {
+    if (!fd.has3D) return 0;
+    sync();
+    float x = 2 * px / fd.width - 1, y = 1 - 2 * py / fd.height;
+    // odwrotność projekcji: kierunek promienia w przestrzeni kamery
+    float t = 1.0f / std::tan(fov * 0.0087266463f), aspect = (float)fd.width / std::max(1, fd.height);
+    V3 dirCam(x * aspect / t, y / t, -1);
+    V3 f = (camTarget - camPos).norm(), up(0, 1, 0);
+    if (std::fabs(f.dot(up)) > 0.999f) up = V3(0, 0, 1);
+    V3 r = f.cross(up).norm(), u = r.cross(f);
+    V3 d = (r * dirCam.x + u * dirCam.y + f * -dirCam.z).norm();
+    Entity* best = nullptr;
+    float bt = 1e9f;
+    for (auto& e : ents) {
+        if (e->dead || !e->visible) continue;
+        V3 mn = e->aabbMin(), mx = e->aabbMax();
+        float t0 = 0, t1 = bt;
+        bool hit = true;
+        for (int ax = 0; ax < 3 && hit; ax++) {
+            float oo = ax == 0 ? camPos.x : ax == 1 ? camPos.y : camPos.z, dd = ax == 0 ? d.x : ax == 1 ? d.y : d.z;
+            float lo = ax == 0 ? mn.x : ax == 1 ? mn.y : mn.z, hi = ax == 0 ? mx.x : ax == 1 ? mx.y : mx.z;
+            if (std::fabs(dd) < 1e-8f) { if (oo < lo || oo > hi) hit = false; continue; }
+            float ta = (lo - oo) / dd, tb = (hi - oo) / dd;
+            if (ta > tb) std::swap(ta, tb);
+            t0 = std::max(t0, ta); t1 = std::min(t1, tb);
+            if (t0 > t1) hit = false;
+        }
+        // płaszczyzny są „za” obiektami – wybieramy je tylko, gdy nic innego nie trafiło
+        if (hit && e->mesh == MESH_PLANE) t0 += 1000;
+        if (hit && t0 < bt) { bt = t0; best = e.get(); }
+    }
+    return best ? (int)fieldNum(*vmp, best->inst, "_id", 0) : 0;
 }
 
 std::vector<std::string> Engine::takeAudio() { std::vector<std::string> a; a.swap(audio); return a; }
@@ -886,6 +1082,7 @@ void Engine::build3D() {
     for (auto& e : ents) {
         if (!e->visible) continue;
         Item3D it{e->mesh, e->world, e->color, e->emissive, e->lit};
+        if (editMode && selectedId && (int)fieldNum(*vmp, e->inst, "_id", 0) == selectedId) it.emissive += 0.35f + 0.25f * std::sin((float)time * 6);
         it.mat = e->mat;
         it.castShadow = e->shadow;
         fd.items.push_back(it);
@@ -938,7 +1135,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     prevTouchIds = ids;
     updatePad();
 
-    if (err.empty()) {
+    if (err.empty() && !editMode) {
         if (!started) { started = true; callHook("start", {}); }
         callHook("_engine_tick", {});
         callHook("update", {Value::num(dt)});
@@ -961,6 +1158,7 @@ void Engine::frame(float step, int width, int height, const Input& in) {
         destroyMarked();
         sync();
     }
+    if (editMode) { sync(); parts.clear(); }
     for (auto& p : parts) {
         p.life -= dt;
         p.vel.y -= gravity * p.grav * dt;
@@ -969,8 +1167,8 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     }
     parts.erase(std::remove_if(parts.begin(), parts.end(), [](const Particle& p) { return p.life <= 0; }), parts.end());
     build3D();
-    if (err.empty()) callHook("draw", {});
-    drawPad();
+    if (err.empty() && !editMode) callHook("draw", {});
+    if (!editMode) drawPad();
     if (!err.empty()) {
         rect(0, 0, fd.virtW, fd.virtH, 0xd0101018);
         text("Błąd w skrypcie gry", 16, 24, 22, 0xff6a6aff, 0);

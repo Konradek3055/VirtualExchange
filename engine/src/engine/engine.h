@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../core/json.h"
 #include "../core/vmath.h"
 #include "../vx/vx.h"
 
@@ -79,6 +80,20 @@ public:
 
     /** Ładuje skrypt gry (język VX). Zwraca pusty napis albo błąd. */
     std::string load(const std::string& source);
+    /**
+     * Ładuje projekt (format project.vxp – patrz docs/FORMAT.md): ustawienia świata, obiekty sceny, skrypty.
+     * editMode: tryb edytora – skrypty nie są wykonywane, fizyka stoi, kamera należy do edytora.
+     */
+    std::string loadProject(const Json& project, bool editMode = false, const std::string& scene = "");
+    /** Ustawia pola obiektu z jego opisu JSON (edytor: Inspector). */
+    void applyEntityJson(int id, const Json& e);
+    void addEntityJson(const Json& e);
+    void removeEntity(int id);
+    /** Promień z piksela ekranu → id obiektu (0 = nic). */
+    int pick(float px, float py);
+    void setEditorCamera(V3 pos, V3 target, float fovDeg) { camPos = pos; camTarget = target; fov = fovDeg; scene3D = true; follow = nullptr; }
+    void setSelected(int id) { selectedId = id; }
+    bool isEditMode() const { return editMode; }
     /** Jedna klatka: dt w sekundach, rozmiar ekranu w pikselach. */
     void frame(float dt, int width, int height, const Input& in);
     const FrameData& frameData() const { return fd; }
@@ -101,6 +116,11 @@ private:
     std::vector<std::unique_ptr<Entity>> ents;
     vx::ObjClass* entityClass = nullptr;
     bool started = false;
+    bool editMode = false;
+    int selectedId = 0;
+    void applyEnvironment(const Json& env);
+    vx::Value callNative(const char* name, std::vector<vx::Value> args, std::vector<std::pair<std::string, vx::Value>> kw = {});
+    vx::Value jsonToValue(const Json& j);
     double time = 0;
     long frameNo = 0;
     float dt = 0;

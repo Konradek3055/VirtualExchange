@@ -1,0 +1,194 @@
+{
+  "format": "vx-project",
+  "version": 1,
+  "name": "Demo projektu",
+  "settings": {
+    "start_scene": "main",
+    "screen_width": 360
+  },
+  "scenes": {
+    "main": {
+      "environment": {
+        "sky_top": "#3f7fd6",
+        "sky_bottom": "#dbe9f6",
+        "sun": [
+          -0.55,
+          -0.8,
+          -0.35
+        ],
+        "sun_color": "#fff3dc",
+        "sun_power": 1.1,
+        "ambient": "#8fa6c4",
+        "fog": [
+          "#dbe9f6",
+          35,
+          110
+        ],
+        "shadows": true,
+        "shadow_size": 22,
+        "camera": {
+          "pos": [
+            9,
+            7,
+            12
+          ],
+          "target": [
+            0,
+            1,
+            0
+          ],
+          "fov": 55
+        }
+      },
+      "entities": [
+        {
+          "id": 1,
+          "name": "Podłoga",
+          "shape": "plane",
+          "pos": [
+            0,
+            0,
+            0
+          ],
+          "scale": [
+            40,
+            1,
+            40
+          ],
+          "color": "#c9c2b0",
+          "pattern": "tiles",
+          "pattern_scale": 0.5,
+          "pattern_color": "#40383380",
+          "roughness": 0.85,
+          "body": "static"
+        },
+        {
+          "id": 2,
+          "name": "Gracz",
+          "shape": "capsule",
+          "pos": [
+            0,
+            1.5,
+            0
+          ],
+          "scale": [
+            1,
+            2,
+            1
+          ],
+          "color": "#42a5f5",
+          "body": "dynamic",
+          "roughness": 0.3,
+          "script": "Gracz",
+          "props": {
+            "speed": 6
+          }
+        },
+        {
+          "id": 3,
+          "name": "Mur",
+          "shape": "cube",
+          "pos": [
+            0,
+            1.5,
+            -7
+          ],
+          "scale": [
+            14,
+            3,
+            0.6
+          ],
+          "color": "#a5533b",
+          "pattern": "bricks",
+          "pattern_scale": 2,
+          "pattern_color": "#e6d9cc8c",
+          "body": "static"
+        },
+        {
+          "id": 4,
+          "name": "Kula",
+          "shape": "sphere",
+          "pos": [
+            -3,
+            1,
+            1
+          ],
+          "scale": [
+            2,
+            2,
+            2
+          ],
+          "color": "#d9dce3",
+          "metal": 1,
+          "roughness": 0.15,
+          "body": "static"
+        },
+        {
+          "id": 5,
+          "name": "Moneta",
+          "shape": "torus",
+          "pos": [
+            3,
+            1.2,
+            2
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "color": "#ffc107",
+          "metal": 1,
+          "roughness": 0.25,
+          "script": "Moneta",
+          "tag": "moneta"
+        },
+        {
+          "id": 6,
+          "name": "Moneta 2",
+          "shape": "torus",
+          "pos": [
+            -5,
+            1.2,
+            4
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "color": "#ffc107",
+          "metal": 1,
+          "roughness": 0.25,
+          "script": "Moneta",
+          "tag": "moneta"
+        },
+        {
+          "id": 7,
+          "name": "Skrzynia",
+          "shape": "cube",
+          "pos": [
+            5,
+            0.5,
+            -3
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "color": "#b8864b",
+          "pattern": "wood",
+          "pattern_color": "#5a331499",
+          "body": "dynamic"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "gracz.vx": "class Gracz(Behaviour):\n    def update(self, dt):\n        e = self.entity\n        p = pad()\n        e.vx = p[\"x\"] * e.speed\n        e.vz = p[\"y\"] * e.speed\n        if p[\"a\"] and e.on_ground:\n            e.vy = 8\n            sfx(\"jump\")\n",
+    "moneta.vx": "class Moneta(Behaviour):\n    def update(self, dt):\n        e = self.entity\n        e.ry += 120 * dt\n        if e.distance(find(\"Gracz\")) < 1.3:\n            emit(e.x, e.y, e.z, count=40, color=\"#ffd54f\", speed=5)\n            sfx(\"coin\")\n            e.destroy()\n",
+    "main.vx": "def start():\n    use_pad(True)\n    camera_follow(find(\"Gracz\"), distance=10, height=6, rotate=False)\n\ndef draw():\n    text(f\"Monety: {2 - len(with_tag('moneta'))}/2\", 16, 14, 24, \"white\")\n"
+  },
+  "assets": {}
+}

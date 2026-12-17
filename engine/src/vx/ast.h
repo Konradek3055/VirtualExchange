@@ -1,4 +1,4 @@
-// Drzewo składni VX. Wszystkie składnie (VX/Python, Verse, C-podobna, węzły) budują to samo drzewo.
+// Drzewo składni VX (z niego powstaje kod bajtowy; skrypty wizualne też budują to drzewo).
 #pragma once
 
 #include <memory>
@@ -50,15 +50,7 @@ struct Stmt {
     Stmt(SK kind, int l) : k(kind), line(l) {}
 };
 
-/** Parser składni VX (Python). */
+/** Parser języka VX. */
 Block parseVx(const std::string& src);
-/** Parser składni Verse (Unreal): name := value, name(x:int):int =, if (c):, for (X : list): */
-Block parseVerse(const std::string& src);
-/** Parser składni C-podobnej (C++/C#): klasy, funkcje z typami, nawiasy klamrowe, średniki. */
-Block parseCLike(const std::string& src);
-/** Verse → tekst VX (do podglądu w edytorze). */
-std::string verseToVx(const std::string& src);
-/** 0 = VX, 1 = C-podobna, 2 = Verse. */
-int detectLang(const std::string& src);
 
 }  // namespace vx

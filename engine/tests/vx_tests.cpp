@@ -31,8 +31,6 @@ static std::vector<Case> cases = {
     {"zip_enum", "for i,(a,b) in enumerate(zip('xy',[1,2])): print(i,a,b)", "0 x 1\n1 y 2\n"},
     {"str_metody", "print(' a,b ,c '.strip().split(','), '-'.join(['1','2']), 'abc'.replace('b','X'), 'Ala'.startswith('A'), '%d i %.1f' % (3, 2.25))", "['a', 'b ', 'c'] 1-2 aXc True 3 i 2.2\n"},
     {"wycinek_przypisanie", "a=[1,2,3,4]\na[1:3]=[9]\na[:]=[x for x in a if x>1]\nprint(a)", "[9, 4]\n"},
-    {"csharp", "// lang: cs\nusing System;\nint score = 0;\nclass Gracz : Object {\n  public float speed = 2.5f;\n  int hp;\n  public Gracz(int h) { hp = h; }\n  public void Hit(int d) { hp -= d; if (hp < 0) { hp = 0; } }\n  public int Hp() { return this.hp; }\n}\nvoid Add(int n) { score += n; }\nvoid Start() {\n  var g = new Gracz(10);\n  g.Hit(3);\n  for (int i = 0; i < 4; i++) { if (i == 2) continue; Add(i); }\n  List<int> xs = new List<int>();\n  xs.Add(5); xs.Add(7);\n  foreach (var x in xs) Add(x);\n  Console.WriteLine($\"hp={g.Hp()} score={score} n={xs.Count} s={g.speed}\");\n  string t = score > 10 ? \"duzo\" : \"malo\";\n  Console.WriteLine(t + \" \" + Math.Max(3, 9));\n}\nStart();", "hp=7 score=16 n=2 s=2.5\nduzo 9\n"},
-    {"verse", "#lang verse\nScore : int = 0\nvar Speed : float = 2.0\nAdd(N : int) : void =\n    set Score += N\nItems := array{}\nItems = [1, 2, 3]\nfor (I := 1..3):\n    Add(I)\nfor (X : Items):\n    Add(X)\nif (Score > 10):\n    Print(\"Wynik {Score}\")\nelse:\n    Print(\"mało\")\n", "Wynik 12\n"},
     {"del", "a=[1,2,3]\ndel a[0]\nd={'k':1}\ndel d['k']\nprint(a,d)", "[2, 3] {}\n"},
 };
 
