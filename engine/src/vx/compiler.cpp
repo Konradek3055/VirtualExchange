@@ -68,7 +68,7 @@ private:
     uint32_t constant(Value v) {
         auto& c = cur->fn->consts;
         for (size_t i = 0; i < c.size(); i++) {
-            if (c[i].t == v.t && ((v.isNum() && c[i].n == v.n && std::signbit(c[i].n) == std::signbit(v.n)) || (v.isObj() && c[i].o == v.o))) return (uint32_t)i;
+            if (c[i].t == v.t && ((v.isNum() && c[i].n == v.n && c[i].fl == v.fl && std::signbit(c[i].n) == std::signbit(v.n)) || (v.isObj() && c[i].o == v.o))) return (uint32_t)i;
         }
         c.push_back(v);
         return (uint32_t)(c.size() - 1);
@@ -470,7 +470,7 @@ private:
     void expr(Expr* e) {
         int l = e->line;
         switch (e->k) {
-            case EK::Num: emit(OP_CONST, constant(Value::num(e->num)), l); break;
+            case EK::Num: emit(OP_CONST, constant(Value::numf(e->num, e->isFloat)), l); break;
             case EK::Str: emit(OP_CONST, constant(vm.strv(e->s)), l); break;
             case EK::Nil: emit(OP_NIL, 0, l); break;
             case EK::True: emit(OP_TRUE, 0, l); break;
@@ -502,7 +502,7 @@ private:
             case EK::Bin: {
                 expr(e->a.get());
                 uint32_t op = binop(e->s, l);
-                if (e->b->k == EK::Num) { uint32_t k = constant(Value::num(e->b->num)); if (k < 0x100000) { emit(OP_BIN_K, op | (k << 4), l); break; } }
+                if (e->b->k == EK::Num) { uint32_t k = constant(Value::numf(e->b->num, e->b->isFloat)); if (k < 0x100000) { emit(OP_BIN_K, op | (k << 4), l); break; } }
                 expr(e->b.get());
                 emit(OP_BIN, op, l);
                 break;
@@ -513,7 +513,7 @@ private:
                 if (e->ops.size() == 1) {
                     expr(e->items[0].get());
                     uint32_t c = cmpop(e->ops[0]);
-                    if (e->items[1]->k == EK::Num && c <= C_NE) { uint32_t k = constant(Value::num(e->items[1]->num)); if (k < 0x100000) { emit(OP_CMP_K, c | (k << 4), l); break; } }
+                    if (e->items[1]->k == EK::Num && c <= C_NE) { uint32_t k = constant(Value::numf(e->items[1]->num, e->items[1]->isFloat)); if (k < 0x100000) { emit(OP_CMP_K, c | (k << 4), l); break; } }
                     expr(e->items[1].get());
                     emit(OP_CMP, c, l);
                     break;

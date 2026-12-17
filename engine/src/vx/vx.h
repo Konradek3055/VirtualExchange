@@ -36,11 +36,14 @@ enum class VT : uint8_t { Nil, Bool, Num, Obj };
 
 struct Value {
     VT t = VT::Nil;
+    bool fl = false;        // number is a float (1.0, 2/1, math.sqrt…); otherwise an int-like number (exact up to 2^53)
     union { bool b; double n; Obj* o; };
     Value() : n(0) {}
     static Value nil() { return Value(); }
     static Value boolean(bool v) { Value x; x.t = VT::Bool; x.b = v; return x; }
     static Value num(double v) { Value x; x.t = VT::Num; x.n = v; return x; }
+    static Value fnum(double v) { Value x; x.t = VT::Num; x.fl = true; x.n = v; return x; }
+    static Value numf(double v, bool isFloat) { Value x; x.t = VT::Num; x.fl = isFloat; x.n = v; return x; }
     static Value obj(Obj* v) { Value x; x.t = VT::Obj; x.o = v; return x; }
     bool isNil() const { return t == VT::Nil; }
     bool isNum() const { return t == VT::Num; }

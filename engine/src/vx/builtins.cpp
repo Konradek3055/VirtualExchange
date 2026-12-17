@@ -402,12 +402,12 @@ void VM::builtins() {
             if (s == "inf") return Value::num(INFINITY);
             try { return Value::num(std::stod(s)); } catch (...) { vm.fail("ValueError", "could not convert string to float: " + vm.toStr(a[0], true)); }
         }
-        return Value::num(vm.numArg(a[0], "float"));
+        return Value::fnum(vm.numArg(a[0], "float"));
     });
     def("str", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? vm.strv("") : vm.strv(vm.toStr(a[0])); });
     def("repr", [](VM& vm, int, Value* a, const KwArgs*) { return vm.strv(vm.toStr(a[0], true)); });
     def("bool", [](VM& vm, int argc, Value* a, const KwArgs*) { return Value::boolean(argc > 0 && vm.truthy(a[0])); });
-    def("abs", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::fabs(vm.numArg(a[0], "abs"))); });
+    def("abs", [](VM& vm, int, Value* a, const KwArgs*) { return Value::numf(std::fabs(vm.numArg(a[0], "abs")), a[0].fl); });
     auto minmax = [](bool isMax) {
         return [isMax](VM& vm, int argc, Value* a, const KwArgs* kw) {
             ValVec v = argc == 1 ? toVec(vm, a[0]) : ValVec(a, a + argc);
@@ -432,7 +432,7 @@ void VM::builtins() {
     });
     def("round", [](VM& vm, int argc, Value* a, const KwArgs*) {
         double x = vm.numArg(a[0], "round");
-        if (argc > 1 && !a[1].isNil()) { double p = std::pow(10.0, (double)vm.intArg(a[1], "round")); return Value::num(std::nearbyint(x * p) / p); }
+        if (argc > 1 && !a[1].isNil()) { double p = std::pow(10.0, (double)vm.intArg(a[1], "round")); return Value::numf(std::nearbyint(x * p) / p, a[0].fl); }
         return Value::num(std::nearbyint(x));
     });
     def("sorted", [](VM& vm, int, Value* a, const KwArgs* kw) {
@@ -511,7 +511,7 @@ void VM::builtins() {
                 for (ObjClass* x = ((ObjInst*)v.o)->cls; x; x = x->base) if (x == (ObjClass*)k.o) return Value::boolean(true);
             if (k.isObj() && k.o->type == OT::Native) {
                 auto& n = ((ObjNative*)k.o)->name;
-                if ((n == "int" || n == "float") && v.isNum()) return Value::boolean(n == "float" || v.n == std::floor(v.n));
+                if ((n == "int" || n == "float") && v.isNum()) return Value::boolean(n == "float" ? (v.fl || v.n != std::floor(v.n)) : (!v.fl && v.n == std::floor(v.n)));
                 if (n == "str" && v.isObj() && v.o->type == OT::Str) return Value::boolean(true);
                 if (n == "list" && v.isObj() && v.o->type == OT::List && !((ObjList*)v.o)->tuple) return Value::boolean(true);
                 if (n == "tuple" && v.isObj() && v.o->type == OT::List && ((ObjList*)v.o)->tuple) return Value::boolean(true);
@@ -581,7 +581,9 @@ void VM::builtins() {
     auto mf = [this, math](const char* n, double (*f)(double)) {
         math->set(strv(n), Value::obj(alloc<ObjNative>(n, [f, n](VM& vm, int argc, Value* a, const KwArgs*) {
             needArgs(vm, n, argc, 1, 1);
-            return Value::num(f(vm.numArg(a[0], n)));
+            double r = f(vm.numArg(a[0], n));
+            bool toInt = std::strcmp(n, "floor") == 0 || std::strcmp(n, "ceil") == 0 || std::strcmp(n, "trunc") == 0;
+            return Value::numf(r, !toInt);       // math.floor/ceil/trunc → int, the rest → float
         })));
     };
     mf("sqrt", [](double x) { return x < 0 ? NAN : std::sqrt(x); });
@@ -594,25 +596,25 @@ void VM::builtins() {
     mf("sinh", [](double x) { return std::sinh(x); }); mf("cosh", [](double x) { return std::cosh(x); }); mf("tanh", [](double x) { return std::tanh(x); });
     math->set(strv("log"), Value::obj(alloc<ObjNative>("log", [](VM& vm, int argc, Value* a, const KwArgs*) {
         double x = vm.numArg(a[0], "log");
-        return Value::num(argc > 1 ? std::log(x) / std::log(vm.numArg(a[1], "log")) : std::log(x));
+        return Value::fnum(argc > 1 ? std::log(x) / std::log(vm.numArg(a[1], "log")) : std::log(x));
     })));
-    math->set(strv("atan2"), Value::obj(alloc<ObjNative>("atan2", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::atan2(vm.numArg(a[0], "atan2"), vm.numArg(a[1], "atan2"))); })));
+    math->set(strv("atan2"), Value::obj(alloc<ObjNative>("atan2", [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::atan2(vm.numArg(a[0], "atan2"), vm.numArg(a[1], "atan2"))); })));
     math->set(strv("hypot"), Value::obj(alloc<ObjNative>("hypot", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        double s = 0; for (int i = 0; i < argc; i++) { double x = vm.numArg(a[i], "hypot"); s += x * x; } return Value::num(std::sqrt(s));
+        double s = 0; for (int i = 0; i < argc; i++) { double x = vm.numArg(a[i], "hypot"); s += x * x; } return Value::fnum(std::sqrt(s));
     })));
-    math->set(strv("copysign"), Value::obj(alloc<ObjNative>("copysign", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::copysign(vm.numArg(a[0], "copysign"), vm.numArg(a[1], "copysign"))); })));
+    math->set(strv("copysign"), Value::obj(alloc<ObjNative>("copysign", [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::copysign(vm.numArg(a[0], "copysign"), vm.numArg(a[1], "copysign"))); })));
     math->set(strv("isclose"), Value::obj(alloc<ObjNative>("isclose", [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(std::fabs(vm.numArg(a[0], "isclose") - vm.numArg(a[1], "isclose")) < 1e-9); })));
-    math->set(strv("pi"), Value::num(M_PI));
-    math->set(strv("tau"), Value::num(2 * M_PI));
-    math->set(strv("e"), Value::num(M_E));
-    math->set(strv("inf"), Value::num(INFINITY));
+    math->set(strv("pi"), Value::fnum(M_PI));
+    math->set(strv("tau"), Value::fnum(2 * M_PI));
+    math->set(strv("e"), Value::fnum(M_E));
+    math->set(strv("inf"), Value::fnum(INFINITY));
     for (const char* n : {"sqrt", "sin", "cos", "tan", "atan2", "floor", "ceil", "pi", "hypot"}) setGlobal(n, *math->find(strv(n)));
 
     // ---- moduł random
     ObjDict* rnd = module("random");
     auto rf = [this, rnd](const char* n, NativeFn f) { rnd->set(strv(n), Value::obj(alloc<ObjNative>(n, std::move(f)))); };
-    rf("random", [](VM& vm, int, Value*, const KwArgs*) { return Value::num(std::uniform_real_distribution<double>(0, 1)(vm.rng)); });
-    rf("uniform", [](VM& vm, int, Value* a, const KwArgs*) { double x = vm.numArg(a[0], "uniform"), y = vm.numArg(a[1], "uniform"); return Value::num(x + (y - x) * std::uniform_real_distribution<double>(0, 1)(vm.rng)); });
+    rf("random", [](VM& vm, int, Value*, const KwArgs*) { return Value::fnum(std::uniform_real_distribution<double>(0, 1)(vm.rng)); });
+    rf("uniform", [](VM& vm, int, Value* a, const KwArgs*) { double x = vm.numArg(a[0], "uniform"), y = vm.numArg(a[1], "uniform"); return Value::fnum(x + (y - x) * std::uniform_real_distribution<double>(0, 1)(vm.rng)); });
     rf("randint", [](VM& vm, int, Value* a, const KwArgs*) {
         int64_t x = vm.intArg(a[0], "randint"), y = vm.intArg(a[1], "randint");
         if (y < x) vm.error("randint(a, b): b < a");
@@ -630,12 +632,12 @@ void VM::builtins() {
     });
     rf("shuffle", [](VM& vm, int, Value* a, const KwArgs*) { auto* l = asList(vm, a[0], "shuffle"); std::shuffle(l->v.begin(), l->v.end(), vm.rng); return Value::nil(); });
     rf("seed", [](VM& vm, int argc, Value* a, const KwArgs*) { vm.rng.seed(argc > 0 ? (uint64_t)vm.intArg(a[0], "seed") : 12345); return Value::nil(); });
-    rf("gauss", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::normal_distribution<double>(vm.numArg(a[0], "gauss"), vm.numArg(a[1], "gauss"))(vm.rng)); });
+    rf("gauss", [](VM& vm, int, Value* a, const KwArgs*) { return Value::fnum(std::normal_distribution<double>(vm.numArg(a[0], "gauss"), vm.numArg(a[1], "gauss"))(vm.rng)); });
     for (const char* n : {"random", "randint", "uniform", "choice"}) setGlobal(n, *rnd->find(strv(n)));
 
     // ---- moduł time (czas gry ustawia silnik przez globalną __time)
     ObjDict* tm = module("time");
-    tm->set(strv("time"), Value::obj(alloc<ObjNative>("time", [](VM& vm, int, Value*, const KwArgs*) { Value v = vm.global("__time"); return v.isNum() ? v : Value::num(0); })));
+    tm->set(strv("time"), Value::obj(alloc<ObjNative>("time", [](VM& vm, int, Value*, const KwArgs*) { Value v = vm.global("__time"); return Value::fnum(v.isNum() ? v.n : 0.0); })));
     tm->set(strv("perf_counter"), *tm->find(strv("time")));
 
     // ---- Vec3: natywny wektor (Vec3(), Vec3(x, y, z), Vec3((x, y, z)), Vec3(inny))

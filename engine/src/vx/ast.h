@@ -24,6 +24,7 @@ struct Expr {
     EK k;
     int line;
     double num = 0;
+    bool isFloat = false;
     std::string s;                  // napis, nazwa, operator, nazwa atrybutu
     std::vector<EP> items;          // elementy, argumenty, wartości słownika (klucze w items2)
     std::vector<EP> items2;

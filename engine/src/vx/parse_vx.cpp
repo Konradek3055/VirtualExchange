@@ -9,7 +9,7 @@ namespace vx {
 
 enum class TT { Num, Str, FStr, Name, Op, Newline, Indent, Dedent, Eof };
 
-struct Tok { TT t; std::string s; int line; double num = 0; };
+struct Tok { TT t; std::string s; int line; double num = 0; bool isFloat = false; };
 
 static bool isIdStart(unsigned char c) { return std::isalpha(c) || c == '_' || c >= 0x80; }
 static bool isId(unsigned char c) { return std::isalnum(c) || c == '_' || c >= 0x80; }
@@ -104,7 +104,7 @@ private:
         }
         std::string t;
         for (size_t k = st; k < i; k++) if (src[k] != '_') t += src[k];
-        try { out.push_back({TT::Num, t, line, std::stod(t)}); } catch (...) { throw VxError("Invalid number: " + t, line); }
+        try { out.push_back({TT::Num, t, line, std::stod(t), t.find_first_of(".eE") != std::string::npos}); } catch (...) { throw VxError("Invalid number: " + t, line); }
     }
 
     void str(bool f) {
@@ -640,7 +640,7 @@ private:
     EP atom() {
         Tok t = next();
         switch (t.t) {
-            case TT::Num: { auto e = std::make_unique<Expr>(EK::Num, t.line); e->num = t.num; return e; }
+            case TT::Num: { auto e = std::make_unique<Expr>(EK::Num, t.line); e->num = t.num; e->isFloat = t.isFloat; return e; }
             case TT::Str: {
                 auto e = std::make_unique<Expr>(EK::Str, t.line);
                 e->s = t.s;

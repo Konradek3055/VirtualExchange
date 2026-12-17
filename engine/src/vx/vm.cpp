@@ -320,7 +320,7 @@ const char* VM::typeName(Value v) {
     switch (v.t) {
         case VT::Nil: return "None";
         case VT::Bool: return "bool";
-        case VT::Num: return v.n == std::floor(v.n) && std::fabs(v.n) < 9007199254740992.0 ? "int" : "float";
+        case VT::Num: return !v.fl && v.n == std::floor(v.n) && std::fabs(v.n) < 9007199254740992.0 ? "int" : "float";
         case VT::Obj:
             switch (v.o->type) {
                 case OT::Str: return "str";
@@ -379,7 +379,9 @@ std::string VM::toStr(Value v, bool repr) {
     switch (v.t) {
         case VT::Nil: return "None";
         case VT::Bool: return v.b ? "True" : "False";
-        case VT::Num: return fmtNum(v.n);
+        case VT::Num:
+            if (v.fl && std::isfinite(v.n) && v.n == std::floor(v.n) && std::fabs(v.n) < 1e16) return fmtNum(v.n) + ".0";   // 26.0 like Python
+            return fmtNum(v.n);
         case VT::Obj: break;
     }
     switch (v.o->type) {
@@ -769,14 +771,15 @@ static std::string percentFormat(VM& vm, const std::string& fmt, Value args) {
 Value VM::binary(int op, Value a, Value b) {
     if (a.isNum() && b.isNum()) {
         double x = a.n, y = b.n;
+        bool fl = a.fl || b.fl;     // int op int → int; anything with a float → float (like Python)
         switch (op) {
-            case B_ADD: return Value::num(x + y);
-            case B_SUB: return Value::num(x - y);
-            case B_MUL: return Value::num(x * y);
-            case B_DIV: if (y == 0) fail("ZeroDivisionError", "division by zero"); return Value::num(x / y);
-            case B_IDIV: if (y == 0) fail("ZeroDivisionError", "division by zero"); return Value::num(std::floor(x / y));
-            case B_MOD: { if (y == 0) fail("ZeroDivisionError", "modulo by zero"); double r = std::fmod(x, y); if (r != 0 && ((r < 0) != (y < 0))) r += y; return Value::num(r); }
-            case B_POW: return Value::num(std::pow(x, y));
+            case B_ADD: return Value::numf(x + y, fl);
+            case B_SUB: return Value::numf(x - y, fl);
+            case B_MUL: return Value::numf(x * y, fl);
+            case B_DIV: if (y == 0) fail("ZeroDivisionError", "division by zero"); return Value::fnum(x / y);
+            case B_IDIV: if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); return Value::numf(std::floor(x / y), fl);
+            case B_MOD: { if (y == 0) fail("ZeroDivisionError", "integer division or modulo by zero"); double r = std::fmod(x, y); if (r != 0 && ((r < 0) != (y < 0))) r += y; return Value::numf(r, fl); }
+            case B_POW: return Value::numf(std::pow(x, y), fl || y < 0 || y != std::floor(y));
             case B_AND: case B_OR: case B_XOR: case B_SHL: case B_SHR: {
                 int64_t p = intArg(a, "operator bitowy"), q = intArg(b, "operator bitowy");
                 if ((op == B_SHL || op == B_SHR) && (q < 0 || q > 63)) fail("ValueError", "Shift count out of range 0..63");
@@ -1252,12 +1255,13 @@ void VM::execute(size_t stopDepth) {
                         Value b = (*consts)[arg >> 4], a = pop();
                         if (a.isNum()) [[likely]] {
                             double x = a.n, y = b.n;
+                            bool fl = a.fl || b.fl;
                             switch (arg & 15) {
-                                case B_ADD: push(Value::num(x + y)); continue;
-                                case B_SUB: push(Value::num(x - y)); continue;
-                                case B_MUL: push(Value::num(x * y)); continue;
-                                case B_DIV: if (y != 0) { push(Value::num(x / y)); continue; } break;
-                                case B_MOD: if (y > 0 && x >= 0 && x < 9007199254740992.0 && x == (int64_t)x && y == (int64_t)y) { push(Value::num((double)((int64_t)x % (int64_t)y))); continue; } break;
+                                case B_ADD: push(Value::numf(x + y, fl)); continue;
+                                case B_SUB: push(Value::numf(x - y, fl)); continue;
+                                case B_MUL: push(Value::numf(x * y, fl)); continue;
+                                case B_DIV: if (y != 0) { push(Value::fnum(x / y)); continue; } break;
+                                case B_MOD: if (y > 0 && x >= 0 && x < 9007199254740992.0 && x == (int64_t)x && y == (int64_t)y) { push(Value::numf((double)((int64_t)x % (int64_t)y), fl)); continue; } break;
                                 default: break;
                             }
                         }
@@ -1270,9 +1274,9 @@ void VM::execute(size_t stopDepth) {
                         Value& a = slots[arg & 0xFFFF];
                         uint32_t op = arg >> 16;
                         if (a.isNum() && b.isNum()) [[likely]] {
-                            if (op == B_ADD) { a.n += b.n; break; }
-                            if (op == B_SUB) { a.n -= b.n; break; }
-                            if (op == B_MUL) { a.n *= b.n; break; }
+                            if (op == B_ADD) { a.n += b.n; a.fl |= b.fl; break; }
+                            if (op == B_SUB) { a.n -= b.n; a.fl |= b.fl; break; }
+                            if (op == B_MUL) { a.n *= b.n; a.fl |= b.fl; break; }
                         }
                         SAVE();
                         Value r = binary((int)op, a, b);
@@ -1350,17 +1354,18 @@ void VM::execute(size_t stopDepth) {
                         Value b = pop(), a = pop();
                         if (a.isNum() && b.isNum()) [[likely]] {
                             double x = a.n, y = b.n;
+                            bool fl = a.fl || b.fl;
                             switch (arg) {
-                                case B_ADD: push(Value::num(x + y)); continue;
-                                case B_SUB: push(Value::num(x - y)); continue;
-                                case B_MUL: push(Value::num(x * y)); continue;
-                                case B_DIV: if (y != 0) { push(Value::num(x / y)); continue; } break;
-                                case B_IDIV: if (y != 0) { push(Value::num(std::floor(x / y))); continue; } break;
+                                case B_ADD: push(Value::numf(x + y, fl)); continue;
+                                case B_SUB: push(Value::numf(x - y, fl)); continue;
+                                case B_MUL: push(Value::numf(x * y, fl)); continue;
+                                case B_DIV: if (y != 0) { push(Value::fnum(x / y)); continue; } break;
+                                case B_IDIV: if (y != 0) { push(Value::numf(std::floor(x / y), fl)); continue; } break;
                                 case B_MOD: if (y != 0) {
                                     double r = (y > 0 && x >= 0 && x < 9007199254740992.0 && y < 9007199254740992.0 && x == (int64_t)x && y == (int64_t)y)
                                         ? (double)((int64_t)x % (int64_t)y) : std::fmod(x, y);
                                     if (r != 0 && ((r < 0) != (y < 0))) r += y;
-                                    push(Value::num(r)); continue;
+                                    push(Value::numf(r, fl)); continue;
                                 } break;
                                 default: break;
                             }
@@ -1371,7 +1376,7 @@ void VM::execute(size_t stopDepth) {
                     }
                     case OP_NEG: {
                         Value a = pop();
-                        if (a.isNum()) { push(Value::num(-a.n)); break; }
+                        if (a.isNum()) { push(Value::numf(-a.n, a.fl)); break; }
                         SAVE();
                         if (a.isObj() && a.o->type == OT::Vec) { auto* w = (ObjVec*)a.o; push(vec(-w->x, -w->y, -w->z)); break; }
                         bool done = false;
