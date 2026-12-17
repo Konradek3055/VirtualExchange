@@ -26,10 +26,14 @@ uniform mat3 uNormalM;
 out vec3 vN;
 out vec3 vW;
 out vec3 vL;
+out vec3 vLN;
 void main() {
     vW = (uModel * vec4(aPos, 1.0)).xyz;
     vN = uNormalM * aNrm;
-    vL = aPos;
+    // współrzędne lokalne w skali obiektu: wzór „przykleja się” do obiektu i nie pływa przy ruchu
+    vec3 sc = vec3(length(uModel[0].xyz), length(uModel[1].xyz), length(uModel[2].xyz));
+    vL = aPos * sc;
+    vLN = aNrm;
     gl_Position = uMVP * vec4(aPos, 1.0);
 }
 )";
@@ -38,6 +42,7 @@ const char* FS3 = R"(
 in vec3 vN;
 in vec3 vW;
 in vec3 vL;
+in vec3 vLN;
 uniform vec4 uColor;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -100,7 +105,7 @@ void main() {
     vec3 n = normalize(vN);
     if (!gl_FrontFacing) n = -n;
     if (uPattern > 0) {
-        float m = patternMask(vW, n);
+        float m = patternMask(vL, normalize(vLN));
         base = mix(base, toLinear(uPatColor.rgb), clamp(m, 0.0, 1.0) * uPatColor.a);
     }
     vec3 col;
@@ -125,7 +130,7 @@ void main() {
         vec3 skyUp = toLinear(uSkyTop), amb = toLinear(uAmbient);
         amb = mix(vec3(dot(amb, vec3(0.3, 0.5, 0.2))), amb, 0.45);
         vec3 hemi = mix(amb * 0.35, mix(amb, skyUp, 0.25) * 0.75, n.y * 0.5 + 0.5);
-        float ao = 0.75 + 0.25 * clamp(n.y * 0.5 + 0.5 + vL.y, 0.0, 1.0);
+        float ao = 0.75 + 0.25 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
         vec3 refl = mix(toLinear(uSkyBottom), skyUp, clamp(reflect(-V, n).y * 0.5 + 0.5, 0.0, 1.0));
         vec3 ambient = (kd * base * hemi + F * refl * (1.0 - rough) * 0.5) * ao;
         col = direct + ambient;

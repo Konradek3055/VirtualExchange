@@ -203,6 +203,85 @@ bool Editor::groundPoint(float mx, float my, float planeY, V3& out) {
     return true;
 }
 
+bool Editor::toScreen(V3 p, float& sx, float& sy) const {
+    if (vpW <= 0 || vpH <= 0) return false;
+    M4 vp = M4::perspective(55, (float)vpW / vpH, 0.1f, 500) * M4::lookAt(camPos(), orbit, V3(0, 1, 0));
+    float x = vp.m[0] * p.x + vp.m[4] * p.y + vp.m[8] * p.z + vp.m[12];
+    float y = vp.m[1] * p.x + vp.m[5] * p.y + vp.m[9] * p.z + vp.m[13];
+    float w = vp.m[3] * p.x + vp.m[7] * p.y + vp.m[11] * p.z + vp.m[15];
+    if (w < 0.05f) return false;
+    sx = (x / w * 0.5f + 0.5f) * vpW;
+    sy = (1 - (y / w * 0.5f + 0.5f)) * vpH;
+    return true;
+}
+
+/** Uchwyty osi X/Y/Z (czerwona, zielona, niebieska) – przesuwanie, obrót, skala. Zwraca true, gdy mysz je obsłużyła. */
+bool Editor::gizmo(float ox, float oy, float mx, float my, bool hovered, bool draw) {
+    Json* e = project::entity(proj, selected);
+    if (!e || play) return false;
+    const Json& pj = (*e)["pos"];
+    V3 c((float)pj[(size_t)0].num(), (float)pj[(size_t)1].num(), (float)pj[(size_t)2].num());
+    float cx, cy;
+    if (!toScreen(c, cx, cy)) return false;
+    float L = dist * 0.16f;
+    V3 axes[3] = {V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)};
+    ImU32 cols[3] = {IM_COL32(235, 70, 70, 255), IM_COL32(90, 210, 90, 255), IM_COL32(80, 140, 255, 255)};
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    float ex[3], ey[3];
+    int hover = -1;
+    float bestD = 9;
+    for (int a = 0; a < 3; a++) {
+        if (!toScreen(c + axes[a] * L, ex[a], ey[a])) { ex[a] = cx; ey[a] = cy; continue; }
+        // odległość kursora od odcinka osi
+        float vx = ex[a] - cx, vy = ey[a] - cy, l2 = vx * vx + vy * vy;
+        float t = l2 > 0 ? std::max(0.f, std::min(1.f, ((mx - cx) * vx + (my - cy) * vy) / l2)) : 0;
+        float d = std::hypot(mx - (cx + vx * t), my - (cy + vy * t));
+        if (hovered && d < bestD && t > 0.15f) { bestD = d; hover = a; }
+    }
+    int active = gizmoAxis >= 0 ? gizmoAxis : hover;
+    if (draw) {
+    for (int a = 0; a < 3; a++) {
+        ImU32 col = a == active ? IM_COL32(255, 230, 80, 255) : cols[a];
+        ImVec2 p0(ox + cx, oy + cy), p1(ox + ex[a], oy + ey[a]);
+        dl->AddLine(p0, p1, col, 3.0f);
+        if (gizmoMode == 0) {
+            ImVec2 d(p1.x - p0.x, p1.y - p0.y);
+            float len = std::max(1.0f, std::hypot(d.x, d.y));
+            d = ImVec2(d.x / len, d.y / len);
+            ImVec2 n(-d.y, d.x);
+            dl->AddTriangleFilled(ImVec2(p1.x + d.x * 12, p1.y + d.y * 12), ImVec2(p1.x + n.x * 6, p1.y + n.y * 6), ImVec2(p1.x - n.x * 6, p1.y - n.y * 6), col);
+        } else if (gizmoMode == 1) dl->AddCircle(p1, 7, col, 16, 3);
+        else dl->AddRectFilled(ImVec2(p1.x - 6, p1.y - 6), ImVec2(p1.x + 6, p1.y + 6), col);
+    }
+    dl->AddCircleFilled(ImVec2(ox + cx, oy + cy), 4, IM_COL32(255, 255, 255, 220));
+    return false;
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    if (hover >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { gizmoAxis = hover; return true; }
+    if (gizmoAxis >= 0) {
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) { gizmoAxis = -1; snapshot(); return true; }
+        int a = gizmoAxis;
+        float vx = ex[a] - cx, vy = ey[a] - cy, len = std::hypot(vx, vy);
+        if (len > 2) {
+            // ruch myszy rzutowany na oś na ekranie → jednostki świata
+            float k = (io.MouseDelta.x * vx + io.MouseDelta.y * vy) / (len * len) * L;
+            const char* key = gizmoMode == 0 ? "pos" : gizmoMode == 1 ? "rot" : "scale";
+            Json v = (*e)[key];
+            double vals[3] = {v[(size_t)0].num(gizmoMode == 2 ? 1 : 0), v[(size_t)1].num(gizmoMode == 2 ? 1 : 0), v[(size_t)2].num(gizmoMode == 2 ? 1 : 0)};
+            if (gizmoMode == 0) vals[a] += k;
+            else if (gizmoMode == 1) vals[a] += k * 45;
+            else vals[a] = std::max(0.01, vals[a] + k * 0.5);
+            if (io.KeyCtrl) vals[a] = gizmoMode == 1 ? std::round(vals[a] / 15) * 15 : std::round(vals[a] * 4) / 4;
+            Json n = Json::array();
+            for (double x : vals) n.push(std::round(x * 1000) / 1000);
+            e->set(key, n);
+            applySelected();
+        }
+        return true;
+    }
+    return hover >= 0;
+}
+
 void Editor::ensureTarget(int w, int h) {
     if (w == vpW && h == vpH && fbo) return;
     vpW = w; vpH = h;
@@ -553,6 +632,11 @@ void Editor::viewport(float dt) {
     float mx = io.MousePos.x - origin.x, my = io.MousePos.y - origin.y;
     bool hovered = ImGui::IsWindowHovered() && mx >= 0 && my >= 0 && mx < w && my < h;
     Input in;
+    bool gizmoHot = false;
+    if (!play && selected) {
+        // uchwyty: najpierw obsługa myszy (przed wyborem obiektu), rysowanie po obrazie sceny
+        gizmoHot = gizmo(origin.x, origin.y, mx, my, hovered, false);
+    }
     if (play) {
         // gra: klawiatura i mysz jako dotyk, gdy kursor nad podglądem
         if (hovered || ImGui::IsWindowFocused()) {
@@ -571,8 +655,13 @@ void Editor::viewport(float dt) {
             orbit += (r * -io.MouseDelta.x + u * io.MouseDelta.y) * (dist * 0.0015f);
         }
         if (io.MouseWheel != 0) dist = std::max(1.5f, std::min(400.0f, dist * std::pow(0.88f, io.MouseWheel)));
+        if (!io.WantTextInput) {
+            if (ImGui::IsKeyPressed(ImGuiKey_W)) gizmoMode = 0;
+            if (ImGui::IsKeyPressed(ImGuiKey_E)) gizmoMode = 1;
+            if (ImGui::IsKeyPressed(ImGuiKey_R)) gizmoMode = 2;
+        }
         // klik = wybór, przeciąganie = przesuwanie po płaszczyźnie (Shift – w pionie)
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !gizmoHot) {
             int id = edit->pick(mx, my);
             selected = id;
             edit->setSelected(id);
@@ -588,7 +677,7 @@ void Editor::viewport(float dt) {
                 }
             }
         }
-        if (dragging && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3)) {
+        if (dragging && gizmoAxis < 0 && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3)) {
             if (Json* e = project::entity(proj, selected)) {
                 Json pos = (*e)["pos"];
                 double x = pos[(size_t)0].num(), y = pos[(size_t)1].num(), z = pos[(size_t)2].num();
@@ -628,12 +717,24 @@ void Editor::viewport(float dt) {
     renderer.draw(eng->frameData(), eng->meshes());
     glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
     ImGui::Image((ImTextureID)(intptr_t)colorTex, ImVec2((float)w, (float)h), ImVec2(0, 1), ImVec2(1, 0));
+    if (!play && selected) gizmo(origin.x, origin.y, mx, my, hovered, true);
+    if (!play) {
+        // przełącznik narzędzi (W/E/R)
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + 8, origin.y + 34));
+        const char* tools[] = {"Przesuń (W)", "Obróć (E)", "Skaluj (R)"};
+        for (int i = 0; i < 3; i++) {
+            if (i) ImGui::SameLine();
+            if (i == gizmoMode) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.45f, 0.8f, 1));
+            if (ImGui::SmallButton(tools[i])) gizmoMode = i;
+            if (i == gizmoMode) ImGui::PopStyleColor();
+        }
+    }
     if (!play) {
         ImGui::SetCursorScreenPos(ImVec2(origin.x + 8, origin.y + 6));
         ImVec2 tp = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddRectFilled(tp, ImVec2(tp.x + 760, tp.y + 22), IM_COL32(0, 0, 0, 120), 4);
+        ImGui::GetWindowDrawList()->AddRectFilled(tp, ImVec2(tp.x + std::min((float)w - 16, 960.f), tp.y + 22), IM_COL32(0, 0, 0, 120), 4);
         ImGui::SetCursorScreenPos(ImVec2(tp.x + 6, tp.y + 2));
-        ImGui::TextColored(ImVec4(1, 1, 1, 0.85f), "Obiekty: %zu   PPM obrót · kółko zoom · ŚPM przesuw · F pokaż · Shift+przeciąganie wysokość · Ctrl siatka", eng->entityCount());
+        ImGui::TextColored(ImVec4(1, 1, 1, 0.85f), "Obiekty: %zu   PPM obrót · kółko zoom · ŚPM przesuw · F pokaż · osie: X czerwona, Y zielona (góra/dół), Z niebieska · Ctrl przyciąganie", eng->entityCount());
     }
     ImGui::End();
     ImGui::PopStyleVar();

@@ -46,6 +46,10 @@ private:
     float yaw = 0.6f, pitch = 0.45f, dist = 16;
     V3 orbit{0, 0, 0};
     bool dragging = false;
+    int gizmoMode = 0;          // 0 przesuń (W), 1 obróć (E), 2 skaluj (R)
+    int gizmoAxis = -1;         // oś przeciągana teraz
+    bool gizmo(float ox, float oy, float mx, float my, bool hovered, bool draw);
+    bool toScreen(V3 p, float& sx, float& sy) const;
     float dragPlaneY = 0;
     V3 dragOffset;
     std::string openPath, saveAsPath;
