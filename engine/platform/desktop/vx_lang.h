@@ -44,6 +44,13 @@ inline const std::vector<Item>& globals() {
         {"after", "after(sekundy, funkcja)"}, {"every", "every(sekundy, funkcja)"}, {"tween", "tween(obj, pole, do, czas)"}, {"cancel", "cancel(id)"},
         {"print", "print(...)"}, {"len", "len(x)"}, {"range", "range(n)"}, {"min", "min(a, b)"}, {"max", "max(a, b)"}, {"abs", "abs(x)"},
         {"round", "round(x)"}, {"int", "int(x)"}, {"float", "float(x)"}, {"str", "str(x)"}, {"list", "list()"}, {"dict", "dict()"},
+        {"set", "set() / {a, b} – zbiór"}, {"sorted", "sorted(x, key=, reverse=)"}, {"enumerate", "enumerate(x)"}, {"zip", "zip(a, b)"},
+        {"isinstance", "isinstance(x, Klasa)"}, {"clamp", "clamp(x, min, max)"}, {"lerp", "lerp(a, b, t)"},
+        {"on", "on(\"zdarzenie\", funkcja)  albo  @on(\"zdarzenie\")"}, {"send", "send(\"zdarzenie\", *args) → ile odbiorców"},
+        {"off", "off(\"zdarzenie\", funkcja=None)"},
+        {"Error", "class MojBlad(Error):  /  except Error as e: e.message"}, {"ValueError", "ValueError(komunikat)"},
+        {"TypeError", "TypeError(komunikat)"}, {"KeyError", "KeyError(komunikat)"}, {"IndexError", "IndexError(komunikat)"},
+        {"ZeroDivisionError", "dzielenie przez zero"}, {"AttributeError", "brak atrybutu"},
         {"Behaviour", "class X(Behaviour): – zachowanie obiektu"}, {"Vec3", "Vec3(x, y, z)"}, {"self", ""}, {"math", "import math"}, {"random", "import random"}};
     return v;
 }

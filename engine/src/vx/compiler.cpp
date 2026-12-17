@@ -11,7 +11,7 @@ namespace vx {
 
 namespace {
 
-struct Loop { uint32_t start; std::vector<size_t> breaks, continues; };
+struct Loop { uint32_t start; std::vector<size_t> breaks, continues; size_t tryLevel = 0; };
 
 struct FuncState {
     ObjFunc* fn;
@@ -21,7 +21,8 @@ struct FuncState {
     std::set<std::string> globals;
     std::vector<std::string> upvalNames;
     std::vector<Loop> loops;
-    int tryDepth = 0;
+    /** Aktywne bloki try w tej funkcji (od zewnętrznego): blok finally albo null (sam except). */
+    std::vector<const Block*> tries;
 };
 
 class Compiler {
@@ -92,6 +93,7 @@ private:
         if (e->k == EK::Lambda) return;
         collectExpr(e->a.get(), out); collectExpr(e->b.get(), out); collectExpr(e->c.get(), out);
         for (auto& x : e->items) collectExpr(x.get(), out);
+        collectExpr(e->starArgs.get(), out); collectExpr(e->starKw.get(), out);
         for (auto& x : e->items2) collectExpr(x.get(), out);
     }
     void collect(const Block& b, std::set<std::string>& out, std::set<std::string>& globs) {
@@ -109,9 +111,9 @@ private:
                 case SK::If: for (auto& c : s->conds) collect(c.second, out, globs); collect(s->orelse, out, globs); break;
                 case SK::While: collect(s->body, out, globs); collect(s->orelse, out, globs); break;
                 case SK::Try:
-                    collect(s->body, out, globs); collect(s->orelse, out, globs);
+                    collect(s->body, out, globs); collect(s->orelse, out, globs); collect(s->fin, out, globs);
                     for (auto& c : s->conds) collect(c.second, out, globs);
-                    if (!s->name.empty()) out.insert(s->name);
+                    for (auto& n : s->names) if (!n.empty()) out.insert(n);
                     break;
                 case SK::Expr: case SK::Return: collectExpr(s->e.get(), out); break;
                 default: break;
@@ -169,6 +171,7 @@ private:
                 emit(OP_SET_INDEX, 1, t->line);     // arg 1: wartość jest pod obiektem i indeksem
                 break;
             case EK::Slice:
+                if (t->starArgs) throw VxError("Przypisanie do wycinka z krokiem nie jest obsługiwane", t->line);
                 expr(t->a.get());
                 if (t->b) expr(t->b.get()); else emit(OP_NIL, 0, t->line);
                 if (t->c) expr(t->c.get()); else emit(OP_NIL, 0, t->line);
@@ -230,7 +233,7 @@ private:
             }
             case SK::While: {
                 uint32_t start = here();
-                cur->loops.push_back({start, {}, {}});
+                cur->loops.push_back({start, {}, {}, cur->tries.size()});
                 expr(s->e.get());
                 size_t jf = emit(OP_JUMP_IF_FALSE, 0, l);
                 block(s->body);
@@ -246,7 +249,7 @@ private:
                 emit(OP_GET_ITER, 0, l);
                 emit(OP_SET_LOCAL, it, l);
                 uint32_t start = here();
-                cur->loops.push_back({start, {}, {}});
+                cur->loops.push_back({start, {}, {}, cur->tries.size()});
                 size_t fi = emit(OP_FOR_ITER, it, l);
                 raw(0, l);                      // cel skoku po wyczerpaniu
                 store(s->e.get());
@@ -259,20 +262,25 @@ private:
             }
             case SK::Break:
                 if (cur->loops.empty()) throw VxError("break poza pętlą", l);
+                unwindTries(cur->loops.back().tryLevel, l);
                 cur->loops.back().breaks.push_back(emit(OP_JUMP, 0, l));
                 break;
             case SK::Continue:
                 if (cur->loops.empty()) throw VxError("continue poza pętlą", l);
+                unwindTries(cur->loops.back().tryLevel, l);
                 emit(OP_JUMP, cur->loops.back().start, l);
                 break;
             case SK::Pass: case SK::Global: break;
             case SK::Return:
                 if (cur->module) throw VxError("return poza funkcją", l);
                 if (s->e) expr(s->e.get()); else emit(OP_NIL, 0, l);
+                unwindTries(0, l);
                 emit(OP_RETURN, 0, l);
                 break;
             case SK::Def:
+                for (auto& d : s->decos) expr(d.get());
                 function(s->name, s->params, s->body, nullptr, l, false);
+                for (size_t i = 0; i < s->decos.size(); i++) emit(OP_CALL, 1, l);
                 storeName(s->name, l);
                 break;
             case SK::Class: classDef(s); break;
@@ -293,25 +301,64 @@ private:
                 break;
             }
             case SK::Raise:
-                if (s->e) expr(s->e.get()); else emit(OP_CONST, constant(vm.strv("Błąd")), l);
-                emit(OP_RAISE, 0, l);
+                if (s->e) { expr(s->e.get()); emit(OP_RAISE, 0, l); }
+                else emit(OP_RAISE, 1, l);          // samo raise: ponownie zgłasza obsługiwany błąd
                 break;
             case SK::Try: {
-                size_t tb = emit(OP_TRY_BEGIN, 0, l);
-                cur->tryDepth++;
-                block(s->body);
-                cur->tryDepth--;
-                emit(OP_TRY_END, 0, l);
-                size_t jend = emit(OP_JUMP, 0, l);
-                patch(tb, here());
-                // VM kładzie na stosie komunikat błędu
-                if (!s->name.empty()) storeName(s->name, l); else emit(OP_POP, 0, l);
-                block(s->orelse);
-                patch(jend, here());
-                for (auto& c : s->conds) block(c.second);     // finally
+                // [finally: TRY_BEGIN F] [except: TRY_BEGIN H] ciało [TRY_END] else … JUMP koniec
+                // H: (błąd na stosie) dopasowanie klauzul except; brak dopasowania → RAISE (dalej do F)
+                // F: (błąd na stosie) finally; RAISE.   Koniec: [TRY_END F] finally
+                bool hasFin = !s->fin.empty();
+                size_t fb = 0;
+                if (hasFin) { fb = emit(OP_TRY_BEGIN, 0, l); cur->tries.push_back(&s->fin); }
+                if (!s->conds.empty()) {
+                    size_t tb = emit(OP_TRY_BEGIN, 0, l);
+                    cur->tries.push_back(nullptr);
+                    block(s->body);
+                    cur->tries.pop_back();
+                    emit(OP_TRY_END, 0, l);
+                    block(s->orelse);
+                    std::vector<size_t> ends{emit(OP_JUMP, 0, l)};
+                    patch(tb, here());
+                    bool catchAll = false;
+                    for (size_t i = 0; i < s->conds.size() && !catchAll; i++) {
+                        auto& [type, body] = s->conds[i];
+                        size_t jf = 0;
+                        if (type) { emit(OP_DUP, 0, l); expr(type.get()); emit(OP_EXC_MATCH, 0, l); jf = emit(OP_JUMP_IF_FALSE, 0, l); }
+                        else catchAll = true;
+                        if (!s->names[i].empty()) storeName(s->names[i], l); else emit(OP_POP, 0, l);
+                        block(body);
+                        ends.push_back(emit(OP_JUMP, 0, l));
+                        if (type) patch(jf, here());
+                    }
+                    if (!catchAll) emit(OP_RAISE, 0, l);     // żadna klauzula nie pasuje – błąd idzie dalej
+                    for (auto j : ends) patch(j, here());
+                } else block(s->body);
+                if (hasFin) {
+                    cur->tries.pop_back();
+                    emit(OP_TRY_END, 0, l);
+                    size_t jn = emit(OP_JUMP, 0, l);
+                    patch(fb, here());
+                    block(s->fin);
+                    emit(OP_RAISE, 0, l);
+                    patch(jn, here());
+                    block(s->fin);
+                }
                 break;
             }
         }
+    }
+
+    /** Przed break/continue/return: zdejmuje bloki try do poziomu `level` i wykonuje ich finally. */
+    void unwindTries(size_t level, int l) {
+        if (cur->tries.size() <= level) return;
+        auto saved = cur->tries;
+        for (size_t i = saved.size(); i-- > level;) {
+            emit(OP_TRY_END, 0, l);
+            cur->tries.resize(i);
+            if (saved[i]) block(*saved[i]);
+        }
+        cur->tries = saved;
     }
 
     void endLoop(uint32_t start) {
@@ -323,11 +370,18 @@ private:
 
     void classDef(Stmt* s) {
         int l = s->line;
+        for (auto& d : s->decos) expr(d.get());
         emit(OP_CLASS, nameConst(s->name), l);
         if (s->e) { expr(s->e.get()); emit(OP_INHERIT, 0, l); }
         for (auto& m : s->body) {
             if (m->k == SK::Def) {
+                // @staticmethod/@classmethod/@property – zgodność wsteczna: metoda zwykła
+                std::vector<Expr*> ds;
+                for (auto& d : m->decos)
+                    if (!(d->k == EK::Name && (d->s == "staticmethod" || d->s == "classmethod" || d->s == "property"))) ds.push_back(d.get());
+                for (auto* d : ds) expr(d);
                 function(m->name, m->params, m->body, nullptr, m->line, true);
+                for (size_t i = 0; i < ds.size(); i++) emit(OP_CALL, 1, m->line);
                 emit(OP_METHOD, nameConst(m->name), m->line);
             } else if (m->k == SK::Assign && m->targets.size() == 1 && m->targets[0]->k == EK::Name) {
                 expr(m->v.get());
@@ -336,6 +390,7 @@ private:
                 // klasy zagnieżdżone i opisy pomijamy
             } else throw VxError("W ciele klasy dozwolone są metody (def) i atrybuty (nazwa = wartość)", m->line);
         }
+        for (size_t i = 0; i < s->decos.size(); i++) emit(OP_CALL, 1, l);
         storeName(s->name, l);
     }
 
@@ -346,16 +401,29 @@ private:
         ObjFunc* fn = vm.alloc<ObjFunc>();
         uint32_t k = constant(Value::obj(fn));
         fn->name = name;
-        fn->nparams = (int)params.size();
         fn->ndefaults = nd;
         fn->isMethod = method;
         FuncState fs;
         fs.fn = fn;
         fs.enclosing = cur;
+        // zwykłe parametry w slotach 0..n-1, potem *args i **kwargs
+        int npos = -1;
         for (auto& p : params) {
+            if (p.star == 1) { npos = (int)fs.locals.size(); continue; }
+            if (p.star) continue;
+            if (fs.locals.count(p.name)) throw VxError("Powtórzony parametr '" + p.name + "'", line);
             fs.locals[p.name] = (int)fs.locals.size();
             fn->paramNames.push_back(vm.str(p.name));
         }
+        fn->nparams = (int)fs.locals.size();
+        for (auto& p : params) {
+            if (!p.star) continue;
+            if (fs.locals.count(p.name)) throw VxError("Powtórzony parametr '" + p.name + "'", line);
+            int slot = (int)fs.locals.size();
+            fs.locals[p.name] = slot;
+            if (p.star == 1) fn->varargs = slot; else fn->varkw = slot;
+        }
+        fn->npos = npos >= 0 ? npos : fn->nparams;
         std::set<std::string> assigned, globs;
         if (lambdaBody) { collectExpr(lambdaBody, assigned); } else collect(body, assigned, globs);
         for (auto& g : globs) if (g[0] != '\x02') fs.globals.insert(g);
@@ -372,13 +440,17 @@ private:
 
     // ------------------------------------------------------------------ wyrażenia
     uint32_t binop(const std::string& o, int l) {
-        if (o == "+") return B_ADD; if (o == "-") return B_SUB; if (o == "*") return B_MUL; if (o == "/") return B_DIV;
-        if (o == "//") return B_IDIV; if (o == "%") return B_MOD; if (o == "**") return B_POW; if (o == "@") return B_MATMUL;
+        static const std::unordered_map<std::string, BinOp> ops = {
+            {"+", B_ADD}, {"-", B_SUB}, {"*", B_MUL}, {"/", B_DIV}, {"//", B_IDIV}, {"%", B_MOD}, {"**", B_POW}, {"@", B_MATMUL},
+            {"&", B_AND}, {"|", B_OR}, {"^", B_XOR}, {"<<", B_SHL}, {">>", B_SHR}};
+        if (auto it = ops.find(o); it != ops.end()) return it->second;
         throw VxError("Nieznany operator " + o, l);
     }
     uint32_t cmpop(const std::string& o) {
-        if (o == "<") return C_LT; if (o == ">") return C_GT; if (o == "<=") return C_LE; if (o == ">=") return C_GE;
-        if (o == "==") return C_EQ; if (o == "!=") return C_NE; if (o == "in") return C_IN; return C_NOT_IN;
+        static const std::unordered_map<std::string, CmpOp> ops = {
+            {"<", C_LT}, {">", C_GT}, {"<=", C_LE}, {">=", C_GE}, {"==", C_EQ}, {"!=", C_NE}, {"in", C_IN}};
+        auto it = ops.find(o);
+        return it != ops.end() ? it->second : C_NOT_IN;
     }
 
     void expr(Expr* e) {
@@ -404,13 +476,14 @@ private:
             }
             case EK::List: for (auto& x : e->items) expr(x.get()); emit(OP_BUILD_LIST, (uint32_t)e->items.size(), l); break;
             case EK::Tuple: for (auto& x : e->items) expr(x.get()); emit(OP_BUILD_TUPLE, (uint32_t)e->items.size(), l); break;
+            case EK::Set: for (auto& x : e->items) expr(x.get()); emit(OP_BUILD_SET, (uint32_t)e->items.size(), l); break;
             case EK::Dict:
                 for (size_t i = 0; i < e->items.size(); i++) { expr(e->items2[i].get()); expr(e->items[i].get()); }
                 emit(OP_BUILD_DICT, (uint32_t)e->items.size(), l);
                 break;
             case EK::Unary:
                 expr(e->a.get());
-                emit(e->s == "not" ? OP_NOT : e->s == "-" ? OP_NEG : OP_POS, 0, l);
+                emit(e->s == "not" ? OP_NOT : e->s == "-" ? OP_NEG : e->s == "~" ? OP_BNOT : OP_POS, 0, l);
                 break;
             case EK::Bin: expr(e->a.get()); expr(e->b.get()); emit(OP_BIN, binop(e->s, l), l); break;
             case EK::And: { expr(e->a.get()); size_t j = emit(OP_JUMP_IF_FALSE_KEEP, 0, l); emit(OP_POP, 0, l); expr(e->b.get()); patch(j, here()); break; }
@@ -446,6 +519,7 @@ private:
                 expr(e->a.get());
                 if (e->b) expr(e->b.get()); else emit(OP_NIL, 0, l);
                 if (e->c) expr(e->c.get()); else emit(OP_NIL, 0, l);
+                if (e->starArgs) expr(e->starArgs.get()); else emit(OP_NIL, 0, l);
                 emit(OP_SLICE, 0, l);
                 break;
             case EK::Attr:
@@ -466,6 +540,18 @@ private:
 
     void call(Expr* e) {
         int l = e->line;
+        if (e->starArgs || e->starKw) {
+            // f(a, *lista, k=1, **słownik) → fn, [a], lista|None, {k: 1}, słownik|None, CALL_EX
+            expr(e->a.get());
+            for (auto& x : e->items) expr(x.get());
+            emit(OP_BUILD_LIST, (uint32_t)e->items.size(), l);
+            if (e->starArgs) expr(e->starArgs.get()); else emit(OP_NIL, 0, l);
+            for (size_t i = 0; i < e->ops.size(); i++) { emit(OP_CONST, nameConst(e->ops[i]), l); expr(e->items2[i].get()); }
+            emit(OP_BUILD_DICT, (uint32_t)e->ops.size(), l);
+            if (e->starKw) expr(e->starKw.get()); else emit(OP_NIL, 0, l);
+            emit(OP_CALL_EX, 0, l);
+            return;
+        }
         bool kw = !e->ops.empty();
         if (e->a->k == EK::Attr && !kw) {
             // obj.metoda(args) – bez tworzenia obiektu metody

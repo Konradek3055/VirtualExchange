@@ -22,7 +22,7 @@ static std::vector<Case> cases = {
     {"listowe", "print([x*x for x in range(6) if x%2==0], {k: k*2 for k in 'ab'})", "[0, 4, 16] {'a': 'aa', 'b': 'bb'}\n"},
     {"petle", "s=0\nfor i in range(10):\n    if i==3: continue\n    if i==8: break\n    s+=i\nwhile s>10: s-=7\nprint(s)", "4\n"},
     {"rozpakowanie", "a,b=1,2\na,b=b,a\n(c,d),e=[3,4],5\nprint(a,b,c,d,e)", "2 1 3 4 5\n"},
-    {"wyjatki", "try:\n    x=1/0\nexcept ZeroDivisionError as e:\n    print('blad', e)\ntry:\n    raise ValueError('zle')\nexcept Exception as e:\n    print(e)", "blad Dzielenie przez zero\nValueError: zle\n"},
+    {"wyjatki", "try:\n    x=1/0\nexcept ZeroDivisionError as e:\n    print('blad', e)\ntry:\n    raise ValueError('zle')\nexcept Exception as e:\n    print(e)", "blad Dzielenie przez zero\nzle\n"},
     {"import", "import math\nfrom random import randint\nprint(math.floor(math.pi*100), round(math.sqrt(2), 3), 1 <= randint(1,6) <= 6)", "314 1.414 True\n"},
     {"lambda", "p=[('b',2),('a',3),('c',1)]\nprint(sorted(p, key=lambda t: t[1]), max(p, key=lambda t: t[1])[0])", "[('c', 1), ('b', 2), ('a', 3)] a\n"},
     {"globalne", "x=1\ndef f():\n    global x\n    x+=1\nf();f()\nprint(x)", "3\n"},
@@ -31,6 +31,18 @@ static std::vector<Case> cases = {
     {"zip_enum", "for i,(a,b) in enumerate(zip('xy',[1,2])): print(i,a,b)", "0 x 1\n1 y 2\n"},
     {"str_metody", "print(' a,b ,c '.strip().split(','), '-'.join(['1','2']), 'abc'.replace('b','X'), 'Ala'.startswith('A'), '%d i %.1f' % (3, 2.25))", "['a', 'b ', 'c'] 1-2 aXc True 3 i 2.2\n"},
     {"wycinek_przypisanie", "a=[1,2,3,4]\na[1:3]=[9]\na[:]=[x for x in a if x>1]\nprint(a)", "[9, 4]\n"},
+    {"wyjatki_klasy", "def f(x):\n    try:\n        return [1,2][x]\n    except KeyError:\n        return 'k'\n    except (IndexError, TypeError) as e:\n        return type(e).__name__ + ':' + e.message[:6]\nprint(f(0), f(5), f('a'))", "1 IndexError:Indeks TypeError:indeks\n"},
+    {"wyjatki_wlasne", "class BrakAmunicji(Error):\n    pass\ntry:\n    raise BrakAmunicji('pusto')\nexcept ValueError:\n    print('zle')\nexcept Error as e:\n    print('ok', e, isinstance(e, BrakAmunicji))", "ok pusto True\n"},
+    {"finally", "log=[]\ndef f(x):\n    try:\n        if x: raise ValueError('x')\n        return 'ok'\n    except ValueError:\n        log.append('ex')\n        return 'bl'\n    finally:\n        log.append('fin')\nprint(f(0), f(1), log)", "ok bl ['fin', 'ex', 'fin']\n"},
+    {"finally_petla", "n=[]\nfor i in range(3):\n    try:\n        if i==1: continue\n        if i==2: break\n        n.append(i)\n    finally:\n        n.append('f')\nprint(n)\ntry:\n    x=1/0\nexcept ZeroDivisionError:\n    pass\nprint('po')", "[0, 'f', 'f', 'f']\npo\n"},
+    {"reraise", "def f():\n    try:\n        raise KeyError('k')\n    except KeyError:\n        raise\ntry:\n    f()\nexcept Error as e:\n    print(type(e).__name__, e)\ntry:\n    try:\n        raise 'tekst'\n    finally:\n        print('sprzątanie')\nexcept Error as e:\n    print(e)", "KeyError k\nsprzątanie\ntekst\n"},
+    {"try_else", "try:\n    x=1\nexcept Error:\n    print('nie')\nelse:\n    print('else', x)", "else 1\n"},
+    {"dekoratory", "def dwa_razy(f):\n    def w(*a, **k):\n        return f(*a, **k) * 2\n    return w\n@dwa_razy\ndef suma(a, b=1):\n    return a + b\nprint(suma(3), suma(3, b=4), suma.__class__ if False else 'ok')", "8 14 ok\n"},
+    {"args_kwargs", "def f(a, *reszta, x=0, **opcje):\n    return a, reszta, x, sorted(opcje.items())\nprint(f(1))\nprint(f(1, 2, 3, x=5, k='v'))\nl=[7,8]\nd={'x': 1, 'z': 2}\nprint(f(*l, **d))", "(1, (), 0, [])\n(1, (2, 3), 5, [('k', 'v')])\n(7, (8,), 1, [('z', 2)])\n"},
+    {"wycinki_krok", "a=list(range(10))\nprint(a[::2], a[::-1][:3], a[8:2:-3], 'Zażółć'[::-1], a[-3:])", "[0, 2, 4, 6, 8] [9, 8, 7] [8, 5] ćłóżaZ [7, 8, 9]\n"},
+    {"bitowe", "x = 0b0 if False else 5\nflagi = 1 | 4\nflagi |= 8\nprint(5 & 3, 5 | 3, 5 ^ 3, ~5, 1 << 4, 256 >> 2, flagi, flagi & 4 != 0)", "1 7 6 -6 16 64 13 True\n"},
+    {"zbiory", "s = {3, 1, 3, 2}\ns.add(5); s.discard(1)\nt = set([2, 9])\nprint(s, len(s), 2 in s, s | t, s & t, s - t, s ^ t)\nodw = set()\nodw.add((1, 2))\nprint((1, 2) in odw, {x % 3 for x in range(10)}, isinstance(s, set), type(s).__name__ if False else 'z')", "{3, 2, 5} 3 True {3, 2, 5, 9} {2} {3, 5} {3, 5, 9}\nTrue {0, 1, 2} True z\n"},
+    {"zdarzenia", "@on('moneta')\ndef zbierz(ile, kto='gracz'):\n    print('moneta', ile, kto)\non('moneta', lambda ile, kto='x': print('licznik', ile))\nprint(send('moneta', 5), send('brak'))\noff('moneta', zbierz)\nsend('moneta', 1, kto='bot')", "moneta 5 gracz\nlicznik 5\n2 0\nlicznik 1\n"},
     {"del", "a=[1,2,3]\ndel a[0]\nd={'k':1}\ndel d['k']\nprint(a,d)", "[2, 3] {}\n"},
 };
 
@@ -68,6 +80,10 @@ int main() {
     expectError("wciecie", "if True:\nprint(1)", "wcięcia");
     expectError("indeks", "a=[1]\nprint(a[5])", "Linia 2: Indeks poza zakresem");
     expectError("lista_za_duza", "a=[0]*10\nwhile True: a = a + a", "");
+    expectError("nieobsluzony", "class Brak(Error): pass\nraise Brak('nie ma')", "Brak: nie ma");
+    expectError("zly_kwarg", "def f(a): pass\nf(1, b=2)", "nie ma parametru 'b'");
+    expectError("krok_zero", "print([1][::0])", "nie może być zerem");
+    expectError("raise_poza", "raise", "tylko w bloku except");
     expectError("brak_modulu_os", "import os", "Nieznany moduł 'os'");
     // Wydajność: pętla 3 mln iteracji
     {

@@ -15,6 +15,52 @@
 
 namespace vx {
 
+// Klasy błędów (except ValueError as e: e.message) i zdarzenia gry (on / send / off).
+static const char* LANG_PRELUDE = R"VX(
+class Error:
+    def __init__(self, message="", *args):
+        self.message = str(message)
+        self.args = (message,) + args
+    def __str__(self):
+        return self.message
+
+class ValueError(Error): pass
+class TypeError(Error): pass
+class KeyError(Error): pass
+class IndexError(Error): pass
+class RuntimeError(Error): pass
+class ZeroDivisionError(Error): pass
+class StopIteration(Error): pass
+class AttributeError(Error): pass
+class NotImplementedError(Error): pass
+class AssertionError(Error): pass
+Exception = Error
+
+__events = {}
+
+def on(name, fn=None):
+    if fn is None:
+        def deco(f):
+            on(name, f)
+            return f
+        return deco
+    __events.setdefault(name, []).append(fn)
+    return fn
+
+def off(name, fn=None):
+    if fn is None:
+        __events.pop(name, None)
+    elif name in __events and fn in __events[name]:
+        __events[name].remove(fn)
+
+def send(name, *args, **kw):
+    n = 0
+    for f in list(__events.get(name, [])):
+        f(*args, **kw)
+        n += 1
+    return n
+)VX";
+
 namespace {
 
 ObjStr* asStr(VM& vm, Value v, const char* what) {
@@ -54,10 +100,6 @@ Value newList(VM& vm, std::vector<Value> v, bool tuple = false) {
     return Value::obj(l);
 }
 
-std::mt19937_64& rng() {
-    static std::mt19937_64 g(12345);
-    return g;
-}
 
 void sortValues(VM& vm, std::vector<Value>& v, Value key, bool reverse) {
     if (!key.isNil()) {
@@ -79,6 +121,12 @@ std::string strip(const std::string& s, const std::string& chars, bool l, bool r
     if (l) while (a < b && in(s[a])) a++;
     if (r) while (b > a && in(s[b - 1])) b--;
     return s.substr(a, b - a);
+}
+
+void setAdd(VM& vm, ObjDict* d, Value x) {
+    if (x.isObj() && x.o->type == OT::List && !((ObjList*)x.o)->tuple) vm.fail("TypeError", "Lista nie może być elementem zbioru (użyj krotki)");
+    if (d->keys.size() >= vm.limits.maxCollection) vm.error("Zbiór jest za duży");
+    d->set(x, Value::nil());
 }
 
 }  // namespace
@@ -230,6 +278,38 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         }
         if (m == "copy") return newList(*this, v, l->tuple);
     }
+    if (recv.isObj() && recv.o->type == OT::Dict && ((ObjDict*)recv.o)->isSet) {
+        auto* d = (ObjDict*)recv.o;
+        auto other = [&](int i) {
+            if (i >= argc) error(m + "(): brak argumentu");
+            ObjDict* o = dict(); o->isSet = true;
+            roots.push_back(Value::obj(o));
+            for (auto& x : toVec(*this, a[i])) o->set(x, Value::nil());
+            roots.pop_back();
+            return o;
+        };
+        auto result = [&](auto keep) {
+            ObjDict* r = dict(); r->isSet = true;
+            for (auto& k : d->keys) if (keep(k)) r->set(k, Value::nil());
+            return r;
+        };
+        if (m == "add") { setAdd(*this, d, a[0]); return Value::nil(); }
+        if (m == "remove") { if (!d->erase(a[0])) fail("KeyError", "Brak elementu " + toStr(a[0], true) + " w zbiorze"); return Value::nil(); }
+        if (m == "discard") { d->erase(a[0]); return Value::nil(); }
+        if (m == "has") return Value::boolean(d->find(a[0]) != nullptr);
+        if (m == "pop") { if (d->keys.empty()) fail("KeyError", "pop() z pustego zbioru"); Value k = d->keys.back(); d->erase(k); return k; }
+        if (m == "clear") { d->clear(); return Value::nil(); }
+        if (m == "copy") { ObjDict* c = dict(); c->isSet = true; c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
+        if (m == "update") { for (int i = 0; i < argc; i++) for (auto& x : toVec(*this, a[i])) setAdd(*this, d, x); return Value::nil(); }
+        if (m == "union") { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([](Value) { return true; }); for (auto& k : o->keys) r->set(k, Value::nil()); roots.pop_back(); return Value::obj(r); }
+        if (m == "intersection") { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([&](Value k) { return o->find(k) != nullptr; }); roots.pop_back(); return Value::obj(r); }
+        if (m == "difference") { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([&](Value k) { return o->find(k) == nullptr; }); roots.pop_back(); return Value::obj(r); }
+        if (m == "issubset") { ObjDict* o = other(0); for (auto& k : d->keys) if (!o->find(k)) return Value::boolean(false); return Value::boolean(true); }
+        if (m == "issuperset") { ObjDict* o = other(0); for (auto& k : o->keys) if (!d->find(k)) return Value::boolean(false); return Value::boolean(true); }
+        if (m == "isdisjoint") { ObjDict* o = other(0); for (auto& k : o->keys) if (d->find(k)) return Value::boolean(false); return Value::boolean(true); }
+        found = false;
+        return Value::nil();
+    }
     if (recv.isObj() && recv.o->type == OT::Dict) {
         auto* d = (ObjDict*)recv.o;
         if (m == "get") { Value* v = d->find(a[0]); return v ? *v : (argc > 1 ? a[1] : Value::nil()); }
@@ -254,7 +334,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             if (kw) for (auto& [k, v] : *kw) d->set(Value::obj(k), v);
             return Value::nil();
         }
-        if (m == "clear") { d->keys.clear(); d->vals.clear(); d->index.clear(); return Value::nil(); }
+        if (m == "clear") { d->clear(); return Value::nil(); }
         if (m == "copy") { ObjDict* c = dict(); c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
     }
     found = false;
@@ -342,10 +422,12 @@ void VM::builtins() {
     def("list", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? newList(vm, {}) : newList(vm, toVec(vm, a[0])); });
     def("tuple", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? newList(vm, {}, true) : newList(vm, toVec(vm, a[0]), true); });
     def("set", [](VM& vm, int argc, Value* a, const KwArgs*) {
-        // Zbiory jako listy bez powtórzeń (wystarcza do typowych zastosowań w grach)
-        std::vector<Value> out;
-        if (argc > 0) for (auto& x : toVec(vm, a[0])) { bool dup = false; for (auto& y : out) if (vm.equal(x, y)) { dup = true; break; } if (!dup) out.push_back(x); }
-        return newList(vm, std::move(out));
+        // Prawdziwy zbiór (tablica mieszająca, zachowuje kolejność dodawania)
+        ObjDict* d = vm.dict(); d->isSet = true;
+        vm.roots.push_back(Value::obj(d));
+        if (argc > 0) for (auto& x : toVec(vm, a[0])) setAdd(vm, d, x);
+        vm.roots.pop_back();
+        return Value::obj(d);
     });
     def("dict", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         ObjDict* d = vm.dict();
@@ -407,7 +489,8 @@ void VM::builtins() {
                 if (n == "str" && v.isObj() && v.o->type == OT::Str) return Value::boolean(true);
                 if (n == "list" && v.isObj() && v.o->type == OT::List && !((ObjList*)v.o)->tuple) return Value::boolean(true);
                 if (n == "tuple" && v.isObj() && v.o->type == OT::List && ((ObjList*)v.o)->tuple) return Value::boolean(true);
-                if (n == "dict" && v.isObj() && v.o->type == OT::Dict) return Value::boolean(true);
+                if (n == "dict" && v.isObj() && v.o->type == OT::Dict && !((ObjDict*)v.o)->isSet) return Value::boolean(true);
+                if (n == "set" && v.isObj() && v.o->type == OT::Dict && ((ObjDict*)v.o)->isSet) return Value::boolean(true);
                 if (n == "bool" && v.isBool()) return Value::boolean(true);
             }
         }
@@ -460,11 +543,6 @@ void VM::builtins() {
         double x = vm.numArg(a[0], "lerp"), y = vm.numArg(a[1], "lerp"), t = vm.numArg(a[2], "lerp");
         return Value::num(x + (y - x) * t);
     });
-    // Wyjątki: Exception("tekst") zwraca tekst; raise go zgłasza
-    for (const char* e : {"Exception", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError", "StopIteration", "AttributeError", "NotImplementedError"}) {
-        std::string en = e;
-        def(e, [en](VM& vm, int argc, Value* a, const KwArgs*) { return vm.strv(argc > 0 ? en + ": " + vm.toStr(a[0]) : en); });
-    }
     setGlobal("object", Value::nil());
 
     // ---- moduł math
@@ -502,32 +580,40 @@ void VM::builtins() {
     // ---- moduł random
     ObjDict* rnd = module("random");
     auto rf = [this, rnd](const char* n, NativeFn f) { rnd->set(strv(n), Value::obj(alloc<ObjNative>(n, std::move(f)))); };
-    rf("random", [](VM&, int, Value*, const KwArgs*) { return Value::num(std::uniform_real_distribution<double>(0, 1)(rng())); });
-    rf("uniform", [](VM& vm, int, Value* a, const KwArgs*) { double x = vm.numArg(a[0], "uniform"), y = vm.numArg(a[1], "uniform"); return Value::num(x + (y - x) * std::uniform_real_distribution<double>(0, 1)(rng())); });
+    rf("random", [](VM& vm, int, Value*, const KwArgs*) { return Value::num(std::uniform_real_distribution<double>(0, 1)(vm.rng)); });
+    rf("uniform", [](VM& vm, int, Value* a, const KwArgs*) { double x = vm.numArg(a[0], "uniform"), y = vm.numArg(a[1], "uniform"); return Value::num(x + (y - x) * std::uniform_real_distribution<double>(0, 1)(vm.rng)); });
     rf("randint", [](VM& vm, int, Value* a, const KwArgs*) {
         int64_t x = vm.intArg(a[0], "randint"), y = vm.intArg(a[1], "randint");
         if (y < x) vm.error("randint(a, b): b < a");
-        return Value::num((double)std::uniform_int_distribution<int64_t>(x, y)(rng()));
+        return Value::num((double)std::uniform_int_distribution<int64_t>(x, y)(vm.rng));
     });
     rf("randrange", [](VM& vm, int argc, Value* a, const KwArgs*) {
         int64_t x = argc > 1 ? vm.intArg(a[0], "randrange") : 0, y = vm.intArg(a[argc > 1 ? 1 : 0], "randrange");
         if (y <= x) vm.error("randrange(): pusty zakres");
-        return Value::num((double)std::uniform_int_distribution<int64_t>(x, y - 1)(rng()));
+        return Value::num((double)std::uniform_int_distribution<int64_t>(x, y - 1)(vm.rng));
     });
     rf("choice", [](VM& vm, int, Value* a, const KwArgs*) {
         auto v = toVec(vm, a[0]);
         if (v.empty()) vm.error("choice() z pustej listy");
-        return v[std::uniform_int_distribution<size_t>(0, v.size() - 1)(rng())];
+        return v[std::uniform_int_distribution<size_t>(0, v.size() - 1)(vm.rng)];
     });
-    rf("shuffle", [](VM& vm, int, Value* a, const KwArgs*) { auto* l = asList(vm, a[0], "shuffle"); std::shuffle(l->v.begin(), l->v.end(), rng()); return Value::nil(); });
-    rf("seed", [](VM& vm, int argc, Value* a, const KwArgs*) { rng().seed(argc > 0 ? (uint64_t)vm.intArg(a[0], "seed") : 12345); return Value::nil(); });
-    rf("gauss", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::normal_distribution<double>(vm.numArg(a[0], "gauss"), vm.numArg(a[1], "gauss"))(rng())); });
+    rf("shuffle", [](VM& vm, int, Value* a, const KwArgs*) { auto* l = asList(vm, a[0], "shuffle"); std::shuffle(l->v.begin(), l->v.end(), vm.rng); return Value::nil(); });
+    rf("seed", [](VM& vm, int argc, Value* a, const KwArgs*) { vm.rng.seed(argc > 0 ? (uint64_t)vm.intArg(a[0], "seed") : 12345); return Value::nil(); });
+    rf("gauss", [](VM& vm, int, Value* a, const KwArgs*) { return Value::num(std::normal_distribution<double>(vm.numArg(a[0], "gauss"), vm.numArg(a[1], "gauss"))(vm.rng)); });
     for (const char* n : {"random", "randint", "uniform", "choice"}) setGlobal(n, *rnd->find(strv(n)));
 
     // ---- moduł time (czas gry ustawia silnik przez globalną __time)
     ObjDict* tm = module("time");
     tm->set(strv("time"), Value::obj(alloc<ObjNative>("time", [](VM& vm, int, Value*, const KwArgs*) { Value v = vm.global("__time"); return v.isNum() ? v : Value::num(0); })));
     tm->set(strv("perf_counter"), *tm->find(strv("time")));
+
+    // ---- część języka napisana w VX: klasy błędów i zdarzenia
+    run(LANG_PRELUDE, "vx");
+    for (const char* n : {"Error", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError",
+                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError"}) {
+        Value c = global(n);
+        if (c.isObj() && c.o->type == OT::Class) errClasses[n] = (ObjClass*)c.o;
+    }
 }
 
 }  // namespace vx

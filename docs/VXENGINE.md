@@ -77,8 +77,9 @@ Każda odpowiedź to jedna linia JSON z `ok` (i `error` przy błędzie).
 ## Język VX
 
 Składnia jak w Pythonie: `def`, `class`, `if/elif/else`, `for`, `while`, listy, słowniki, f-napisy, wyrażenia listowe,
-`lambda`, `try/except`, moduły `math`, `random`, `time`. Funkcje silnika: patrz „Pomoc API” w edytorze na Androidzie
-albo `engine/platform/android`… (lista: spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
+`lambda`, dekoratory, `*args/**kwargs`, zbiory `{a, b}`, operacje bitowe, `try/except/else/finally` z klasami błędów
+(`class MojBlad(Error)`), zdarzenia `on/send/off`, moduły `math`, `random`, `time`. Audyt, poprawki i plan: `docs/VX_JEZYK.md`.
+Funkcje silnika: podpowiedzi w edytorze kodu na PC (lista: spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
 raycast, find, with_tag, entities, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3).
 

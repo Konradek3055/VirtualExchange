@@ -1,4 +1,5 @@
 // Maszyna wirtualna VX: wykonanie kodu bajtowego, obiekty, odśmiecanie.
+#include <charconv>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -55,12 +56,12 @@ int64_t ObjRange::size() const {
 std::string fmtNum(double d) {
     if (std::isnan(d)) return "nan";
     if (std::isinf(d)) return d > 0 ? "inf" : "-inf";
-    if (d == std::floor(d) && std::fabs(d) < 1e16) {
-        char b[32];
-        snprintf(b, sizeof b, "%lld", (long long)d);
-        return b;
-    }
     char b[40];
+    if (d == std::floor(d) && std::fabs(d) < 1e16) {
+        auto r = std::to_chars(b, b + sizeof b, (long long)d);
+        return std::string(b, r.ptr);
+    }
+    // najkrótszy zapis, który wczytany daje dokładnie tę samą liczbę
     for (int prec = 12; prec <= 17; prec++) {
         snprintf(b, sizeof b, "%.*g", prec, d);
         if (std::strtod(b, nullptr) == d) break;
@@ -96,7 +97,7 @@ ObjStr* VM::str(const std::string& s) {
     if (it != strings.end()) return it->second;
     if (s.size() > limits.maxString) error("Napis jest za długi");
     ObjStr* o = alloc<ObjStr>(s, std::hash<std::string>()(s));
-    strings[s] = o;
+    strings.emplace(s, o);
     return o;
 }
 
@@ -112,6 +113,42 @@ ObjDict* VM::module(const std::string& name) {
 }
 
 void VM::error(const std::string& m) { throw VxError(m, 0); }
+void VM::fail(const char* kind, const std::string& m) { throw VxError(m, 0, kind); }
+
+Value VM::makeError(const std::string& kind, const std::string& msg) {
+    auto it = errClasses.find(kind.empty() ? "Error" : kind);
+    if (it == errClasses.end()) it = errClasses.find("Error");
+    if (it == errClasses.end()) return strv(msg);       // przed załadowaniem klas błędów
+    ObjInst* in = alloc<ObjInst>(it->second);
+    Value v = Value::obj(in);
+    roots.push_back(v);
+    Value m = strv(msg);
+    in->fields[str("message")] = m;
+    ObjList* args = list(); args->tuple = true; args->v.push_back(m);
+    in->fields[str("args")] = Value::obj(args);
+    roots.pop_back();
+    return v;
+}
+
+static ObjClass* errorBase(VM& vm, ObjClass* c) {
+    auto it = vm.errClasses.find("Error");
+    if (it == vm.errClasses.end()) return nullptr;
+    for (; c; c = c->base) if (c == it->second) return c;
+    return nullptr;
+}
+
+void VM::throwValue(Value v) {
+    if (v.isObj() && v.o->type == OT::Class) v = callValue(v, 0, nullptr);      // raise ValueError
+    if (!(v.isObj() && v.o->type == OT::Inst)) v = makeError("Error", toStr(v)); // raise "tekst"
+    roots.push_back(v);
+    auto* in = (ObjInst*)v.o;
+    std::string msg = toStr(v);
+    std::string cls = in->cls->name->s;
+    roots.pop_back();
+    VxError e(cls == "Error" || !errorBase(*this, in->cls) ? msg : (msg.empty() ? cls : cls + ": " + msg), 0, cls);
+    e.payload = v;
+    throw e;
+}
 
 int VM::currentLine() {
     if (frames.empty()) return 0;
@@ -165,6 +202,8 @@ void VM::gc() {
     for (auto& k : modules->keys) mark(k);
     for (auto& v : modules->vals) mark(v);
     for (auto& v : roots) mark(v);
+    mark(curExc);
+    for (auto& [n, c] : errClasses) markObj(c);
     for (ObjUpval* u = openUpvals; u; u = u->nextOpen) markObj(u);
     markObj(s_init); markObj(s_str); markObj(s_len);
     if (markHost) markHost(*this);
@@ -193,7 +232,7 @@ const char* VM::typeName(Value v) {
             switch (v.o->type) {
                 case OT::Str: return "napis";
                 case OT::List: return ((ObjList*)v.o)->tuple ? "krotka" : "lista";
-                case OT::Dict: return "słownik";
+                case OT::Dict: return ((ObjDict*)v.o)->isSet ? "zbiór" : "słownik";
                 case OT::Closure: case OT::Native: case OT::Bound: case OT::Func: return "funkcja";
                 case OT::Class: return "klasa";
                 case OT::Inst: return ((ObjInst*)v.o)->cls->name->s.c_str();
@@ -224,7 +263,7 @@ bool VM::truthy(Value v) const {
 double VM::numArg(Value v, const char* what) {
     if (v.isNum()) return v.n;
     if (v.isBool()) return v.b ? 1 : 0;
-    error(std::string(what) + ": oczekiwano liczby, jest " + typeName(v));
+    fail("TypeError", std::string(what) + ": oczekiwano liczby, jest " + typeName(v));
 }
 
 int64_t VM::intArg(Value v, const char* what) {
@@ -257,6 +296,12 @@ std::string VM::toStr(Value v, bool repr) {
         }
         case OT::Dict: {
             auto* d = (ObjDict*)v.o;
+            if (d->isSet) {
+                if (d->keys.empty()) return "set()";
+                std::string r = "{";
+                for (size_t i = 0; i < d->keys.size(); i++) { if (i) r += ", "; r += toStr(d->keys[i], true); if (r.size() > 100000) { r += "…"; break; } }
+                return r + "}";
+            }
             std::string r = "{";
             for (size_t i = 0; i < d->keys.size(); i++) { if (i) r += ", "; r += toStr(d->keys[i], true) + ": " + toStr(d->vals[i], true); if (r.size() > 100000) { r += "…"; break; } }
             return r + "}";
@@ -349,7 +394,7 @@ Value VM::instanceOp(Value a, const char* name, Value b, bool& done) {
 
 static int64_t normIndex(VM& vm, int64_t i, int64_t n) {
     if (i < 0) i += n;
-    if (i < 0 || i >= n) vm.error("Indeks poza zakresem (" + std::to_string(i) + ", długość " + std::to_string(n) + ")");
+    if (i < 0 || i >= n) vm.fail("IndexError", "Indeks poza zakresem (" + std::to_string(i) + ", długość " + std::to_string(n) + ")");
     return i;
 }
 
@@ -366,8 +411,9 @@ Value VM::getIndex(Value obj, Value idx) {
             return strv(s.substr(starts[k], end - starts[k]));
         }
         case OT::Dict: {
+            if (((ObjDict*)obj.o)->isSet) break;
             Value* v = ((ObjDict*)obj.o)->find(idx);
-            if (!v) error("Brak klucza " + toStr(idx, true) + " w słowniku");
+            if (!v) fail("KeyError", "Brak klucza " + toStr(idx, true) + " w słowniku");
             return *v;
         }
         case OT::Range: {
@@ -388,7 +434,7 @@ void VM::setIndex(Value obj, Value idx, Value v) {
             l[normIndex(*this, intArg(idx, "indeks"), (int64_t)l.size())] = v;
             return;
         }
-        if (obj.o->type == OT::Dict) {
+        if (obj.o->type == OT::Dict && !((ObjDict*)obj.o)->isSet) {
             auto* d = (ObjDict*)obj.o;
             if (d->keys.size() >= limits.maxCollection) error("Słownik jest za duży");
             if (idx.isObj() && idx.o->type == OT::List && !((ObjList*)idx.o)->tuple) error("Lista nie może być kluczem słownika (użyj krotki)");
@@ -415,15 +461,16 @@ Value VM::getAttr(Value obj, ObjStr* name) {
                     if (m->isObj() && (m->o->type == OT::Closure || m->o->type == OT::Native)) return Value::obj(alloc<ObjBound>(obj, *m));
                     return *m;
                 }
-                error("Obiekt " + in->cls->name->s + " nie ma atrybutu '" + name->s + "'");
+                fail("AttributeError", "Obiekt " + in->cls->name->s + " nie ma atrybutu '" + name->s + "'");
             }
             case OT::Class: {
                 Value* m = ((ObjClass*)obj.o)->lookup(name);
                 if (m) return *m;
                 if (name->s == "__name__") return Value::obj(((ObjClass*)obj.o)->name);
-                error("Klasa " + ((ObjClass*)obj.o)->name->s + " nie ma atrybutu '" + name->s + "'");
+                fail("AttributeError", "Klasa " + ((ObjClass*)obj.o)->name->s + " nie ma atrybutu '" + name->s + "'");
             }
             case OT::Dict: {
+                if (((ObjDict*)obj.o)->isSet) break;
                 Value* v = ((ObjDict*)obj.o)->find(Value::obj(name));
                 if (v) return *v;
                 break;
@@ -540,15 +587,34 @@ Value VM::binary(int op, Value a, Value b) {
             case B_ADD: return Value::num(x + y);
             case B_SUB: return Value::num(x - y);
             case B_MUL: return Value::num(x * y);
-            case B_DIV: if (y == 0) error("Dzielenie przez zero"); return Value::num(x / y);
-            case B_IDIV: if (y == 0) error("Dzielenie przez zero"); return Value::num(std::floor(x / y));
-            case B_MOD: { if (y == 0) error("Dzielenie przez zero (modulo)"); double r = std::fmod(x, y); if (r != 0 && ((r < 0) != (y < 0))) r += y; return Value::num(r); }
+            case B_DIV: if (y == 0) fail("ZeroDivisionError", "Dzielenie przez zero"); return Value::num(x / y);
+            case B_IDIV: if (y == 0) fail("ZeroDivisionError", "Dzielenie przez zero"); return Value::num(std::floor(x / y));
+            case B_MOD: { if (y == 0) fail("ZeroDivisionError", "Dzielenie przez zero (modulo)"); double r = std::fmod(x, y); if (r != 0 && ((r < 0) != (y < 0))) r += y; return Value::num(r); }
             case B_POW: return Value::num(std::pow(x, y));
+            case B_AND: case B_OR: case B_XOR: case B_SHL: case B_SHR: {
+                int64_t p = intArg(a, "operator bitowy"), q = intArg(b, "operator bitowy");
+                if ((op == B_SHL || op == B_SHR) && (q < 0 || q > 63)) fail("ValueError", "Przesunięcie bitowe poza zakresem 0..63");
+                int64_t r = op == B_AND ? (p & q) : op == B_OR ? (p | q) : op == B_XOR ? (p ^ q)
+                          : op == B_SHL ? (int64_t)((uint64_t)p << q) : (p >> q);
+                return Value::num((double)r);
+            }
+            case B_MATMUL: break;
         }
     }
+    // zbiory: | & - ^
+    if (a.isObj() && b.isObj() && a.o->type == OT::Dict && b.o->type == OT::Dict && ((ObjDict*)a.o)->isSet && ((ObjDict*)b.o)->isSet
+        && (op == B_OR || op == B_AND || op == B_SUB || op == B_XOR)) {
+        auto* x = (ObjDict*)a.o; auto* y = (ObjDict*)b.o;
+        ObjDict* r = dict(); r->isSet = true;
+        if (op == B_OR) { for (auto& k : x->keys) r->set(k, Value::nil()); for (auto& k : y->keys) r->set(k, Value::nil()); }
+        else if (op == B_AND) { for (auto& k : x->keys) if (y->find(k)) r->set(k, Value::nil()); }
+        else if (op == B_SUB) { for (auto& k : x->keys) if (!y->find(k)) r->set(k, Value::nil()); }
+        else { for (auto& k : x->keys) if (!y->find(k)) r->set(k, Value::nil()); for (auto& k : y->keys) if (!x->find(k)) r->set(k, Value::nil()); }
+        return Value::obj(r);
+    }
     if ((a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) return binary(op, Value::num(numArg(a, "")), Value::num(numArg(b, "")));
-    static const char* names[] = {"__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__", "__pow__", "__matmul__"};
-    static const char* rnames[] = {"__radd__", "__rsub__", "__rmul__", "__rtruediv__", "__rfloordiv__", "__rmod__", "__rpow__", "__rmatmul__"};
+    static const char* names[] = {"__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__", "__pow__", "__matmul__", "__and__", "__or__", "__xor__", "__lshift__", "__rshift__"};
+    static const char* rnames[] = {"__radd__", "__rsub__", "__rmul__", "__rtruediv__", "__rfloordiv__", "__rmod__", "__rpow__", "__rmatmul__", "__rand__", "__ror__", "__rxor__", "__rlshift__", "__rrshift__"};
     bool done = false;
     Value r = instanceOp(a, names[op], b, done);
     if (done) return r;
@@ -589,8 +655,8 @@ Value VM::binary(int op, Value a, Value b) {
         }
     }
     if (op == B_MUL && a.isNum() && b.isObj() && (b.o->type == OT::List || b.o->type == OT::Str)) return binary(op, b, a);
-    static const char* sym[] = {"+", "-", "*", "/", "//", "%", "**", "@"};
-    error(std::string("Operator ") + sym[op] + " nie działa dla: " + typeName(a) + " i " + typeName(b));
+    static const char* sym[] = {"+", "-", "*", "/", "//", "%", "**", "@", "&", "|", "^", "<<", ">>"};
+    fail("TypeError", std::string("Operator ") + sym[op] + " nie działa dla: " + typeName(a) + " i " + typeName(b));
 }
 
 // ---------------------------------------------------------------------- formatowanie f-stringów
@@ -683,9 +749,18 @@ void VM::closeUpvals(size_t from) {
 void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const KwArgs* kw, bool init) {
     if ((int)frames.size() >= std::min(limits.maxDepth, 1000)) error("Za głęboka rekurencja (limit " + std::to_string(limits.maxDepth) + ")");
     ObjFunc* f = cl->fn;
-    if (argc > f->nparams) error(f->name + "() przyjmuje " + std::to_string(f->nparams - (f->isMethod ? 1 : 0)) + " argumentów, podano " + std::to_string(argc - (f->isMethod ? 1 : 0)));
+    const int self = f->isMethod ? 1 : 0;
     if (base + f->nlocals + 64 >= STACK_MAX) error("Przepełnienie stosu");
     size_t n = (size_t)f->nparams;
+    size_t npos = f->varargs >= 0 ? (size_t)f->npos : n;
+    Value extra = Value::nil(), extraKw = Value::nil();
+    if ((size_t)argc > npos) {
+        if (f->varargs < 0) fail("TypeError", f->name + "() przyjmuje " + std::to_string(f->nparams - self) + " argumentów, podano " + std::to_string(argc - self));
+        ObjList* t = list(); t->tuple = true;
+        t->v.assign(stack.begin() + base + npos, stack.begin() + base + argc);
+        extra = Value::obj(t);
+        argc = (int)npos;
+    }
     std::vector<bool> set;
     if (kw && !kw->empty()) {
         set.assign(n, false);
@@ -694,25 +769,36 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
         for (auto& [name, v] : *kw) {
             size_t k = 0;
             while (k < n && f->paramNames[k] != name) k++;
-            if (k == n) error(f->name + "() nie ma parametru '" + name->s + "'");
-            if (set[k]) error(f->name + "() dostał dwa razy parametr '" + name->s + "'");
+            if (k == n) {
+                if (f->varkw < 0) fail("TypeError", f->name + "() nie ma parametru '" + name->s + "'");
+                if (extraKw.isNil()) { ObjDict* d = dict(); extraKw = Value::obj(d); if (!extra.isNil()) roots.push_back(extra); roots.push_back(extraKw); }
+                ((ObjDict*)extraKw.o)->set(Value::obj(name), v);
+                continue;
+            }
+            if (set[k]) fail("TypeError", f->name + "() dostał dwa razy parametr '" + name->s + "'");
             stack[base + k] = v; set[k] = true;
         }
+        if (!extraKw.isNil()) { roots.pop_back(); if (!extra.isNil()) roots.pop_back(); }
     }
     size_t firstDefault = n - f->ndefaults;
     for (size_t i = argc; i < n; i++) {
         if (!set.empty() && set[i]) continue;
         if (i >= firstDefault) stack[base + i] = cl->defaults[i - firstDefault];
-        else error(f->name + "() brakuje argumentu '" + f->paramNames[i]->s + "'");
+        else fail("TypeError", f->name + "() brakuje argumentu '" + f->paramNames[i]->s + "'");
     }
     for (size_t i = n; i < (size_t)f->nlocals; i++) stack[base + i] = Value::nil();
+    if (f->varargs >= 0) {
+        if (extra.isNil()) { ObjList* t = list(); t->tuple = true; extra = Value::obj(t); }
+        stack[base + f->varargs] = extra;
+    }
+    if (f->varkw >= 0) stack[base + f->varkw] = extraKw.isNil() ? Value::obj(dict()) : extraKw;
     sp = base + f->nlocals;
     frames.push_back({cl, f->code.data(), base, ret, init});
 }
 
 void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
     Value fn = stack[callee];
-    if (!fn.isObj()) error(std::string("Nie można wywołać: ") + typeName(fn));
+    if (!fn.isObj()) fail("TypeError", std::string("Nie można wywołać: ") + typeName(fn));
     switch (fn.o->type) {
         case OT::Closure: enterClosure((ObjClosure*)fn.o, callee + 1, callee, argc, kw, false); return;
         case OT::Native: {
@@ -749,7 +835,7 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
             sp = callee; push(Value::obj(in));
             return;
         }
-        default: error(std::string("Nie można wywołać: ") + typeName(fn));
+        default: fail("TypeError", std::string("Nie można wywołać: ") + typeName(fn));
     }
 }
 
@@ -855,33 +941,51 @@ void VM::execute(size_t stopDepth) {
                             auto& v = ((ObjList*)o.o)->v;
                             v.erase(v.begin() + normIndex(*this, intArg(i, "indeks"), (int64_t)v.size()));
                         } else if (o.isObj() && o.o->type == OT::Dict) {
-                            if (!((ObjDict*)o.o)->erase(i)) error("Brak klucza " + toStr(i, true));
+                            if (!((ObjDict*)o.o)->erase(i)) fail("KeyError", "Brak klucza " + toStr(i, true));
                         } else error("del działa dla list i słowników");
                         break;
                     }
                     case OP_SLICE: {
                         SAVE();
-                        Value hi = pop(), lo = pop(), o = pop();
-                        auto bound = [&](Value b, int64_t n, int64_t def) {
-                            if (b.isNil()) return def;
-                            int64_t k = intArg(b, "wycinek");
-                            if (k < 0) k += n;
-                            return std::max<int64_t>(0, std::min<int64_t>(n, k));
+                        Value st = pop(), hi = pop(), lo = pop(), o = pop();
+                        int64_t step = st.isNil() ? 1 : intArg(st, "krok wycinka");
+                        if (step == 0) fail("ValueError", "Krok wycinka nie może być zerem");
+                        // indeksy jak w Pythonie: [a:b:k]
+                        auto indices = [&](int64_t n) {
+                            auto bound = [&](Value b, int64_t def, int64_t lowCl, int64_t highCl) {
+                                if (b.isNil()) return def;
+                                int64_t k = intArg(b, "wycinek");
+                                if (k < 0) k += n;
+                                return std::max(lowCl, std::min(highCl, k));
+                            };
+                            std::vector<int64_t> out;
+                            if (step > 0) { int64_t a = bound(lo, 0, 0, n), b = bound(hi, n, 0, n); for (int64_t i = a; i < b; i += step) out.push_back(i); }
+                            else { int64_t a = bound(lo, n - 1, -1, n - 1), b = bound(hi, -1, -1, n - 1); for (int64_t i = a; i > b; i += step) out.push_back(i); }
+                            return out;
                         };
                         if (o.isObj() && o.o->type == OT::List) {
                             auto& v = ((ObjList*)o.o)->v;
-                            int64_t n = (int64_t)v.size(), a = bound(lo, n, 0), b = bound(hi, n, n);
                             ObjList* r = list(); r->tuple = ((ObjList*)o.o)->tuple;
-                            if (b > a) r->v.assign(v.begin() + a, v.begin() + b);
+                            if (step == 1) {
+                                int64_t n = (int64_t)v.size();
+                                auto ix = indices(n);
+                                if (!ix.empty()) r->v.assign(v.begin() + ix.front(), v.begin() + ix.back() + 1);
+                            } else for (int64_t i : indices((int64_t)v.size())) r->v.push_back(v[i]);
                             push(Value::obj(r));
                         } else if (o.isObj() && o.o->type == OT::Str) {
                             auto& s = ((ObjStr*)o.o)->s;
-                            std::vector<size_t> st;
-                            for (size_t k = 0; k < s.size(); k++) if (((unsigned char)s[k] & 0xC0) != 0x80) st.push_back(k);
-                            int64_t n = (int64_t)st.size(), a = bound(lo, n, 0), b = bound(hi, n, n);
-                            if (b <= a) push(strv(""));
-                            else push(strv(s.substr(st[a], (b < n ? st[b] : s.size()) - st[a])));
-                        } else error(std::string("Wycinek nie działa dla typu ") + typeName(o));
+                            std::vector<size_t> cs;
+                            for (size_t k = 0; k < s.size(); k++) if (((unsigned char)s[k] & 0xC0) != 0x80) cs.push_back(k);
+                            int64_t n = (int64_t)cs.size();
+                            std::string r;
+                            for (int64_t i : indices(n)) r += s.substr(cs[i], (i + 1 < n ? cs[i + 1] : s.size()) - cs[i]);
+                            push(strv(r));
+                        } else if (o.isObj() && o.o->type == OT::Range) {
+                            auto* rg = (ObjRange*)o.o;
+                            ObjList* r = list();
+                            for (int64_t i : indices(rg->size())) r->v.push_back(Value::num(rg->start + i * rg->step));
+                            push(Value::obj(r));
+                        } else fail("TypeError", std::string("Wycinek nie działa dla typu ") + typeName(o));
                         break;
                     }
                     case OP_BIN: {
@@ -989,7 +1093,7 @@ void VM::execute(size_t stopDepth) {
                                 stack[recvIdx] = *m;
                                 callAt(recvIdx, argc, nullptr, false);
                                 handled = true;
-                            } else if (recv.o->type == OT::Dict) {
+                            } else if (recv.o->type == OT::Dict && !((ObjDict*)recv.o)->isSet) {
                                 Value* v = ((ObjDict*)recv.o)->find(Value::obj(name));
                                 if (v) { stack[recvIdx] = *v; callAt(recvIdx, argc, nullptr, false); handled = true; }
                             }
@@ -1116,7 +1220,76 @@ void VM::execute(size_t stopDepth) {
                     }
                     case OP_TRY_BEGIN: handlers.push_back({frames.size() - 1, sp, arg}); break;
                     case OP_TRY_END: if (!handlers.empty()) handlers.pop_back(); break;
-                    case OP_RAISE: { SAVE(); Value v = pop(); error(toStr(v)); }
+                    case OP_RAISE: {
+                        SAVE();
+                        Value v = arg == 1 ? curExc : pop();
+                        if (arg == 1 && v.isNil()) error("raise bez argumentu działa tylko w bloku except");
+                        throwValue(v);
+                    }
+                    case OP_EXC_MATCH: {
+                        Value type = pop(), exc = peek();
+                        auto isA = [&](Value t) {
+                            if (!t.isObj() || t.o->type != OT::Class) { SAVE(); fail("TypeError", "except: oczekiwano klasy błędu"); }
+                            if (!exc.isObj() || exc.o->type != OT::Inst) return false;
+                            for (ObjClass* c = ((ObjInst*)exc.o)->cls; c; c = c->base) if (c == (ObjClass*)t.o) return true;
+                            return false;
+                        };
+                        bool m = false;
+                        if (type.isObj() && type.o->type == OT::List) { for (auto& t : ((ObjList*)type.o)->v) if (isA(t)) { m = true; break; } }
+                        else m = isA(type);
+                        push(Value::boolean(m));
+                        break;
+                    }
+                    case OP_BNOT: {
+                        SAVE();
+                        Value a = pop();
+                        push(Value::num((double)~intArg(a, "~")));
+                        break;
+                    }
+                    case OP_BUILD_SET: {
+                        SAVE();
+                        ObjDict* d = dict(); d->isSet = true;
+                        for (uint32_t i = 0; i < arg; i++) {
+                            Value k = stack[sp - arg + i];
+                            if (k.isObj() && (k.o->type == OT::List && !((ObjList*)k.o)->tuple)) fail("TypeError", "Lista nie może być elementem zbioru (użyj krotki)");
+                            d->set(k, Value::nil());
+                        }
+                        sp -= arg;
+                        push(Value::obj(d));
+                        break;
+                    }
+                    case OP_CALL_EX: {
+                        SAVE();
+                        if (gcPending) safePoint();
+                        Value starKw = pop(), named = pop(), star = pop(), pos = pop();
+                        size_t callee = sp - 1;
+                        std::vector<Value> args = ((ObjList*)pos.o)->v;
+                        if (!star.isNil()) {
+                            if (star.isObj() && star.o->type == OT::List) { auto& v = ((ObjList*)star.o)->v; args.insert(args.end(), v.begin(), v.end()); }
+                            else { Value it = iterate(star); push(it); Value x; while (iterNext((ObjIter*)it.o, x)) { args.push_back(x); if (args.size() > 10000) error("*lista: za dużo argumentów"); } sp--; }
+                        }
+                        if (args.size() > 10000) error("*lista: za dużo argumentów");
+                        KwArgs kw;
+                        auto addKw = [&](Value d) {
+                            if (!d.isObj() || d.o->type != OT::Dict || ((ObjDict*)d.o)->isSet) fail("TypeError", "**: oczekiwano słownika");
+                            auto* dd = (ObjDict*)d.o;
+                            for (size_t i = 0; i < dd->keys.size(); i++) {
+                                if (!dd->keys[i].isObj() || dd->keys[i].o->type != OT::Str) fail("TypeError", "**: klucze muszą być napisami");
+                                for (auto& [k, v] : kw) if (k == (ObjStr*)dd->keys[i].o) fail("TypeError", "Powtórzony argument '" + k->s + "'");
+                                kw.push_back({(ObjStr*)dd->keys[i].o, dd->vals[i]});
+                            }
+                        };
+                        // GC nie działa między zdjęciem ze stosu a wywołaniem (alloc tylko zgłasza potrzebę)
+                        addKw(named);
+                        if (!starKw.isNil()) addKw(starKw);
+                        sp = callee + 1;
+                        if (callee + 1 + args.size() + 64 >= STACK_MAX) error("Przepełnienie stosu");
+                        for (auto& v : args) stack[sp++] = v;
+                        size_t depth = frames.size();
+                        callAt(callee, (int)args.size(), kw.empty() ? nullptr : &kw, false);
+                        if (frames.size() > depth) RELOAD(); else slots = &stack[f->base];
+                        break;
+                    }
                     case OP_IMPORT: {
                         Value* m = modules->find((*consts)[arg]);
                         if (!m) { SAVE(); error("Nieznany moduł '" + KSTR(arg)->s + "'"); }
@@ -1164,12 +1337,20 @@ void VM::execute(size_t stopDepth) {
                 closeUpvals(h.stack);
                 frames.resize(h.frame + 1);
                 sp = h.stack;
-                push(strv(e.what()));
+                Value exc = e.payload;
+                if (exc.isNil()) {
+                    std::string msg = e.what();
+                    exc = makeError(e.kind, msg);
+                }
+                curExc = exc;
+                push(exc);
                 RELOAD();
                 ip = f->cl->fn->code.data() + h.target;
                 continue;
             }
-            throw VxError(e.what(), line);
+            VxError up(e.what(), line, e.kind);
+            up.payload = e.payload;
+            throw up;
         }
     }
 #undef RELOAD

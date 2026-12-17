@@ -9,13 +9,13 @@ namespace vx {
 
 enum class EK {
     Num, Str, FStr, Name, Nil, True, False, List, Tuple, Dict, Unary, Bin, And, Or, Compare, Call, Index, Slice,
-    Attr, Cond, Lambda, ListComp, DictComp
+    Attr, Cond, Lambda, ListComp, DictComp, Set
 };
 
 struct Expr;
 using EP = std::unique_ptr<Expr>;
 
-struct Param { std::string name; EP def; };
+struct Param { std::string name; EP def; int star = 0; };   // star: 1 = *args, 2 = **kwargs
 struct Stmt;
 using SP = std::unique_ptr<Stmt>;
 using Block = std::vector<SP>;
@@ -32,6 +32,7 @@ struct Expr {
     std::vector<std::string> texts; // f-string: tekst przed częścią
     EP a, b, c;                     // operandy / obiekt / indeks / warunek
     std::vector<Param> params;      // lambda
+    EP starArgs, starKw;            // wywołanie f(*lista, **słownik); wycinek: krok w starArgs
     Expr(EK kind, int l) : k(kind), line(l) {}
 };
 
@@ -44,8 +45,9 @@ struct Stmt {
     std::vector<EP> targets;                 // przypisanie łańcuchowe a = b = 1
     std::string op, name, alias;
     std::vector<std::string> names;
-    std::vector<std::pair<EP, Block>> conds; // if/elif
-    Block body, orelse;
+    std::vector<std::pair<EP, Block>> conds; // if/elif; try: klauzule except (typ albo null, blok), nazwy w names
+    Block body, orelse, fin;                 // fin: blok finally
+    std::vector<EP> decos;                   // dekoratory @…
     std::vector<Param> params;
     Stmt(SK kind, int l) : k(kind), line(l) {}
 };

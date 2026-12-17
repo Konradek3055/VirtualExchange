@@ -15,10 +15,11 @@ enum Op : uint8_t {
     OP_GET_ITER, OP_FOR_ITER, OP_BUILD_STRING, OP_FORMAT,
     OP_CLASS, OP_INHERIT, OP_METHOD, OP_GET_SUPER,
     OP_TRY_BEGIN, OP_TRY_END, OP_RAISE, OP_IMPORT, OP_IMPORT_STAR, OP_LIST_APPEND, OP_DICT_SET, OP_SET_SLICE,
+    OP_BNOT, OP_EXC_MATCH, OP_CALL_EX, OP_BUILD_SET,
 };
 
 // Operatory dla OP_BIN / OP_CMP
-enum BinOp : uint8_t { B_ADD, B_SUB, B_MUL, B_DIV, B_IDIV, B_MOD, B_POW, B_MATMUL };
+enum BinOp : uint8_t { B_ADD, B_SUB, B_MUL, B_DIV, B_IDIV, B_MOD, B_POW, B_MATMUL, B_AND, B_OR, B_XOR, B_SHL, B_SHR };
 enum CmpOp : uint8_t { C_LT, C_GT, C_LE, C_GE, C_EQ, C_NE, C_IN, C_NOT_IN };
 
 inline uint32_t enc(Op op, uint32_t arg = 0) { return (uint32_t)op | (arg << 8); }

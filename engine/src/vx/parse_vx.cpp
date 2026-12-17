@@ -88,6 +88,14 @@ private:
             out.push_back({TT::Num, src.substr(st, i - st), line, (double)std::stoll(src.substr(st + 2, i - st - 2), nullptr, 16)});
             return;
         }
+        if (src[i] == '0' && i + 1 < src.size() && (src[i + 1] == 'b' || src[i + 1] == 'B')) {     // 0b1010 – flagi bitowe
+            i += 2;
+            std::string bits;
+            while (i < src.size() && (src[i] == '0' || src[i] == '1' || src[i] == '_')) { if (src[i] != '_') bits += src[i]; i++; }
+            if (bits.empty() || bits.size() > 62) throw VxError("Zła liczba dwójkowa", line);
+            out.push_back({TT::Num, src.substr(st, i - st), line, (double)std::stoll(bits, nullptr, 2)});
+            return;
+        }
         while (i < src.size() && (std::isdigit((unsigned char)src[i]) || src[i] == '.' || src[i] == '_')) i++;
         if (i < src.size() && (src[i] == 'e' || src[i] == 'E')) {
             i++;
@@ -132,12 +140,12 @@ private:
     }
 
     void op() {
-        static const char* ops3[] = {"**=", "//=", "..."};
-        static const char* ops2[] = {"==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "**", "//", "->", ":="};
+        static const char* ops3[] = {"**=", "//=", "...", "<<=", ">>="};
+        static const char* ops2[] = {"==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "**", "//", "->", ":=", "<<", ">>", "&=", "|=", "^="};
         for (auto o : ops3) if (src.compare(i, 3, o) == 0) { out.push_back({TT::Op, o, line}); i += 3; return; }
         for (auto o : ops2) if (src.compare(i, 2, o) == 0) { out.push_back({TT::Op, o, line}); i += 2; return; }
         char c = src[i];
-        if (std::string("+-*/%<>=()[]{},:.;@").find(c) == std::string::npos)
+        if (std::string("+-*/%<>=()[]{},:.;@&|^~").find(c) == std::string::npos)
             throw VxError(std::string("Nieznany znak '") + c + "'", line);
         if (c == '(' || c == '[' || c == '{') depth++;
         if (c == ')' || c == ']' || c == '}') depth = depth > 0 ? depth - 1 : 0;
@@ -229,9 +237,17 @@ private:
             out.push_back(compound());
             return;
         }
-        if (t.t == TT::Op && t.s == "@") {      // dekoratory – pomijamy (np. @staticmethod)
-            while (peek().t != TT::Newline && peek().t != TT::Eof) p++;
-            p++;
+        if (t.t == TT::Op && t.s == "@") {      // dekoratory: @nazwa / @wyrażenie(...) przed def albo class
+            std::vector<EP> decos;
+            while (accept("@")) {
+                decos.push_back(expr());
+                if (peek().t != TT::Newline) throw VxError("Po dekoratorze oczekiwano nowej linii", peek().line);
+                p++;
+            }
+            if (!(at("def") || at("class"))) throw VxError("Dekorator musi stać przed def albo class", peek().line);
+            SP s = compound();
+            s->decos = std::move(decos);
+            out.push_back(std::move(s));
             return;
         }
         out.push_back(simple());
@@ -290,16 +306,19 @@ private:
         auto s = std::make_unique<Stmt>(SK::Try, t.line);
         s->body = block();
         while (accept("except")) {
-            if (!at(":")) { expr(); if (accept("as")) s->name = name(); }
+            EP type;
+            std::string nm;
+            if (!at(":")) { type = expr(); if (accept("as")) nm = name(); }
             Block h = block();
-            if (s->orelse.empty()) s->orelse = std::move(h);
+            s->conds.emplace_back(std::move(type), std::move(h));
+            s->names.push_back(nm);
         }
-        if (accept("else")) { Block b = block(); for (auto& x : b) s->body.push_back(std::move(x)); }
-        if (accept("finally")) {
-            // Uproszczenie: finally wykonuje się po bloku try i po obsłudze błędu.
-            Block fin = block();
-            s->conds.emplace_back(nullptr, std::move(fin));     // conds[0].second = blok finally
+        if (accept("else")) {
+            if (s->conds.empty()) throw VxError("else w try wymaga co najmniej jednego except", t.line);
+            s->orelse = block();
         }
+        if (accept("finally")) s->fin = block();
+        if (s->conds.empty() && s->fin.empty()) throw VxError("try wymaga except albo finally", t.line);
         return s;
     }
 
@@ -366,7 +385,7 @@ private:
             return s;
         }
         if (peek().t == TT::Op) {
-            static const std::set<std::string> aug = {"+=", "-=", "*=", "/=", "%=", "//=", "**="};
+            static const std::set<std::string> aug = {"+=", "-=", "*=", "/=", "%=", "//=", "**=", "&=", "|=", "^=", "<<=", ">>="};
             if (aug.count(peek().s)) {
                 auto s = std::make_unique<Stmt>(SK::Aug, t.line);
                 std::string o = next().s;
@@ -415,8 +434,10 @@ private:
     std::vector<Param> params(const char* close) {
         std::vector<Param> ps;
         while (!at(close)) {
-            if (accept("*") || accept("**")) { if (peek().t == TT::Name) name(); if (!accept(",")) break; continue; }
+            int star = accept("**") ? 2 : accept("*") ? 1 : 0;
+            if (star == 1 && at(",")) { p++; continue; }     // samo * (dalej tylko nazwane)
             Param pr;
+            pr.star = star;
             pr.name = name();
             if (std::string(close) != ":" && accept(":")) ternary();
             if (accept("=")) pr.def = expr();
@@ -470,7 +491,7 @@ private:
 
     EP compare() {
         int l = peek().line;
-        EP first = arith();
+        EP first = bitOr();
         std::vector<std::string> ops;
         std::vector<EP> items;
         items.push_back(std::move(first));
@@ -483,7 +504,7 @@ private:
             else if (at("is")) { p++; op = accept("not") ? "!=" : "=="; }
             else break;
             ops.push_back(op);
-            items.push_back(arith());
+            items.push_back(bitOr());
         }
         if (ops.empty()) return std::move(items[0]);
         auto e = std::make_unique<Expr>(EK::Compare, l);
@@ -496,6 +517,27 @@ private:
         auto e = std::make_unique<Expr>(EK::Bin, l);
         e->s = op; e->a = std::move(a); e->b = std::move(b);
         return e;
+    }
+
+    EP bitOr() {
+        EP a = bitXor();
+        while (peek().t == TT::Op && peek().s == "|") { Tok t = next(); a = bin("|", std::move(a), bitXor(), t.line); }
+        return a;
+    }
+    EP bitXor() {
+        EP a = bitAnd();
+        while (peek().t == TT::Op && peek().s == "^") { Tok t = next(); a = bin("^", std::move(a), bitAnd(), t.line); }
+        return a;
+    }
+    EP bitAnd() {
+        EP a = shift();
+        while (peek().t == TT::Op && peek().s == "&") { Tok t = next(); a = bin("&", std::move(a), shift(), t.line); }
+        return a;
+    }
+    EP shift() {
+        EP a = arith();
+        while (peek().t == TT::Op && (peek().s == "<<" || peek().s == ">>")) { Tok t = next(); a = bin(t.s.c_str(), std::move(a), arith(), t.line); }
+        return a;
     }
 
     EP arith() {
@@ -512,7 +554,7 @@ private:
         return a;
     }
     EP unary() {
-        if (peek().t == TT::Op && (peek().s == "-" || peek().s == "+")) {
+        if (peek().t == TT::Op && (peek().s == "-" || peek().s == "+" || peek().s == "~")) {
             Tok t = next();
             auto e = std::make_unique<Expr>(EK::Unary, t.line);
             e->s = t.s; e->a = unary();
@@ -535,11 +577,13 @@ private:
                 auto c = std::make_unique<Expr>(EK::Call, t.line);
                 c->a = std::move(e);
                 while (!at(")")) {
-                    if (accept("*") || accept("**")) {}
-                    if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == "=") {
+                    if (accept("**")) { if (c->starKw) throw VxError("Dozwolone jedno **słownik w wywołaniu", t.line); c->starKw = expr(); }
+                    else if (accept("*")) { if (c->starArgs) throw VxError("Dozwolone jedno *lista w wywołaniu", t.line); c->starArgs = expr(); }
+                    else if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == "=") {
                         c->ops.push_back(next().s); p++;
                         c->items2.push_back(expr());
                     } else {
+                        if (c->starArgs || c->starKw) throw VxError("Zwykły argument nie może stać po *lista / **słownik", t.line);
                         EP a = expr();
                         if (at("for")) a = comprehension(std::move(a), t.line, nullptr);
                         c->items.push_back(std::move(a));
@@ -553,10 +597,11 @@ private:
                 EP lo, hi;
                 bool slice = false;
                 if (!at(":")) lo = exprList();
-                if (accept(":")) { slice = true; if (!at("]")) hi = expr(); if (accept(":")) expr(); }
+                EP step;
+                if (accept(":")) { slice = true; if (!at("]") && !at(":")) hi = expr(); if (accept(":") && !at("]")) step = expr(); }
                 expect("]");
                 auto ix = std::make_unique<Expr>(slice ? EK::Slice : EK::Index, t.line);
-                ix->a = std::move(e); ix->b = std::move(lo); ix->c = std::move(hi);
+                ix->a = std::move(e); ix->b = std::move(lo); ix->c = std::move(hi); ix->starArgs = std::move(step);
                 e = std::move(ix);
             } else if (t.s == ".") {
                 p++;
@@ -627,6 +672,21 @@ private:
                     auto d = std::make_unique<Expr>(EK::Dict, t.line);
                     if (accept("}")) return d;
                     EP k = expr();
+                    if (!at(":")) {     // zbiór {a, b, c} albo {x for x in …}
+                        if (at("for")) {
+                            EP lc = comprehension(std::move(k), t.line, nullptr);
+                            expect("}");
+                            auto call = std::make_unique<Expr>(EK::Call, t.line);
+                            call->a = std::make_unique<Expr>(EK::Name, t.line); call->a->s = "set";
+                            call->items.push_back(std::move(lc));
+                            return call;
+                        }
+                        auto st = std::make_unique<Expr>(EK::Set, t.line);
+                        st->items.push_back(std::move(k));
+                        while (accept(",")) { if (at("}")) break; st->items.push_back(expr()); }
+                        expect("}");
+                        return st;
+                    }
                     expect(":");
                     EP v = expr();
                     if (at("for")) { EP c = comprehension(std::move(v), t.line, std::move(k)); expect("}"); return c; }

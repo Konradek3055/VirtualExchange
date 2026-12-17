@@ -9,8 +9,10 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <functional>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -62,26 +64,40 @@ struct ObjList : Obj {
     ObjList() : Obj(OT::List) {}
 };
 
-/** Słownik z zachowaną kolejnością wstawiania (jak w Pythonie). */
+/** Słownik z zachowaną kolejnością wstawiania (jak w Pythonie).
+ *  Małe słowniki (do SMALL elementów) bez tablicy mieszającej – szukanie liniowe jest szybsze i nie alokuje. */
 struct ObjDict : Obj {
+    static constexpr size_t SMALL = 8;
     std::vector<Value> keys, vals;
-    std::unordered_map<Value, size_t, ValueHash, ValueEq> index;
+    bool isSet = false;     // zbiór: te same struktury, wartości nieużywane
+    std::unordered_map<Value, size_t, ValueHash, ValueEq> index;    // pusty, dopóki słownik jest mały
     ObjDict() : Obj(OT::Dict) {}
-    Value* find(const Value& k) { auto it = index.find(k); return it == index.end() ? nullptr : &vals[it->second]; }
-    void set(const Value& k, const Value& v) {
+    size_t slot(const Value& k) const {
+        if (keys.size() <= SMALL && index.empty()) {
+            ValueEq eq;
+            for (size_t i = 0; i < keys.size(); i++) if (eq(keys[i], k)) return i;
+            return SIZE_MAX;
+        }
         auto it = index.find(k);
-        if (it != index.end()) { vals[it->second] = v; return; }
-        index[k] = keys.size(); keys.push_back(k); vals.push_back(v);
+        return it == index.end() ? SIZE_MAX : it->second;
+    }
+    Value* find(const Value& k) { size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vals[i]; }
+    void set(const Value& k, const Value& v) {
+        size_t i = slot(k);
+        if (i != SIZE_MAX) { vals[i] = v; return; }
+        keys.push_back(k); vals.push_back(v);
+        if (!index.empty()) index[k] = keys.size() - 1;
+        else if (keys.size() > SMALL) for (size_t j = 0; j < keys.size(); j++) index[keys[j]] = j;
     }
     bool erase(const Value& k) {
-        auto it = index.find(k);
-        if (it == index.end()) return false;
-        size_t i = it->second;
+        size_t i = slot(k);
+        if (i == SIZE_MAX) return false;
+        if (!index.empty()) index.erase(k);
         keys.erase(keys.begin() + i); vals.erase(vals.begin() + i);
-        index.clear();
-        for (size_t j = 0; j < keys.size(); j++) index[keys[j]] = j;
+        if (!index.empty()) for (size_t j = i; j < keys.size(); j++) index[keys[j]] = j;     // tylko przesunięte
         return true;
     }
+    void clear() { keys.clear(); vals.clear(); index.clear(); }
 };
 
 struct UpvalDesc { bool local; uint16_t index; };
@@ -97,6 +113,8 @@ struct ObjFunc : Obj {
     std::vector<Value> consts;
     std::vector<UpvalDesc> upvals;
     bool isMethod = false;
+    int npos = 0;               // parametry pozycyjne przed *args
+    int varargs = -1, varkw = -1;   // sloty *args / **kwargs (−1: brak)
     ObjFunc() : Obj(OT::Func) {}
 };
 
@@ -167,7 +185,9 @@ struct ObjIter : Obj {
 /** Błąd skryptu: komunikat po polsku z numerem linii. */
 struct VxError : std::runtime_error {
     int line;
-    VxError(const std::string& m, int l = 0) : std::runtime_error(m), line(l) {}
+    std::string kind;       // klasa błędu dla skryptu (pusty = Error)
+    Value payload;          // obiekt błędu zgłoszony przez raise (nil = utworzyć z kind i komunikatu)
+    VxError(const std::string& m, int l = 0, std::string k = {}) : std::runtime_error(m), line(l), kind(std::move(k)) {}
     std::string full() const { return line > 0 ? "Linia " + std::to_string(line) + ": " + what() : what(); }
 };
 
@@ -231,6 +251,15 @@ struct VM {
     double numArg(Value v, const char* what);
     int64_t intArg(Value v, const char* what);
     [[noreturn]] void error(const std::string& m);
+    /** Błąd konkretnej klasy (TypeError, IndexError, KeyError, …) – do złapania przez except. */
+    [[noreturn]] void fail(const char* kind, const std::string& m);
+    /** raise wartość: instancja/klasa błędu albo dowolna wartość (staje się Error). */
+    [[noreturn]] void throwValue(Value v);
+    /** Obiekt błędu klasy `kind` z komunikatem. */
+    Value makeError(const std::string& kind, const std::string& msg);
+    Value curExc;                                   // obsługiwany właśnie błąd (dla samego `raise`)
+    std::unordered_map<std::string, ObjClass*> errClasses;
+    std::mt19937_64 rng{12345};                     // losowość osobna dla każdej VM (projektu)
     Value getAttr(Value obj, ObjStr* name);
     void setAttr(Value obj, ObjStr* name, Value v);
     Value getIndex(Value obj, Value idx);
