@@ -84,23 +84,149 @@ Platforms:
 | Reflection (`fields(obj)`, `methods(cls)`, `source(fn)`) | Tools, editors, serialisation | Planned |
 | Native C/C++ extension API (stable ABI) | Use existing libraries at full speed | Planned |
 
-## 4. Python library compatibility (pip): analysis
+## 4. Python ecosystem (PyPI) compatibility
 
-The idea is to use the millions of existing Python libraries from VX. This is possible, but it would **not** make them faster, and it must never reach the sandbox. Each pip library runs its own code:
-- pure Python code runs in the Python interpreter;
-- C extensions (numpy, pandas, torch) are written against the CPython C API.
+### 4.1 Goal
 
-| Option | What it means | Speed | Effort | Verdict |
-|---|---|---|---|---|
-| A. **Python bridge** (`import python` / `py.import_("numpy")`) that embeds CPython | VX objects are converted or proxied to Python objects. Libraries run in real CPython. | Library code at native or CPython speed. Every crossing between VX and Python costs something. | Medium | **Recommended**, `trusted`/`standard` profile only, as an optional module |
-| B. Run Python source on the VX VM | Implement the full Python semantics plus the C API emulation that C extensions need | numpy etc. would not work without emulating the CPython C API (PyPy needed years for this) | Very large | No |
-| C. Port selected libraries natively | e.g. `json`, `re`, `http`, `sqlite` written for VX | Fastest, fits VX | Per library | Yes, for the core stdlib |
+VX programs should be able to use PyPI packages and still keep VX's own VM, standard library and performance. Python is an **optional** dependency: native VX programs never need it. We do not claim PyPI compatibility for a package until it passes that package's own tests (see 4.6).
 
-Plan:
-- The core stdlib comes from option C: `json`, `fs`, `path`, `re`, `http`, `sqlite`, `time`, `os.args`.
-- Option A, `vx-python`, comes later as an optional plugin. It loads `python3.dll`/`libpython3.so` at runtime when installed and is disabled in `sandbox`.
+### 4.2 Measured starting point
 
-Honest summary: a library called through the bridge is as fast as in Python, not faster. VX code around it is faster.
+The owner ran the same stress test on Windows x64 (i7-13700F) with `vx.exe` and with CPython 3.14:
+
+| Part | VX | CPython |
+|---|---|---|
+| Benchmark loop, 1M iterations | 0.023 s | 0.040 s |
+| Decorated function | 0.0013 s | 0.0025 s |
+
+Everything else produced the same results, with two exceptions:
+- **`26` vs `26.0` and `1` vs `1.0`:** VX has only one number type, so a whole float prints as an integer. This is the first semantic difference Python code will hit, and it is fixed by the `int`/`float` split (stage 2).
+- **Random samples differ:** the generators differ and are not meant to be compatible. For bit-exact Python randomness, a Mersenne Twister with Python's seeding would be needed in the compatibility layer.
+
+### 4.3 Audit: what the current VM offers for Python compatibility
+
+| Area | Today | Gap for running real Python packages |
+|---|---|---|
+| Syntax | Python-like: classes, closures, `nonlocal`, decorators, `*args/**kwargs`, comprehensions, f-strings, slices, `try/except/else/finally`, walrus | No `yield`, `with`, `async/await`, `assert`, `match`, star-unpacking assignment, `global` in all forms, type annotations (parsed and ignored only in simple cases) |
+| Numbers | One `double` | Python needs `int` (arbitrary precision), `float`, `bool` as int, `complex`. **Blocker.** |
+| Strings | UTF-8 with codepoint indexing (O(n) per index) | Needs O(1) indexing (cached index or Latin-1/UCS-2/UCS-4 like PEP 393), plus `bytes`/`bytearray`/`memoryview` |
+| Object model | Single inheritance (`base` pointer), fields in a flat map, special methods via `instanceOp` | Multiple inheritance with C3 MRO, `__getattr__`/`__getattribute__`, descriptors (`property`, `classmethod`, `staticmethod` are currently ignored), `__slots__`, metaclasses, `__init_subclass__`, `type()` as a real class object |
+| Exceptions | Class-based, typed `except`, `finally`, fatal sandbox limits | Exception chaining (`__cause__`, `__context__`), `BaseException` hierarchy, tracebacks with every frame |
+| Iteration | `__iter__`/`__next__`/`StopIteration` | Generators and generator-based coroutines need resumable frames: the VM must be able to suspend a frame (today frames live on one C++ `execute` call) |
+| Modules | `import` only for built-in native modules (`math`, `random`, `time`); `import *` | Loading files, packages (`__init__`), relative imports, `sys.path`, module cache, `importlib` hooks, bytecode cache |
+| Native interface | `ObjNative` = `std::function(VM&, argc, Value*, KwArgs*)`, all inside the binary | No stable C ABI, no dynamic loading, no handle or GC-pinning API for external code |
+| GC | Precise mark-and-sweep at safe points, objects move to nothing (non-moving) | Non-moving is **good** for a bridge, because pointers stay valid. A bridge needs pinning plus a finalizer for proxy objects. |
+| Sandbox | Instruction, memory and depth limits; limit errors are fatal | Profiles `standard`/`trusted` need a capability check at `import` |
+
+Conclusion: the bytecode VM, the non-moving GC, class-based exceptions and the native call path are a usable base. The foundations that are missing, in order of importance:
+1. real `int`/`float`;
+2. resumable frames (generators/async);
+3. a file and package module system;
+4. a full object model (MRO, descriptors);
+5. a stable native ABI.
+
+No layer below can be done properly without the first three.
+
+### 4.4 Architecture: three execution paths behind one `import`
+
+```
+VX source ──► import pkg
+                 │
+           VXPM resolver (lockfile says which path a package uses)
+     ┌───────────┼──────────────────┐
+     ▼           ▼                  ▼
+A. VX-native   B. Native extension  C. CPython bridge
+   Python        (C ABI: C, C++,       (embedded libpython,
+   frontend      Rust via C ABI)       optional, isolated)
+     │           │                  │
+  VX bytecode   .dll/.so/.so(arm64)  real CPython objects
+     └──────── VX VM (one heap, one GC) ────┘
+```
+
+**A. VX-native Python compatibility.** This path is for pure-Python packages and gives the real speed-up.
+- A Python 3 frontend (its own parser for the full Python grammar, separate from the VX parser) produces the same AST/IR as VX and compiles to VX bytecode.
+- It runs on the VX VM, so all VM optimisations apply: superinstructions, inline caches and a future JIT.
+- Compiled modules are cached (`.vxc` with a source hash).
+- Compatibility is declared per feature. When a package uses an unsupported feature (`exec`/`eval` of arbitrary strings, `sys._getframe`, some metaclass tricks, `ctypes`), it fails at import with a precise error and VXPM falls back to path C.
+- Expected speed: the same order as VX code, so faster than CPython for loops and calls. This must be proven per package with benchmarks.
+
+**B. Native extension bridge.**
+- A small, stable C ABI: `vx_value`, handles, `vx_call`, `vx_new_list`, errors as return codes, explicit `vx_pin`/`vx_unpin`.
+- Libraries are loaded with `LoadLibrary`/`dlopen`.
+- C++ and Rust go through the same C ABI, with a thin header-only C++ wrapper and a Rust crate later.
+- Ownership: the VM owns VX objects, and extensions hold handles, never raw pointers across GC points.
+- This is the fastest way to use existing native libraries without Python: sqlite, zlib, image codecs, physics libraries.
+
+**C. CPython runtime bridge.**
+- Optional plugin `vx-python` that loads `python3.x` at runtime.
+- Packages with CPython C extensions use it: numpy, pandas, Pillow, torch.
+- Proxy objects in both directions: a VX proxy holds a strong reference to the Python object (`Py_DECREF` in a finalizer when the GC sweeps the proxy), and a Python proxy holds a pinned VX handle.
+- Exceptions are converted both ways, keeping the type name and message.
+- Bulk data goes zero-copy through the buffer protocol into a VX `buffer`/`array` type: numpy arrays are not converted element by element.
+- Per-call overhead must be measured: target under 1 µs for a simple call.
+- Runs in-process for speed. A later option is an out-of-process worker for isolation.
+- Uses the venv created by VXPM.
+
+Honest limits:
+- Path C is as fast as Python for the library code. Only the VX code around it is faster.
+- Path A cannot run C extensions.
+- Bit-exact behaviour of the whole of CPython is not the goal; passing the package's tests is.
+
+### 4.5 VXPM (package manager)
+
+VXPM is not a renamed pip. Every package entry in `vx.lock` records how the package is executed:
+
+```
+[[package]]
+name = "requests"         version = "2.32.3"   source = "pypi"
+path = "vx-native"        # A: compiled to VX bytecode; dependencies resolved the same way
+hash = "sha256:…"
+[[package]]
+name = "numpy"            version = "2.1.0"    source = "pypi"
+path = "cpython"          # C: needs CPython + platform wheel
+platforms = ["win-x64", "linux-x64", "linux-arm64"]   # no Android wheel → import error on Android
+```
+
+Features:
+- dependency resolution with version constraints;
+- lockfile with hashes;
+- global cache;
+- native VX packages (`vx.toml`);
+- PyPI sdists/wheels;
+- platform-specific native binaries;
+- integrity verification;
+- reproducible installs;
+- a `vxpm check` command that runs a package's tests on path A and reports what works.
+
+### 4.6 Security
+
+| Profile | Path A | Path B | Path C |
+|---|---|---|---|
+| `sandbox` (games, AI code) | Only modules on an allow-list of pure computation | Denied | Denied |
+| `standard` (`vx` programs) | Allowed | Allowed for packages listed in `vx.lock` | Allowed when installed |
+| `trusted` (tools) | Allowed | Allowed | Allowed |
+
+The profile is set by the host. `import` checks it, and no script can raise it. A Python object reached through the bridge can never be passed into a sandboxed VM.
+
+### 4.7 Platforms and risks
+
+| Platform | Path A | Path B | Path C |
+|---|---|---|---|
+| Windows x64 | yes | `.dll` | official CPython and wheels |
+| Linux x64 | yes | `.so` | yes (manylinux wheels) |
+| Linux ARM64 | yes | `.so` | yes (aarch64 wheels exist for major packages) |
+| Android ARM64 | yes | `.so` (bundled in the APK, or in Termux) | **Risky**: CPython on Android exists (Termux, Chaquopy), but most PyPI wheels are not built for Android, so numpy and similar need special builds. Path A packages work. |
+
+## 4.8 VM performance path (JVM-class, own design)
+
+The goal is a VM with the qualities of the JVM (fast steady state, good GC, portability) designed for a dynamic language. Each step is taken only when the profiler shows it is the bottleneck, and each needs a benchmark gate.
+
+1. **Hidden classes (shapes) + inline caches** for attribute access and method calls. Objects with the same field layout share a shape, and a call site caches shape plus offset. This is the biggest win for OOP code and for path A.
+2. **NaN-boxed 8-byte values** (stage 2 experiment).
+3. **Generational GC**: a young-generation bump allocator with a nursery and a precise card table, keeping the non-moving old generation for bridge safety. Target: allocation-heavy benchmark at or below CPython.
+4. **Quickening**: rewrite bytecode in place to type-specialised opcodes after the first runs (int add, float add, field load at a known offset).
+5. **Baseline JIT** (template JIT for x64 and ARM64) only after steps 1–4 and only if hot loops still dominate. It must have a pure interpreter fallback on every platform, including Android, where W^X rules apply.
+6. **Optimising tier** (inlining, escape analysis, SIMD for `Vec3`/arrays) is long-term research, not a commitment.
 
 ## 5. Stages (each with scope, tests, done-criteria and measurements)
 
@@ -114,12 +240,16 @@ Rules for every stage:
 |---|---|---|---|
 | 0 | **Engine to planned state** (current priority) | Renderer, physics, assets, editor, API, Windows/Android builds; studio in VirtualExchange works with the engine | Demo games pass headless render tests; editor round-trip; CI green |
 | 1 | **English VX + module system** | `messages.h` with English errors and docs in English; `import file` with a module cache and cycle detection; per-frame stack traces | All tests in English; multi-file program works; no regression in benchmarks |
-| 2 | **Numbers + values** | `int`/`float` split, then NaN-boxing experiment behind a build flag | Benchmarks: allocation-heavy tests ≥1.5x faster, no other test >5% slower; ASan clean |
-| 3 | **Standard library (standard profile)** | `fs`, `path`, `json`, `re`, `http` client, `sqlite`, `os.args`, `time` | Each module: docs, tests, sandbox denies it |
-| 4 | **Generators, `match`, optional typing** | `yield`, `match`, type annotations checked at compile time | Tests and type errors with line numbers |
+| 2 | **Numbers + values** | `int`/`float` split (int64 fast path, big-int on overflow; `26` vs `26.0` like Python), O(1) string indexing, then NaN-boxing experiment behind a build flag | Benchmarks: allocation-heavy tests ≥1.5x faster, no other test >5% slower; ASan clean |
+| 3 | **Standard library (standard profile)** | `fs`, `path`, `json`, `re`, networking (`socket` TCP/UDP, `http` client and simple server, `url`), `sqlite`, `os.args`/`env`, `time`, `subprocess` (trusted only) | Each module: docs, tests, sandbox denies it |
+| 4 | **Resumable frames: generators, `with`, `match`, optional typing** | Frames that can be suspended (prerequisite for `yield`, async and path A); `yield`, `with`, `assert`, `match`; annotations checked at compile time | Tests; no benchmark slower than 5% |
 | 5 | **Concurrency** | Coroutine tasks, `await`, isolated worker VMs with channels | Stress tests, no data races (TSan) |
 | 6 | **Tools** | Debugger (breakpoints, step, inspect), profiler (per function/line), formatter, `vx test`, package manager `vxpkg` | Usable from the CLI and the editor |
-| 7 | **Native extensions + Python bridge** | Stable C ABI for extensions; `vx-python` plugin | Example extension and `numpy` call from VX |
+| 7 | **Native extension ABI (path B)** | `vx_api.h` C ABI, dynamic loading, handles and pinning, an example sqlite binding | Extension works on Windows, Linux x64 and ARM64; ASan clean; call overhead measured |
+| 7a | **Python frontend (path A), phase 1** | Full Python 3 parser into the VX IR; pure-Python subset: functions, classes with MRO, generators, `with`, exceptions with chaining, modules and packages; `.vxc` cache | Passes the test suites of 5 pure-Python packages (candidates: `six`, `idna`, `toml`, `colorama`, `chardet`); speed vs CPython reported per package |
+| 7b | **VXPM** | `vx.toml`, `vx.lock`, resolver, cache, hashes, PyPI download, choosing path A/B/C per package | `vxpm install` reproduces the same tree on all platforms; tampered hash refused |
+| 7c | **CPython bridge (path C)** | `vx-python` plugin: proxies, refcount and finalizer, exception mapping, buffer protocol (zero-copy), venv | `numpy`, `Pillow` and `requests` usable from VX on Windows and Linux; simple-call overhead under 1 µs; no leaks under ASan/LSan |
+| 7d | **Python frontend, phase 2** | Descriptors, metaclasses, `async`, more of the stdlib in VX | `requests`-level pure-Python packages pass their tests on path A |
 | 8 | **VXScript as its own direction** | Game layer on the shared VM: components, scenes, AI for characters, hot reload | Games built only with VXScript; same VM benchmarks |
 | 9 | **AI integration** | Server-side model generating VXScript games for the studio | Studio in VirtualExchange produces playable games |
 
