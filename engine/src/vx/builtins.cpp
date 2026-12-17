@@ -4,6 +4,7 @@
 #include <cstring>
 #include <random>
 
+#include "unicode.h"
 #include "vx.h"
 
 #ifndef M_PI
@@ -147,8 +148,17 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
     const std::string& m = name->s;
     if (recv.isObj() && recv.o->type == OT::Str) {
         const std::string& s = ((ObjStr*)recv.o)->s;
-        if (m == "upper") { std::string t = s; for (auto& c : t) c = (char)std::toupper((unsigned char)c); return strv(t); }
-        if (m == "lower") { std::string t = s; for (auto& c : t) c = (char)std::tolower((unsigned char)c); return strv(t); }
+        if (m == "upper" || m == "lower" || m == "swapcase" || m == "casefold") {
+            std::string t;
+            t.reserve(s.size());
+            for (uint32_t c : uni::decode(s)) {
+                if (m == "upper") { if (c == 0xDF) { t += "SS"; continue; } c = uni::toUpper(c); }
+                else if (m == "swapcase") { if (c == 0xDF) { t += "SS"; continue; } c = uni::isUpper(c) ? uni::toLower(c) : uni::toUpper(c); }
+                else { if (m == "casefold" && c == 0xDF) { t += "ss"; continue; } c = uni::toLower(c); }
+                uni::encode(t, c);
+            }
+            return strv(t);
+        }
         if (m == "strip" || m == "lstrip" || m == "rstrip") {
             std::string chars = argc > 0 && !a[0].isNil() ? asStr(*this, a[0], m.c_str())->s : "";
             return strv(strip(s, chars, m != "rstrip", m != "lstrip"));
@@ -205,12 +215,33 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             int64_t n = 0; size_t st = 0, k; while ((k = s.find(t, st)) != std::string::npos) { n++; st = k + t.size(); }
             return Value::num((double)n);
         }
-        if (m == "isdigit") { bool ok = !s.empty(); for (char c : s) ok = ok && std::isdigit((unsigned char)c); return Value::boolean(ok); }
-        if (m == "isalpha") { bool ok = !s.empty(); for (unsigned char c : s) ok = ok && (std::isalpha(c) || c >= 0x80); return Value::boolean(ok); }
-        if (m == "isspace") { bool ok = !s.empty(); for (char c : s) ok = ok && std::isspace((unsigned char)c); return Value::boolean(ok); }
+        if (m == "isdigit" || m == "isnumeric" || m == "isdecimal" || m == "isalpha" || m == "isspace" || m == "isalnum") {
+            auto cps = uni::decode(s);
+            bool ok = !cps.empty();
+            for (uint32_t c : cps) {
+                bool r = m == "isalpha" ? uni::isAlpha(c) : m == "isspace" ? uni::isSpace(c) : m == "isalnum" ? (uni::isAlpha(c) || uni::isDigit(c)) : uni::isDigit(c);
+                if (!r) { ok = false; break; }
+            }
+            return Value::boolean(ok);
+        }
+        if (m == "isupper" || m == "islower") {
+            bool cased = false, ok = true;
+            for (uint32_t c : uni::decode(s)) {
+                bool up = uni::isUpper(c), lo = uni::isLower(c);
+                if (up || lo) cased = true;
+                if (m == "isupper" ? lo : up) { ok = false; break; }
+            }
+            return Value::boolean(ok && cased);
+        }
         if (m == "capitalize" || m == "title") {
-            std::string t = s; bool start = true;
-            for (auto& c : t) { if (start && std::isalpha((unsigned char)c)) { c = (char)std::toupper((unsigned char)c); start = m == "title" ? false : false; if (m == "capitalize") start = false; } else if (m == "title" && !std::isalpha((unsigned char)c)) start = true; }
+            std::string t;
+            bool start = true;
+            for (uint32_t c : uni::decode(s)) {
+                bool letter = uni::isAlpha(c);
+                if (m == "capitalize") { c = start ? uni::toUpper(c) : uni::toLower(c); start = false; }
+                else { c = letter ? (start ? uni::toUpper(c) : uni::toLower(c)) : c; start = !letter; }
+                uni::encode(t, c);
+            }
             return strv(t);
         }
         if (m == "zfill" || m == "ljust" || m == "rjust" || m == "center") {
