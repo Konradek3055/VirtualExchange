@@ -51,6 +51,7 @@ CANDIDATES = 6
 PLATFORM_FEE = 30                      # Glitch / Zanimation biorą 30%
 AD_CENTS_PER_VIEW = 2                  # reklamy w Zanimation: 0,02 USD za wyświetlenie
 MAX_PRICE = 7000                       # 70 USD
+MAX_SCRIPT = 65536                     # kod gry VX: do 64 KB
 
 PLATFORMS = {
     "game": {"id": "glitch", "name": "Glitch"},
@@ -231,9 +232,12 @@ def spec_of(p: dict) -> dict:
     """To, z czego aplikacja buduje grę albo film – same liczby, żadnego kodu."""
     q = quality(p)
     total = float(sum(p["need"].values()))
-    return {"seed": p["seed"], "kind": p["kind"], "genre": p["genre"], "scope": p["scope"],
-            "q": {a: round(v, 1) for a, v in q.items()}, "progress": round(progress(p), 3),
-            "bugs": round(p["bugs"] * 100.0 / total if total > 0 else 0.0, 2)}
+    out = {"seed": p["seed"], "kind": p["kind"], "genre": p["genre"], "scope": p["scope"],
+           "q": {a: round(v, 1) for a, v in q.items()}, "progress": round(progress(p), 3),
+           "bugs": round(p["bugs"] * 100.0 / total if total > 0 else 0.0, 2)}
+    if p.get("script"):
+        out["script"] = p["script"]          # gra w silniku VX (kod uruchamia piaskownica w aplikacji)
+    return out
 
 
 def publisher_offers(p: dict) -> list[dict]:

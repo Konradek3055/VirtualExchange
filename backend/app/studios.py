@@ -115,6 +115,7 @@ def _project_view(st: dict, p: dict) -> dict:
     return {"id": p["id"], "kind": p["kind"], "genre": p["genre"], "scope": p["scope"], "title": p["title"],
             "progress": round(core.progress(p), 4), "score": core.score_of(p), "team": team,
             "bugs": round(p["bugs"], 1),
+            "script": p.get("script", ""),
             "areas": [{"id": a, "role": r, "need": p["need"][a], "done": round(p["done"][a], 1), "q": round(q[a], 1)}
                       for a, r, _ in core.AREAS[p["kind"]]],
             "offers": core.publisher_offers(p) if core.progress(p) >= 0.6 else []}
@@ -289,6 +290,16 @@ def apply(st: dict | None, op: str, body: dict, now: float, cash_cents: int) -> 
             raise HTTPException(400, f"Magazyn mieści {core.MERCH_MAX} szt. jednego rodzaju")
         core.add_merch(st, gid, kind, qty)
         return st, cost, 0, f"Zamówiono {qty} szt. ({m[1].lower()})"
+    if op == "set_script":
+        pid = _int(body, "id", 0, 10**9)
+        p = next((p for p in st["projects"] if p["id"] == pid), None)
+        if p is None:
+            raise HTTPException(404, "Nie ma takiego projektu")
+        code = body.get("code")
+        if not isinstance(code, str) or len(code.encode()) > core.MAX_SCRIPT:
+            raise HTTPException(400, "Kod gry: napis do 64 KB")
+        p["script"] = code.replace("\r\n", "\n")
+        return st, 0, 0, "Kod gry zapisany" if code.strip() else "Kod gry usunięty"
     if op == "price":
         gid = _int(body, "game", 0, 10**9)
         r = next((r for r in st["released"] if r["id"] == gid), None)

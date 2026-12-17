@@ -58,6 +58,8 @@ const val APP_VERSION = "1.0"
 
 private val LOCAL_CHANGELOG = listOf(
     "1.0" to listOf(
+        "Silnik gier VX (C++): gry 2D i 3D pisane w języku podobnym do Pythona – cienie, oświetlenie PBR, materiały, cząsteczki, fizyka, pad dotykowy",
+        "Edytor kodu z kolorowaniem i przykładami; własny kod gry w projektach studia (wydawany na Glitch)",
         "Studia gier i animacji: zespół, projekty na tygodnie gry, wydawcy z zaliczką, merch i rozwój do wydawcy",
         "Glitch i Zanimation: sklepy z grami i filmami graczy – kup, zagraj, obejrzyj i oceń; 7 gatunków gier z własnym silnikiem",
         "Gry i animacje powstają z projektu, a ich jakość zależy od zespołu (grafika, muzyka, błędy, dopracowanie)",

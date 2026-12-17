@@ -37,7 +37,7 @@ private val AREA_LABELS = mapOf("design" to "Projekt", "code" to "Kod", "art" to
 private val MERCH_ICON = mapOf("poster" to "🖼", "shirt" to "👕", "plush" to "🧸", "figure" to "🗿")
 
 /** Produkcja do zagrania/obejrzenia (pełny ekran nad studiem). */
-private class Playing(val title: String, val studio: String, val spec: GameSpec)
+private class Playing(val title: String, val studio: String, val spec: GameSpec, val script: String = "")
 
 @Composable
 private fun StudioButton(label: String, color: Color = Tv.Gold, filled: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
@@ -76,6 +76,7 @@ fun StudioScreen(store: Store) {
     var busy by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<Playing?>(null) }
+    var editing by remember { mutableStateOf<Pair<Long, String>?>(null) }
 
     fun act(op: String, body: JSONObject) {
         if (busy) return
@@ -96,7 +97,8 @@ fun StudioScreen(store: Store) {
         scope.launch {
             try {
                 val o = Api.post(path, JSONObject())
-                playing = Playing(o.optString("title"), o.optString("studio"), GameSpec.parse(o.getJSONObject("spec"), o.optString("title")))
+                val spec = o.getJSONObject("spec")
+                playing = Playing(o.optString("title"), o.optString("studio"), GameSpec.parse(spec, o.optString("title")), spec.optString("script"))
             } catch (e: Exception) { message = e.message ?: "Nie udało się uruchomić" }
         }
     }
@@ -110,7 +112,17 @@ fun StudioScreen(store: Store) {
     }
 
     playing?.let { p ->
-        StudioPlayer(p.title, p.studio, p.spec) { playing = null }
+        if (p.script.isNotBlank()) pl.virtualexchange.vxengine.VxPlayer(p.script, p.title) { playing = null }
+        else StudioPlayer(p.title, p.studio, p.spec) { playing = null }
+        return
+    }
+    editing?.let { (pid, code) ->
+        Column(Modifier.fillMaxSize()) {
+            TvBackHeader("Kod gry – silnik VX", onBack = { editing = null })
+            pl.virtualexchange.vxengine.VxEditor(initial = code.ifBlank { null }) { c ->
+                act("set_script", JSONObject().put("id", pid).put("code", c))
+            }
+        }
         return
     }
     val v = view
@@ -137,9 +149,12 @@ fun StudioScreen(store: Store) {
         if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 12.sp)
         when (tab) {
             0 -> OverviewTab(st, busy, ::act)
-            1 -> ProjectsTab(st, cat, busy, ::act)
+            1 -> ProjectsTab(st, cat, busy, ::act) { p -> editing = p.optLong("id") to p.optString("script") }
             2 -> TeamTab(st, busy, ::act)
-            3 -> ReleasedTab(st, cat, busy, ::act) { r -> playing = Playing(r.optString("title"), st.optString("name"), GameSpec.parse(r.getJSONObject("spec"), r.optString("title"))) }
+            3 -> ReleasedTab(st, cat, busy, ::act) { r ->
+                val spec = r.getJSONObject("spec")
+                playing = Playing(r.optString("title"), st.optString("name"), GameSpec.parse(spec, r.optString("title")), spec.optString("script"))
+            }
             4 -> StoreTab(cat, "game", ::open)
             else -> StoreTab(cat, "anim", ::open)
         }
@@ -202,10 +217,10 @@ private fun Stat(label: String, value: String, color: Color) {
 }
 
 @Composable
-private fun ProjectsTab(st: JSONObject, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit) {
+private fun ProjectsTab(st: JSONObject, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onCode: (JSONObject) -> Unit) {
     val staff = st.optJSONArray("staff").objs()
     val projects = st.optJSONArray("projects").objs()
-    projects.forEach { p -> ProjectCard(p, staff, cat, busy, act) }
+    projects.forEach { p -> ProjectCard(p, staff, cat, busy, act, onCode) }
     if (projects.size < st.optInt("max_projects")) NewProject(cat, busy, act)
     else Text("Limit projektów naraz – rozwiń studio, by robić więcej.", color = Tv.Muted, fontSize = 12.sp)
 }
@@ -251,7 +266,7 @@ private fun NewProject(cat: JSONObject, busy: Boolean, act: (String, JSONObject)
 }
 
 @Composable
-private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit) {
+private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onCode: (JSONObject) -> Unit) {
     var releasing by remember { mutableStateOf(false) }
     val pid = p.optLong("id")
     val kind = p.optString("kind")
@@ -279,6 +294,7 @@ private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject,
             .ifBlank { "nikt – przydziel ludzi w zakładce Zespół" }), color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
             if (p.optDouble("progress") >= 0.6) StudioButton(if (releasing) "Anuluj" else "Wydaj…", Tv.Up, filled = !releasing) { releasing = !releasing }
+            if (kind == "game") StudioButton(if (p.optString("script").isBlank()) "Kod gry (VX)" else "Kod gry ✓", Tv.Blue, filled = false) { onCode(p) }
             StudioButton("Porzuć", Tv.Down, filled = false, enabled = !busy) { act("cancel_project", JSONObject().put("id", pid)) }
         }
         if (releasing) ReleaseForm(p, cat, busy) { body -> act("release", body.put("id", pid)); releasing = false }

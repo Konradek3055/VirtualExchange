@@ -50,6 +50,38 @@ jobs:
           }
           if ($failed) { exit 1 }
 
+  engine:
+    # Silnik VX (C++): testy języka i renderowanie przykładów bez okna (Mesa llvmpipe) → zrzuty
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Mesa (GLES/EGL bez GPU)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
+      - name: Build and test VX language
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wno-unused-parameter engine/src/vx/*.cpp engine/tests/vx_tests.cpp -o vx_tests
+          ./vx_tests
+      - name: Render examples headless
+        run: |
+          g++ -std=c++17 -O2 -DVXE_GLES -Wno-unused-parameter engine/src/vx/*.cpp engine/src/engine/*.cpp engine/src/render/renderer.cpp engine/tools/headless.cpp -lEGL -lGLESv2 -o vx_headless
+          pip install -q pillow
+          mkdir -p engine-shots
+          for f in engine/assets/vx/*.vx; do
+            n=$(basename "$f" .vx)
+            EGL_PLATFORM=surfaceless ./vx_headless "$f" "engine-shots/$n" 240 720 1280 120
+          done
+          python3 -c "
+          import glob
+          from PIL import Image
+          for f in glob.glob('engine-shots/*.ppm'):
+              Image.open(f).save(f[:-4] + '.png')
+          " || true
+          rm -f engine-shots/*.ppm
+      - uses: actions/upload-artifact@v6
+        with:
+          name: VX-Engine-screens
+          path: engine-shots/
+
   android:
     runs-on: ubuntu-latest
     steps:
@@ -68,7 +100,7 @@ jobs:
           set +o pipefail
           yes | "$SDKM" --licenses > /dev/null
           set -o pipefail
-          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0"
+          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - uses: gradle/actions/setup-gradle@v5
         with:
@@ -145,7 +177,7 @@ jobs:
           set +o pipefail
           yes | "$SDKM" --licenses > /dev/null
           set -o pipefail
-          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0"
+          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - uses: gradle/actions/setup-gradle@v5
         with:

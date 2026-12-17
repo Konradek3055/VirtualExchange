@@ -226,9 +226,11 @@ object StudioCore {
         val q = JSONObject()
         quality(p).forEach { (k, v) -> q.put(k, r1(v, 1)) }
         val total = totalNeed(p)
-        return JSONObject().put("seed", p.getLong("seed")).put("kind", p.getString("kind")).put("genre", p.getString("genre"))
+        val out = JSONObject().put("seed", p.getLong("seed")).put("kind", p.getString("kind")).put("genre", p.getString("genre"))
             .put("scope", p.getString("scope")).put("q", q).put("progress", r1(progress(p), 3))
             .put("bugs", r1(if (total > 0) p.getDouble("bugs") * 100.0 / total else 0.0, 2))
+        if (p.optString("script").isNotEmpty()) out.put("script", p.getString("script"))
+        return out
     }
 
     fun publisherOffers(p: JSONObject): List<JSONObject> {
@@ -502,6 +504,7 @@ class OfflineStudio {
             .put("progress", Math.round(prog * 10000) / 10000.0).put("score", StudioCore.scoreOf(p))
             .put("team", JSONArray(staff.filter { it.getLong("project") == pid }.map { it.getLong("id") }))
             .put("bugs", Math.round(p.getDouble("bugs") * 10) / 10.0)
+            .put("script", p.optString("script"))
             .put("areas", JSONArray(StudioCore.AREAS.getValue(p.getString("kind")).map { a ->
                 JSONObject().put("id", a.id).put("role", a.role).put("need", p.getJSONObject("need").getLong(a.id))
                     .put("done", Math.round(p.getJSONObject("done").getDouble(a.id) * 10) / 10.0)
@@ -620,6 +623,14 @@ class OfflineStudio {
                     StudioCore.addMerch(st, gid, kind, qty)
                     pay = cost
                     msg = "Zamówiono $qty szt. (${m.name.lowercase()})"
+                }
+                "set_script" -> {
+                    val id = num(body, "id", 0, 1_000_000_000)
+                    val p = projects.firstOrNull { it.getLong("id") == id } ?: throw ApiError("Nie ma takiego projektu", 404)
+                    val code = body.optString("code")
+                    if (code.toByteArray().size > 65536) throw ApiError("Kod gry: napis do 64 KB", 400)
+                    p.put("script", code.replace("\r\n", "\n"))
+                    msg = if (code.isNotBlank()) "Kod gry zapisany" else "Kod gry usunięty"
                 }
                 "price" -> {
                     val gid = num(body, "game", 0, 1_000_000_000)
