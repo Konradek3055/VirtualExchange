@@ -234,7 +234,7 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | `assert` | done |
 | `json`, file API, http/socket (standard profile) | done (basic) |
 | Multiple imports `import a, b`; `from m import x as y` | done |
-| `str.encode()` returns the string itself – needs a real `bytes`/`bytearray` type | todo (stage 2b) |
+| `bytes`: `b"..."` literals (\\xHH), `str.encode`/`bytes.decode` (utf-8 with validation, ascii, latin-1; errors="replace"), indexing → int, slicing, `+ *`, `in`, compare/hash, `hex`/`split`/`join`/`find`/`count`/`startswith`/`endswith`, `bytes(...)`; `fs.read_bytes/write_bytes`, `socket.recv_bytes` | done, identical to CPython on the test script; `bytearray`/`memoryview` todo |
 | Unicode case: `upper`/`lower`/`swapcase`/`casefold`/`title`/`capitalize`, `isalpha`/`isupper`/`islower`/`isalnum`/`isspace` for Latin (incl. Polish), Greek, Cyrillic (`unicode.h`) | done, identical to CPython on the test script; other scripts keep their case |
 | `map`/`filter`/`zip`/`enumerate` lazy (native `ObjLazy`), `map` with several iterables, `enumerate(start=)`, short-circuit `any`/`all` | done, identical to CPython |
 | `yield` generators, `yield from`, `next()`, `iter()` | done: resumable frames that save the frame's stack slice and try-blocks; output identical to CPython on the test script. Limit: a closure created inside a generator gets a snapshot of the generator's locals at each `yield`; `send()`/`throw()`/`close()` are not done yet |

@@ -288,7 +288,23 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             }
             return strv(out);
         }
-        if (m == "encode") return recv;
+        if (m == "encode") {
+            // str.encode(encoding="utf-8", errors="strict") → bytes
+            std::string enc = argc > 0 ? asStr(*this, a[0], "encode")->s : "utf-8";
+            if (Value e = kwarg(kw, "encoding"); !e.isNil()) enc = asStr(*this, e, "encode")->s;
+            for (auto& ch : enc) ch = (char)std::tolower((unsigned char)ch);
+            if (enc == "utf-8" || enc == "utf8") return bytes(s);
+            if (enc == "ascii" || enc == "latin-1" || enc == "latin1" || enc == "iso-8859-1") {
+                unsigned limit = enc == "ascii" ? 0x80 : 0x100;
+                std::string out;
+                for (uint32_t c : uni::decode(s)) {
+                    if (c >= limit) fail("ValueError", "'" + enc + "' codec can't encode character U+" + [&] { char b[12]; snprintf(b, sizeof b, "%04X", c); return std::string(b); }());
+                    out += (char)c;
+                }
+                return bytes(out);
+            }
+            fail("ValueError", "unknown encoding: " + enc);
+        }
     }
     if (recv.isObj() && recv.o->type == OT::List) {
         auto* l = (ObjList*)recv.o;
@@ -330,6 +346,76 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             }
         }
         if (m == "copy") return newList(*this, v, l->tuple);
+    }
+    if (recv.isObj() && recv.o->type == OT::Bytes) {
+        const std::string& d = ((ObjBytes*)recv.o)->data;
+        if (m == "decode") {
+            std::string enc = argc > 0 ? asStr(*this, a[0], "decode")->s : "utf-8";
+            std::string errors = argc > 1 ? asStr(*this, a[1], "decode")->s : "strict";
+            if (Value e = kwarg(kw, "encoding"); !e.isNil()) enc = asStr(*this, e, "decode")->s;
+            if (Value e = kwarg(kw, "errors"); !e.isNil()) errors = asStr(*this, e, "decode")->s;
+            for (auto& ch : enc) ch = (char)std::tolower((unsigned char)ch);
+            std::string out;
+            if (enc == "latin-1" || enc == "latin1" || enc == "iso-8859-1") { for (unsigned char c : d) uni::encode(out, c); return strv(out); }
+            if (enc == "ascii") {
+                for (unsigned char c : d) { if (c >= 0x80) { if (errors == "strict") fail("ValueError", "'ascii' codec can't decode byte"); if (errors == "replace") uni::encode(out, 0xFFFD); continue; } out += (char)c; }
+                return strv(out);
+            }
+            if (enc != "utf-8" && enc != "utf8") fail("ValueError", "unknown encoding: " + enc);
+            // validate UTF-8 (overlong forms, surrogates and out-of-range code points are invalid)
+            for (size_t i = 0; i < d.size();) {
+                unsigned char c = d[i];
+                size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+                bool ok = len > 0 && i + len <= d.size();
+                uint32_t cp = 0;
+                if (ok && len > 1) {
+                    cp = c & (0x7F >> len);
+                    for (size_t k = 1; k < len; k++) { unsigned char cc = d[i + k]; if ((cc & 0xC0) != 0x80) { ok = false; break; } cp = (cp << 6) | (cc & 0x3F); }
+                    if (ok && ((len == 2 && cp < 0x80) || (len == 3 && cp < 0x800) || (len == 4 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))) ok = false;
+                }
+                if (!ok) {
+                    if (errors == "strict") fail("ValueError", "'utf-8' codec can't decode byte at position " + std::to_string(i));
+                    if (errors == "replace") uni::encode(out, 0xFFFD);
+                    i++;
+                    continue;
+                }
+                out.append(d, i, len);
+                i += len;
+            }
+            return strv(out);
+        }
+        if (m == "hex") { std::string r; char b[4]; for (unsigned char c : d) { snprintf(b, sizeof b, "%02x", c); r += b; } return strv(r); }
+        auto other = [&](int i) -> const std::string& {
+            if (i >= argc || !a[i].isObj() || a[i].o->type != OT::Bytes) fail("TypeError", "bytes." + m + "(): expected bytes");
+            return ((ObjBytes*)a[i].o)->data;
+        };
+        if (m == "startswith") { auto& o = other(0); return Value::boolean(d.compare(0, o.size(), o) == 0 && d.size() >= o.size()); }
+        if (m == "endswith") { auto& o = other(0); return Value::boolean(d.size() >= o.size() && d.compare(d.size() - o.size(), o.size(), o) == 0); }
+        if (m == "find") { size_t p = d.find(other(0)); return Value::num(p == std::string::npos ? -1.0 : (double)p); }
+        if (m == "count") { auto& o = other(0); if (o.empty()) return Value::num((double)d.size() + 1); int64_t n = 0; size_t st = 0, k; while ((k = d.find(o, st)) != std::string::npos) { n++; st = k + o.size(); } return Value::num((double)n); }
+        if (m == "split") {
+            auto& sep = other(0);
+            if (sep.empty()) fail("ValueError", "empty separator");
+            ObjList* l = list(); roots.push_back(Value::obj(l));
+            size_t st = 0, k;
+            while ((k = d.find(sep, st)) != std::string::npos) { l->v.push_back(bytes(d.substr(st, k - st))); st = k + sep.size(); }
+            l->v.push_back(bytes(d.substr(st)));
+            roots.pop_back();
+            return Value::obj(l);
+        }
+        if (m == "join") {
+            std::string out;
+            for (auto& x : toVec(*this, a[0])) {
+                if (!x.isObj() || x.o->type != OT::Bytes) fail("TypeError", "bytes.join(): expected bytes items");
+                out += ((ObjBytes*)x.o)->data;
+                out += d;
+                if (out.size() > limits.maxString) error("bytes object too large");
+            }
+            if (!out.empty()) out.resize(out.size() - d.size());
+            return bytes(out);
+        }
+        found = false;
+        return Value::nil();
     }
     if (recv.isObj() && recv.o->type == OT::Vec) {
         auto* w = (ObjVec*)recv.o;
@@ -570,6 +656,7 @@ void VM::builtins() {
                 if (n == "tuple" && v.isObj() && v.o->type == OT::List && ((ObjList*)v.o)->tuple) return Value::boolean(true);
                 if (n == "dict" && v.isObj() && v.o->type == OT::Dict && !((ObjDict*)v.o)->isSet) return Value::boolean(true);
                 if (n == "Vec3" && v.isObj() && v.o->type == OT::Vec) return Value::boolean(true);
+                if (n == "bytes" && v.isObj() && v.o->type == OT::Bytes) return Value::boolean(true);
                 if (n == "set" && v.isObj() && v.o->type == OT::Dict && ((ObjDict*)v.o)->isSet) return Value::boolean(true);
                 if (n == "bool" && v.isBool()) return Value::boolean(true);
             }
@@ -731,6 +818,31 @@ void VM::builtins() {
         auto test = [&](Value k) { return k.isObj() && k.o->type == OT::Class && ((ObjClass*)a[0].o)->isSubclassOf((ObjClass*)k.o); };
         if (a[1].isObj() && a[1].o->type == OT::List) { for (auto& k : ((ObjList*)a[1].o)->v) if (test(k)) return Value::boolean(true); return Value::boolean(false); }
         return Value::boolean(test(a[1]));
+    });
+
+    // ---- bytes(): bytes(), bytes(n), bytes(str, encoding), bytes([ints]), bytes(bytes)
+    def("bytes", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc == 0) return vm.bytes("");
+        if (a[0].isObj() && a[0].o->type == OT::Bytes) return a[0];
+        if (a[0].isObj() && a[0].o->type == OT::Str) {
+            if (argc < 2) vm.fail("TypeError", "string argument without an encoding");
+            bool found = false;
+            Value r = vm.invokeBuiltinMethod(a[0], vm.str("encode"), 1, a + 1, nullptr, found);
+            return r;
+        }
+        if (a[0].isNum()) {
+            int64_t n = vm.intArg(a[0], "bytes");
+            if (n < 0) vm.fail("ValueError", "negative count");
+            if ((uint64_t)n > vm.limits.maxString) vm.error("bytes object too large");
+            return vm.bytes(std::string((size_t)n, '\0'));
+        }
+        std::string out;
+        for (auto& x : toVec(vm, a[0])) {
+            int64_t b = vm.intArg(x, "bytes");
+            if (b < 0 || b > 255) vm.fail("ValueError", "bytes must be in range(0, 256)");
+            out += (char)b;
+        }
+        return vm.bytes(out);
     });
 
     // ---- iterators: iter(x), next(it[, default])

@@ -51,7 +51,7 @@ struct Value {
     bool isObj() const { return t == VT::Obj; }
 };
 
-enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy };
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc, Lazy, Bytes };
 
 struct Obj {
     OT type;
@@ -190,6 +190,12 @@ struct ObjClass : Obj {
         for (ObjClass* c : mro) if (c == k) return true;
         return false;
     }
+};
+
+/** Immutable byte string (Python `bytes`): b"..." literals, str.encode(), bytes(...). Not interned. */
+struct ObjBytes : Obj {
+    std::string data;
+    explicit ObjBytes(std::string d) : Obj(OT::Bytes), data(std::move(d)) {}
 };
 
 /** Lazy iterator of map / filter / zip / enumerate: produces items only while being iterated (like Python). */
@@ -357,6 +363,10 @@ struct VM {
     Value strv(std::string_view s) { return Value::obj(str(s)); }
     ObjList* list();
     ObjDict* dict();
+    Value bytes(std::string d) {
+        if (d.size() > limits.maxString) error("bytes object too large");
+        return Value::obj(alloc<ObjBytes>(std::move(d)));
+    }
     Value vec(double x, double y, double z) { return Value::obj(alloc<ObjVec>(x, y, z)); }
     template <class T, class... A> T* alloc(A&&... a);
     void mark(Value v);

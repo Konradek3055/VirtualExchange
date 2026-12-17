@@ -495,6 +495,7 @@ private:
         switch (e->k) {
             case EK::Num: emit(OP_CONST, constant(Value::numf(e->num, e->isFloat)), l); break;
             case EK::Str: emit(OP_CONST, constant(vm.strv(e->s)), l); break;
+            case EK::Bytes: emit(OP_CONST, constant(vm.bytes(e->s)), l); break;
             case EK::Nil: emit(OP_NIL, 0, l); break;
             case EK::True: emit(OP_TRUE, 0, l); break;
             case EK::False: emit(OP_FALSE, 0, l); break;

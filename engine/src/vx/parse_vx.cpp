@@ -7,7 +7,7 @@
 
 namespace vx {
 
-enum class TT { Num, Str, FStr, Name, Op, Newline, Indent, Dedent, Eof };
+enum class TT { Num, Str, FStr, Bytes, Name, Op, Newline, Indent, Dedent, Eof };
 
 struct Tok { TT t; std::string s; int line; double num = 0; bool isFloat = false; };
 
@@ -59,6 +59,7 @@ public:
                 while (i < src.size() && isId((unsigned char)src[i])) i++;
                 std::string w = src.substr(st, i - st);
                 if ((w == "f" || w == "F") && i < src.size() && (src[i] == '"' || src[i] == '\'')) str(true);
+                else if ((w == "b" || w == "B") && i < src.size() && (src[i] == '"' || src[i] == '\'')) str(false, true);
                 else out.push_back({TT::Name, w, line});
             } else if (c == '"' || c == '\'') {
                 str(false);
@@ -109,7 +110,7 @@ private:
         try { out.push_back({TT::Num, t, line, std::stod(t), t.find_first_of(".eE") != std::string::npos}); } catch (...) { throw VxError("Invalid number: " + t, line); }
     }
 
-    void str(bool f) {
+    void str(bool f, bool isBytes = false) {
         char q = src[i];
         bool triple = src.compare(i, 3, std::string(3, q)) == 0;
         i += triple ? 3 : 1;
@@ -129,7 +130,20 @@ private:
                     case 't': sb += '\t'; break;
                     case 'r': sb += '\r'; break;
                     case '0': sb += '\0'; break;
-                    case 'x': case 'u': case 'U': {    // \xHH, \uXXXX, \UXXXXXXXX → UTF-8
+                    case 'x': case 'u': case 'U': {    // \xHH, \uXXXX, \UXXXXXXXX → UTF-8 (in bytes: \xHH is one raw byte)
+                        if (isBytes && n != 'x') { sb += '\\'; sb += n; i += 2; continue; }
+                        if (isBytes) {
+                            int v = 0;
+                            for (int k = 0; k < 2; k++) {
+                                char h = i + 2 + k < src.size() ? src[i + 2 + k] : 0;
+                                int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+                                if (d < 0) throw VxError("Invalid \\x escape", line);
+                                v = v * 16 + d;
+                            }
+                            sb += (char)v;
+                            i += 4;
+                            continue;
+                        }
                         int len = n == 'x' ? 2 : n == 'u' ? 4 : 8;
                         uint32_t cp = 0;
                         for (int k = 0; k < len; k++) {
@@ -155,7 +169,12 @@ private:
                 i += 2;
                 continue;
             }
+            if (isBytes && (unsigned char)c >= 0x80) throw VxError("bytes can only contain ASCII characters (use \\xHH)", line);
             sb += c; i++;
+        }
+        if (isBytes) {
+            out.push_back({TT::Bytes, sb, startLine});
+            return;
         }
         out.push_back({f ? TT::FStr : TT::Str, sb, startLine});
     }
@@ -765,6 +784,12 @@ private:
                 return e;
             }
             case TT::FStr: return fstring(t.s, t.line);
+            case TT::Bytes: {
+                auto e = std::make_unique<Expr>(EK::Bytes, t.line);
+                e->s = t.s;
+                while (peek().t == TT::Bytes) e->s += next().s;
+                return e;
+            }
             case TT::Name:
                 if (t.s == "None") return std::make_unique<Expr>(EK::Nil, t.line);
                 if (t.s == "True") return std::make_unique<Expr>(EK::True, t.line);

@@ -21,6 +21,7 @@ static size_t hashDepth(const Value& v, int depth) {
         case VT::Num: { double d = v.n == 0 ? 0.0 : v.n; return std::hash<double>()(d); }
         case VT::Obj:
             if (v.o->type == OT::Str) return ((ObjStr*)v.o)->hash;
+            if (v.o->type == OT::Bytes) return std::hash<std::string>()(((ObjBytes*)v.o)->data) ^ 0x5bd1e995;
             if (v.o->type == OT::List && ((ObjList*)v.o)->tuple) {
                 size_t h = 17;
                 if (depth > 32) return h;           // głębsze poziomy nie wchodzą do skrótu (bez rekurencji bez końca)
@@ -42,6 +43,7 @@ static bool eqDepth(const Value& a, const Value& b, int depth) {
         case VT::Num: return a.n == b.n;
         case VT::Obj:
             if (a.o == b.o) return true;
+            if (a.o->type == OT::Bytes && b.o->type == OT::Bytes) return ((ObjBytes*)a.o)->data == ((ObjBytes*)b.o)->data;
             if (a.o->type == OT::List && b.o->type == OT::List && ((ObjList*)a.o)->tuple && ((ObjList*)b.o)->tuple) {
                 auto& x = ((ObjList*)a.o)->v; auto& y = ((ObjList*)b.o)->v;
                 if (x.size() != y.size()) return false;
@@ -254,7 +256,7 @@ void VM::markObj(Obj* root) {
         Obj* o = work.back();
         work.pop_back();
         switch (o->type) {
-            case OT::Str: break;
+            case OT::Str: case OT::Bytes: break;
             case OT::List: for (auto& x : ((ObjList*)o)->v) pv(x); break;
             case OT::Dict: { auto* d = (ObjDict*)o; for (auto& x : d->keys) pv(x); for (auto& x : d->vals) pv(x); break; }
             case OT::Func: { auto* f = (ObjFunc*)o; for (auto& x : f->consts) pv(x); for (auto* n : f->paramNames) push(n); if (f->globals) push(f->globals); break; }
@@ -335,6 +337,7 @@ const char* VM::typeName(Value v) {
                 case OT::Inst: return ((ObjInst*)v.o)->cls->name->s.c_str();
                 case OT::Range: return "range";
                 case OT::Gen: return "generator";
+                case OT::Bytes: return "bytes";
                 case OT::Lazy: { static const char* n[] = {"map", "filter", "zip", "enumerate"}; return n[((ObjLazy*)v.o)->kind]; }
                 case OT::Desc: return ((ObjDesc*)v.o)->kind == ObjDesc::Property ? "property" : ((ObjDesc*)v.o)->kind == ObjDesc::Static ? "staticmethod" : "classmethod";
                 case OT::Vec: return "Vec3";
@@ -352,6 +355,7 @@ bool VM::truthy(Value v) const {
         case VT::Obj:
             switch (v.o->type) {
                 case OT::Str: return !((ObjStr*)v.o)->s.empty();
+                case OT::Bytes: return !((ObjBytes*)v.o)->data.empty();
                 case OT::List: return !((ObjList*)v.o)->v.empty();
                 case OT::Dict: return !((ObjDict*)v.o)->keys.empty();
                 case OT::Range: return ((ObjRange*)v.o)->size() > 0;
@@ -392,6 +396,23 @@ std::string VM::toStr(Value v, bool repr) {
         case VT::Obj: break;
     }
     switch (v.o->type) {
+        case OT::Bytes: {        // b'...' like Python (str() and repr() are the same)
+            auto& bd = ((ObjBytes*)v.o)->data;
+            char q = bd.find('\'') != std::string::npos && bd.find('"') == std::string::npos ? '"' : '\'';
+            std::string r = "b";
+            r += q;
+            char buf[8];
+            for (unsigned char c : bd) {
+                if (c == '\\' || c == (unsigned char)q) { r += '\\'; r += (char)c; }
+                else if (c == '\n') r += "\\n";
+                else if (c == '\r') r += "\\r";
+                else if (c == '\t') r += "\\t";
+                else if (c < 32 || c >= 127) { snprintf(buf, sizeof buf, "\\x%02x", c); r += buf; }
+                else r += (char)c;
+                if (r.size() > limits.maxString) { r += "…"; break; }
+            }
+            return r + q;
+        }
         case OT::Str: {
             auto& s = ((ObjStr*)v.o)->s;
             if (!repr) return s;
@@ -452,6 +473,7 @@ bool VM::equal(Value a, Value b) {
     }
     if (!a.isObj()) return ValueEq()(a, b);
     if (a.o == b.o) return true;
+    if (a.o->type == OT::Bytes && b.o->type == OT::Bytes) return ((ObjBytes*)a.o)->data == ((ObjBytes*)b.o)->data;
     if (a.o->type == OT::List && b.o->type == OT::List) {
         auto& x = ((ObjList*)a.o)->v; auto& y = ((ObjList*)b.o)->v;
         if (x.size() != y.size()) return false;
@@ -476,6 +498,7 @@ int VM::compare(Value a, Value b) {
     if ((a.isNum() || a.isBool()) && (b.isNum() || b.isBool())) { double x = numArg(a, ""), y = numArg(b, ""); return x < y ? -1 : x > y ? 1 : 0; }
     if (a.isObj() && b.isObj()) {
         if (a.o->type == OT::Str && b.o->type == OT::Str) { int c = ((ObjStr*)a.o)->s.compare(((ObjStr*)b.o)->s); return c < 0 ? -1 : c > 0 ? 1 : 0; }
+        if (a.o->type == OT::Bytes && b.o->type == OT::Bytes) { int c = ((ObjBytes*)a.o)->data.compare(((ObjBytes*)b.o)->data); return c < 0 ? -1 : c > 0 ? 1 : 0; }
         if (a.o->type == OT::List && b.o->type == OT::List) {
             auto& x = ((ObjList*)a.o)->v; auto& y = ((ObjList*)b.o)->v;
             for (size_t i = 0; i < x.size() && i < y.size(); i++) { int c = compare(x[i], y[i]); if (c) return c; }
@@ -498,6 +521,7 @@ int64_t VM::length(Value v) {
             return n;
         }
         case OT::List: return (int64_t)((ObjList*)v.o)->v.size();
+        case OT::Bytes: return (int64_t)((ObjBytes*)v.o)->data.size();
         case OT::Dict: return (int64_t)((ObjDict*)v.o)->keys.size();
         case OT::Range: return ((ObjRange*)v.o)->size();
         case OT::Inst: { bool done = false; Value r = instanceOp(v, "__len__", Value::nil(), done); if (done) return intArg(r, "__len__"); break; }
@@ -533,6 +557,7 @@ static int64_t normIndex(VM& vm, int64_t i, int64_t n) {
 Value VM::getIndex(Value obj, Value idx) {
     if (obj.isObj()) switch (obj.o->type) {
         case OT::List: { auto& v = ((ObjList*)obj.o)->v; return v[normIndex(*this, intArg(idx, "indeks"), (int64_t)v.size())]; }
+        case OT::Bytes: { auto& d = ((ObjBytes*)obj.o)->data; return Value::num((unsigned char)d[normIndex(*this, intArg(idx, "index"), (int64_t)d.size())]); }
         case OT::Str: {
             auto& s = ((ObjStr*)obj.o)->s;
             // indeks po znakach UTF-8
@@ -732,7 +757,7 @@ Value VM::iterate(Value src) {
     if (src.isObj()) {
         switch (src.o->type) {
             case OT::Iter: return src;
-            case OT::List: case OT::Str: case OT::Dict: case OT::Range: case OT::Gen: case OT::Lazy: return Value::obj(alloc<ObjIter>(src));
+            case OT::List: case OT::Str: case OT::Dict: case OT::Range: case OT::Gen: case OT::Lazy: case OT::Bytes: return Value::obj(alloc<ObjIter>(src));
             case OT::Vec: {     // x, y, z = wektor
                 auto* w = (ObjVec*)src.o;
                 ObjList* l = list(); l->tuple = true;
@@ -776,6 +801,7 @@ bool VM::iterNext(ObjIter* it, Value& out) {
         case OT::Dict: { auto& k = ((ObjDict*)s.o)->keys; if (it->i >= (int64_t)k.size()) return false; out = k[it->i++]; return true; }
         case OT::Range: { auto* r = (ObjRange*)s.o; if (it->i >= r->size()) return false; out = Value::num(r->start + (it->i++) * r->step); return true; }
         case OT::Gen: return resumeGen((ObjGen*)s.o, out);
+        case OT::Bytes: { auto& d = ((ObjBytes*)s.o)->data; if (it->i >= (int64_t)d.size()) return false; out = Value::num((unsigned char)d[it->i++]); return true; }
         case OT::Lazy: {
             auto* z = (ObjLazy*)s.o;
             if (z->done) return false;
@@ -859,6 +885,12 @@ bool VM::iterNext(ObjIter* it, Value& out) {
 bool VM::contains(Value c, Value item) {
     if (c.isObj()) switch (c.o->type) {
         case OT::List: for (auto& x : ((ObjList*)c.o)->v) if (equal(x, item)) return true; return false;
+        case OT::Bytes: {
+            auto& d = ((ObjBytes*)c.o)->data;
+            if (item.isNum()) { int64_t b = intArg(item, "in"); return b >= 0 && b < 256 && d.find((char)b) != std::string::npos; }
+            if (item.isObj() && item.o->type == OT::Bytes) return d.find(((ObjBytes*)item.o)->data) != std::string::npos;
+            fail("TypeError", "a bytes-like object or int is required");
+        }
         case OT::Dict: return ((ObjDict*)c.o)->find(item) != nullptr;
         case OT::Str:
             if (!item.isObj() || item.o->type != OT::Str) error("'in <str>' requires a str on the left");
@@ -961,6 +993,22 @@ Value VM::binary(int op, Value a, Value b) {
     if (done) return r;
     r = instanceOp(b, rnames[op], a, done);
     if (done) return r;
+    if (a.isObj() && a.o->type == OT::Bytes) {
+        auto& d = ((ObjBytes*)a.o)->data;
+        if (op == B_ADD && b.isObj() && b.o->type == OT::Bytes) {
+            auto& e = ((ObjBytes*)b.o)->data;
+            if (d.size() + e.size() > limits.maxString) error("bytes object too large");
+            return bytes(d + e);
+        }
+        if (op == B_MUL && b.isNum()) {
+            int64_t n = intArg(b, "*");
+            if (n <= 0) return bytes("");
+            if (!d.empty() && (uint64_t)n > limits.maxString / d.size()) error("bytes object too large");
+            budget((int64_t)(n * d.size() / 256) + 1);
+            std::string t; t.reserve(d.size() * n); for (int64_t i = 0; i < n; i++) t += d;
+            return bytes(t);
+        }
+    }
     if (a.isObj() && a.o->type == OT::Str) {
         auto& s = ((ObjStr*)a.o)->s;
         if (op == B_ADD) {
@@ -1409,6 +1457,11 @@ void VM::execute(size_t stopDepth) {
                                 if (!ix.empty()) r->v.assign(v.begin() + ix.front(), v.begin() + ix.back() + 1);
                             } else for (int64_t i : indices((int64_t)v.size())) r->v.push_back(v[i]);
                             push(Value::obj(r));
+                        } else if (o.isObj() && o.o->type == OT::Bytes) {
+                            auto& d = ((ObjBytes*)o.o)->data;
+                            std::string r;
+                            for (int64_t i : indices((int64_t)d.size())) r += d[i];
+                            push(bytes(r));
                         } else if (o.isObj() && o.o->type == OT::Str) {
                             auto& s = ((ObjStr*)o.o)->s;
                             std::vector<size_t> cs;

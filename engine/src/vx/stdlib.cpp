@@ -391,6 +391,13 @@ void VM::installStandard(const std::vector<std::string>& args) {
         writeAll(vm, strArg(vm, a[0], "fs.write_text"), strArg(vm, a[1], "fs.write_text"), false);
         return Value::nil();
     });
+    put(*this, f, "read_bytes", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "read_bytes", argc, 1, 1); return vm.bytes(readAll(vm, strArg(vm, a[0], "fs.read_bytes"))); });
+    put(*this, f, "write_bytes", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "write_bytes", argc, 2, 2);
+        if (!a[1].isObj() || a[1].o->type != OT::Bytes) vm.fail("TypeError", "fs.write_bytes: expected bytes");
+        writeAll(vm, strArg(vm, a[0], "fs.write_bytes"), ((ObjBytes*)a[1].o)->data, false);
+        return Value::nil();
+    });
     put(*this, f, "append_text", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "append_text", argc, 2, 2);
         writeAll(vm, strArg(vm, a[0], "fs.append_text"), strArg(vm, a[1], "fs.append_text"), true);
@@ -528,7 +535,7 @@ void VM::installStandard(const std::vector<std::string>& args) {
     put(*this, sk, "send", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "send", argc, 2, 2);
         sock_t s = checkSock(vm, a[0], "socket.send");
-        const std::string& d = strArg(vm, a[1], "socket.send");
+        const std::string& d = a[1].isObj() && a[1].o->type == OT::Bytes ? ((ObjBytes*)a[1].o)->data : strArg(vm, a[1], "socket.send");
         size_t off = 0;
         while (off < d.size()) {
             int n = (int)::send(s, d.data() + off, (int)std::min<size_t>(d.size() - off, 1 << 20), 0);
@@ -547,6 +554,17 @@ void VM::installStandard(const std::vector<std::string>& args) {
         if (n < 0) netError(vm, "recv failed");
         buf.resize((size_t)n);       // "" = connection closed
         return vm.strv(buf);
+    });
+    put(*this, sk, "recv_bytes", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        needArgs(vm, "recv_bytes", argc, 1, 2);
+        sock_t s = checkSock(vm, a[0], "socket.recv_bytes");
+        int64_t max = argc > 1 ? vm.intArg(a[1], "socket.recv_bytes") : 65536;
+        if (max <= 0 || max > (int64_t)(16 << 20)) vm.fail("ValueError", "socket.recv_bytes: size must be 1..16 MiB");
+        std::string buf((size_t)max, '\0');
+        int n = (int)::recv(s, buf.data(), (int)max, 0);
+        if (n < 0) netError(vm, "recv failed");
+        buf.resize((size_t)n);       // b"" = connection closed
+        return vm.bytes(buf);
     });
     put(*this, sk, "close", [](VM& vm, int argc, Value* a, const KwArgs*) {
         needArgs(vm, "close", argc, 1, 1);
