@@ -867,6 +867,9 @@ def step(game_minutes: float) -> None:
         # Laboratoria AI: postęp treningów na klastrach z tej godziny i sprzedaż dostępu do modeli.
         from . import ai_lab
         ai_lab.step(db, farms, hours, now_min, _time_label(now_min))     # ma własne rozliczenie (przychód, prąd, czynsz)
+        # Studia gier i animacji: praca zespołów, pensje, sprzedaż i merch.
+        from . import studios
+        studios.step(db, hours, now_min, _time_label(now_min))
         # Godzinowe podsumowania farm
         for acc, farm in farms.items():
             if acc not in player_hash and not farm["devices"]:

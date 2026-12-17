@@ -12,6 +12,7 @@ from . import market_bots
 from . import ai_lab
 from . import candles as candles_store
 from . import mining
+from . import studios
 from . import social
 from . import ws_hub
 from . import leader
@@ -690,6 +691,38 @@ def ai_view(x_api_key:str|None=Header(default=None)):
 def ai_action(op:str, body:dict, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
     return ai_lab.action(account["id"], op, body or {})
+
+@app.get("/studio")
+def studio_view(x_api_key:str|None=Header(default=None)):
+    """Studio gier i animacji gracza."""
+    account = account_from_key(x_api_key)
+    return studios.view(account["id"])
+
+@app.get("/studio/store/{kind}")
+def studio_store(kind:str, x_api_key:str|None=Header(default=None)):
+    """Sklep Glitch (gry) albo Zanimation (animacje): produkcje graczy i studiów NPC."""
+    account = account_from_key(x_api_key)
+    return studios.store(account["id"], kind)
+
+@app.post("/studio/store/{store_id}/{op}")
+def studio_store_action(store_id:int, op:str, body:dict, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    if op == "play":
+        return studios.play(account["id"], store_id)
+    if op == "buy":
+        return studios.buy(account["id"], store_id)
+    if op == "rate":
+        try:
+            stars = int((body or {}).get("stars"))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Ocena 1–5")
+        return studios.rate(account["id"], store_id, stars)
+    raise HTTPException(404, "Nieznana operacja")
+
+@app.post("/studio/{op}")
+def studio_action(op:str, body:dict, x_api_key:str|None=Header(default=None)):
+    account = account_from_key(x_api_key)
+    return studios.action(account["id"], op, body or {})
 
 @app.get("/leaderboard")
 def leaderboard(limit:int=20):

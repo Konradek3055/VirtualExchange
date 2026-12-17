@@ -133,6 +133,45 @@ class OfflineMarket(
     @Synchronized
     fun aiView(): JSONObject = aiLab.view(aiBank, aiNowMin())
 
+    /** Studio gier i animacji offline (logika 1:1 z serwerem, patrz Studios.kt). */
+    private val studio = OfflineStudio()
+    private val studioBank = object : StudioBank {
+        override fun cashCents(): Long =
+            (engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO).movePointRight(2).toLong()
+        override fun toHouseholds(cents: Long): Long {
+            val amount = BigDecimal.valueOf(min(cents, cashCents()).coerceAtLeast(0L), 2)
+            playerPays(amount, "households")
+            return amount.movePointRight(2).toLong()
+        }
+        override fun fromHouseholds(cents: Long): Long {
+            val amount = BigDecimal.valueOf(cents, 2).min(householdPool.max(BigDecimal.ZERO))
+            if (amount.signum() <= 0) return 0L
+            householdPool = householdPool.subtract(amount)
+            engine.grantAsset(playerId, LocalEngine.USD, amount)
+            return amount.movePointRight(2).toLong()
+        }
+    }
+
+    private fun studioNowMin(): Double {
+        if (mining.startedAt == 0L) mining.startedAt = simNow
+        return aiNowMin()
+    }
+
+    @Synchronized
+    fun studioView(): JSONObject = studio.view(studioNowMin())
+
+    @Synchronized
+    fun studioAction(op: String, body: JSONObject): JSONObject = studio.action(studioBank, op, body, studioNowMin())
+
+    @Synchronized
+    fun studioStore(kind: String): JSONObject = studio.store(kind, studioNowMin())
+
+    @Synchronized
+    fun studioStoreAction(id: Long, op: String): JSONObject = when (op) {
+        "play" -> studio.play(id, studioNowMin())
+        else -> throw pl.virtualexchange.data.ApiError("Kupowanie i oceny gier innych graczy działają w trybie online", 400)
+    }
+
     @Synchronized
     fun aiAction(op: String, body: JSONObject): JSONObject {
         if (mining.startedAt == 0L) mining.startedAt = simNow
@@ -266,6 +305,7 @@ class OfflineMarket(
             val added = ensureStarterAssets()
             ensureGiants()
             mining.load(restoredState.optJSONObject("mining"))
+            studio.load(restoredState.optJSONObject("studio"))
             restoredState.optJSONObject("botCost")?.let { o -> o.keys().forEach { k -> botCost[k] = o.optDouble(k, 0.0) } }
             restoredState.optJSONObject("botQty")?.let { o -> o.keys().forEach { k -> botQty[k] = o.optDouble(k, 0.0) } }
             aiLab.load(restoredState.optJSONObject("ai_lab"))?.let { legacy ->
@@ -329,6 +369,7 @@ class OfflineMarket(
             .put("fundamentals", JSONObject().also { f -> fundamentals.forEach { (k, v) -> f.put(k, v) } })
             .put("mining", mining.toJson())
             .put("ai_lab", aiLab.toJson())
+            .put("studio", studio.toJson() ?: JSONObject.NULL)
             .put("botCost", JSONObject().also { o -> botCost.forEach { (k, v) -> o.put(k, v) } })
             .put("botQty", JSONObject().also { o -> botQty.forEach { (k, v) -> o.put(k, v) } })
             .put("lastEconomyTick", lastEconomyTick)
@@ -1292,6 +1333,7 @@ class OfflineMarket(
         val stepMs = if (simulatedMs > 0L) simulatedMs else GAME_STEP_MS
         miningTick(stepMs)
         aiLab.step(aiBank, stepMs / HOUR_MS.toDouble(), aiNowMin(), gameTimeLabel(), playerEmployees())
+        if (studio.state != null) studio.step(studioBank, stepMs / HOUR_MS.toDouble(), studioNowMin())
         engine.prune()
     }
 
