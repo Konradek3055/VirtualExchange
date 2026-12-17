@@ -18,6 +18,7 @@
 #include "../../src/core/png.h"
 #include "../../src/app/visual.h"
 #include "TextEditor.h"
+#include "vx_lang.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -261,36 +262,23 @@ Editor::Editor(GLFWwindow* w, std::string p) : win(w), path(std::move(p)) {
     std::string r = renderer.init();
     if (!r.empty()) log("Shadery: " + r);
     code = std::make_unique<TextEditor>();
-    code->SetLanguage(TextEditor::LookupLanguage("Python"));
+    TextEditor::RegisterLanguage("VX", [] { return vxlang::definition(); }, {".vx"});
+    code->SetLanguage(TextEditor::LookupLanguage("VX"));
     code->SetTabSize(4);
     code->SetInsertSpacesOnTabs(true);
     code->SetShowLineNumbersEnabled(true);
     code->SetLineSpacing(1.15f);
+    code->SetShowMatchingBrackets(true);
+    code->SetCompletePairedGlyphs(true);
+    code->SetShowWhitespacesEnabled(false);
     static TextEditor::AutoCompleteConfig ac;
-    ac.triggerDelay = std::chrono::milliseconds(150);
-    ac.callback = [](TextEditor::AutoCompleteState& st) {
-        // podpowiedzi: słowa kluczowe, funkcje i pola silnika
-        static const char* words[] = {
-            "def", "class", "return", "if", "elif", "else", "for", "while", "in", "not", "and", "or", "import", "from", "global", "nonlocal",
-            "True", "False", "None", "break", "continue", "pass", "lambda", "try", "except", "finally", "raise", "self", "super",
-            "start", "update", "draw", "on_collision", "on_trigger_enter", "on_trigger_exit", "on_trigger_stay", "on_scene", "Behaviour", "Vec3",
-            "spawn", "spawn_prefab", "find", "with_tag", "entities", "clear_scene", "camera", "camera_follow", "sun", "ambient", "sky", "background",
-            "fog", "shadows", "exposure", "sun_disc", "bloom", "vignette", "ambient_occlusion", "emit", "gravity", "raycast", "joint", "unjoint",
-            "load_scene", "scene_name", "screen", "width", "height", "rect", "circle", "line", "tri", "poly", "text", "text_width", "sprite",
-            "image_size", "pixel_art", "use_pad", "pad", "taps", "touches", "key", "sfx", "tone", "music", "stop_music", "play_sound", "play_music",
-            "stop_sound", "sound_playing", "volume", "time", "after", "every", "tween", "cancel", "print", "len", "range", "min", "max", "abs",
-            "round", "int", "float", "str", "list", "dict", "math", "random", "uniform", "choice", "randint",
-            "entity", "destroy", "look_at", "forward", "right", "distance", "touching", "push", "add", "play", "stop_anim", "animations",
-            "anim_time", "anim_done", "bone", "bones", "size", "x", "y", "z", "rx", "ry", "rz", "sx", "sy", "sz", "vx", "vy", "vz", "color",
-            "visible", "body", "model", "texture", "normal_map", "uv_scale", "roughness", "metal", "emissive", "pattern", "light",
-            "intensity", "range", "spot_angle", "collider", "trigger", "mass", "bounce", "friction", "on_ground", "parent", "parent_bone",
-            "name", "tag", "dynamic", "static", "kinematic"};
-        for (const char* w : words) {
-            std::string s = w;
-            if (s.size() > st.searchTerm.size() && s.compare(0, st.searchTerm.size(), st.searchTerm) == 0) st.suggestions.push_back(s);
-        }
-    };
+    ac.triggerDelay = std::chrono::milliseconds(120);
     ac.triggerOnTyping = true;
+    ac.triggerCodePoints = ".";
+    ac.suggestionWidth = 64;
+    ac.noSuggestionsLabel = "Brak podpowiedzi";
+    ac.userData = code.get();
+    ac.callback = [](TextEditor::AutoCompleteState& st) { vxlang::complete(st, (TextEditor*)st.userData); };
     code->SetAutoCompleteConfig(&ac);
     rebuild();
     undoBase = proj.dump();

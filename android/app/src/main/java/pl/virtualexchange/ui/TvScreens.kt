@@ -1181,7 +1181,7 @@ fun TvMenuTab(store: Store, scope: CoroutineScope, onEconomy: () -> Unit = {}, o
         HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
         SettingsRow("Profil", "Twój portfel, ranking i samouczek") { onOpen("profile") }
         SettingsRow("Czat graczy", "Kanały: ogólny, handel, kopalnie") { onOpen("chat") }
-        SettingsRow("Silnik gier VX", "Pisz gry 2D/3D w języku VX (jak Python) i uruchamiaj od razu") { onOpen("vx") }
+        if (store.isAdmin) SettingsRow("Silnik gier VX (admin)", "Edytor i testy silnika – gracze go nie widzą") { onOpen("vx") }
         SettingsRow("Powiadomienia", if (store.unread > 0) "${store.unread} nowych" else "Ogłoszenia i zdarzenia") { onOpen("notifications") }
         SettingsRow("Co nowego", "Wersja $APP_VERSION i lista zmian") { onOpen("changelog") }
         SettingsRow("Obejrzyj wprowadzenie", "Animacja powitalna z muzyką") { onOpen("intro") }

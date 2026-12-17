@@ -87,17 +87,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Build
-        run: |
-          cmake -S engine -B build -DVXE_DESKTOP=ON
-          cmake --build build --config Release --target vxengine
+      - name: Build (ten sam skrypt co na komputerze użytkownika)
+        shell: cmd
+        run: call engine\build_pc.bat Release nostart
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item build/Release/vxengine.exe out/
-          Copy-Item -Recurse engine/assets/vx out/examples
-          Copy-Item docs/VXENGINE.md out/
+          Copy-Item -Recurse engine/out/VXEngine/* out/
           Set-Content out/CZYTAJ.txt "VX Engine (PC) - edytor, gra, testy i API w jednym programie.`r`nvxengine.exe [projekt.vxp]  - edytor (bez argumentu otwiera examples/demo_projekt.vxp)`r`nvxengine.exe --play projekt.vxp  - sama gra`r`nvxengine.exe --test projekt.vxp --frames 300 --shot test.png  - test bez okna`r`nvxengine.exe --api projekt.vxp  - polecenia JSON dla AI`r`nOpis: VXENGINE.md"
       - uses: actions/upload-artifact@v6
         with:

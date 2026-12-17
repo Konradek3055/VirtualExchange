@@ -136,3 +136,9 @@ prefaby: `prefabs`, `make_prefab{id, name}`, `delete_prefab`.
 Ten sam rdzeń C++ (`libvxengine.so`). Edytor projektu na telefonie: scena 3D (palec – obrót, dwa palce – zoom),
 obiekty, właściwości, dodawanie kształtów i modeli, bloki, kod VX, ustawienia świata, uruchomienie gry. Studio gier
 w aplikacji zapisuje w projekcie cały plik `.vxp`.
+
+## Budowanie na własnym komputerze
+
+Windows: w folderze `engine` uruchom `build_pc.bat` (potrzebne Visual Studio 2022 z C++ – CMake jest w nim; przy
+pierwszym razie internet). Gotowy program ląduje w `engine\out\VXEngine\vxengine.exe`. Linux: `engine/build_pc.sh`.
+Ten sam program jest też w artefakcie `VXEngine-Windows` z GitHub Actions.

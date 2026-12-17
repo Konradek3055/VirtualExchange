@@ -200,6 +200,9 @@ static int runEditor(const std::string& path) {
     // Czcionka systemowa z polskimi znakami (od ImGui 1.92 znaki ładowane w locie)
     for (const char* f : {"C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"})
         if (fs::exists(f)) { io.Fonts->AddFontFromFileTTF(f, 16.0f); break; }
+    // czcionka o stałej szerokości dla edytora kodu (druga w atlasie)
+    for (const char* f : {"C:\\Windows\\Fonts\\consola.ttf", "C:\\Windows\\Fonts\\cour.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"})
+        if (fs::exists(f)) { io.Fonts->AddFontFromFileTTF(f, 15.0f); break; }
     ImGui::StyleColorsDark();
     ImGui_ImplGlfw_InitForOpenGL(win, true);
     ImGui_ImplOpenGL3_Init("#version 330 core");

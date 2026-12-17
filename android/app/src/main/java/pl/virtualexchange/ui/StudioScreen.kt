@@ -63,8 +63,8 @@ private fun field(label: String, value: String, number: Boolean = false, onChang
 }
 
 /**
- * Studio gier – zwykła firma: zespół, projekty trwające tygodnie gry, a samą grę gracz buduje w edytorze
- * silnika VX. Gotową grę wydaje sam albo u wydawcy i sprzedaje do niej merch.
+ * Studio gier – zwykła firma: zespół, projekty trwające tygodnie gry, wydanie własne albo u wydawcy, merch.
+ * Edytor silnika VX widzi tylko admin (gry dla studiów docelowo robi AI na serwerze).
  */
 @Composable
 fun StudioScreen(store: Store) {
@@ -143,7 +143,7 @@ fun StudioScreen(store: Store) {
         if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 12.sp)
         when (tab) {
             0 -> OverviewTab(st, busy, ::act)
-            1 -> ProjectsTab(st, cat, busy, ::act) { p -> editing = p }
+            1 -> ProjectsTab(st, cat, busy, ::act, if (store.isAdmin) { p -> editing = p } else null)
             2 -> TeamTab(st, busy, ::act)
             else -> ReleasedTab(st, cat, busy, ::act) { r ->
                 val spec = r.getJSONObject("spec")
@@ -158,7 +158,7 @@ private fun FoundStudio(cat: JSONObject, busy: Boolean, onFound: (String) -> Uni
     var name by remember { mutableStateOf("") }
     TvCard {
         Text("Załóż studio gier", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Text("Zatrudniasz zespół, a grę budujesz sam w edytorze silnika VX. Gotową wydajesz samodzielnie albo u wydawcy " +
+        Text("Zatrudniasz zespół, który robi gry przez tygodnie gry. Gotową wydajesz samodzielnie albo u wydawcy " +
             "za zaliczkę. Zespół wpływa na dopracowanie, błędy i sprzedaż.",
             color = Tv.Muted, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
@@ -209,7 +209,7 @@ private fun Stat(label: String, value: String, color: Color) {
 }
 
 @Composable
-private fun ProjectsTab(st: JSONObject, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onCode: (JSONObject) -> Unit) {
+private fun ProjectsTab(st: JSONObject, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onCode: ((JSONObject) -> Unit)?) {
     val staff = st.optJSONArray("staff").objs()
     val projects = st.optJSONArray("projects").objs()
     projects.forEach { p -> ProjectCard(p, staff, cat, busy, act, onCode) }
@@ -226,7 +226,7 @@ private fun NewProject(cat: JSONObject, busy: Boolean, act: (String, JSONObject)
     val scopeC = rememberCoroutineScope()
     TvCard {
         Text("Nowy projekt", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Text("Gra powstaje w edytorze VX – gatunek mówi tylko, na jaki rynek celujesz.", color = Tv.Muted, fontSize = 11.sp)
+        Text("Grę robi twój zespół – gatunek mówi, na jaki rynek celujesz.", color = Tv.Muted, fontSize = 11.sp)
         Spacer(Modifier.height(6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             cat.optJSONArray(if (kind == "game") "game_genres" else "anim_genres").objs().forEach { g ->
@@ -255,7 +255,7 @@ private fun NewProject(cat: JSONObject, busy: Boolean, act: (String, JSONObject)
 }
 
 @Composable
-private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onCode: (JSONObject) -> Unit) {
+private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onCode: ((JSONObject) -> Unit)?) {
     var releasing by remember { mutableStateOf(false) }
     val pid = p.optLong("id")
     val kind = p.optString("kind")
@@ -271,8 +271,6 @@ private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject,
             Text("${fmtNum(p.optDouble("progress") * 100, 0)}%", color = Tv.Gold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
         Bar(p.optDouble("progress").toFloat(), Tv.Gold, Modifier.padding(vertical = 6.dp))
-        if (kind == "game" && p.optString("script").isBlank())
-            Text("Gry jeszcze nie ma – zbuduj ją w edytorze VX. Bez niej nie da się jej wydać.", color = Tv.Gold, fontSize = 11.sp)
         p.optJSONArray("areas").objs().forEach { a ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(AREA_LABELS[a.optString("id")] ?: a.optString("id"), color = Tv.Light, fontSize = 11.sp, modifier = Modifier.width(90.dp))
@@ -284,9 +282,8 @@ private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject,
         Text("Zespół: " + (staff.filter { it.optLong("id") in team }.joinToString { it.optString("name") + " (" + it.optString("role_label") + ")" }
             .ifBlank { "nikt – przydziel ludzi w zakładce Zespół" }), color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            val hasGame = kind != "game" || p.optString("script").isNotBlank()
-            if (p.optDouble("progress") >= 0.6 && hasGame) StudioButton(if (releasing) "Anuluj" else "Wydaj…", Tv.Up, filled = !releasing) { releasing = !releasing }
-            if (kind == "game") StudioButton(if (p.optString("script").isBlank()) "Zrób grę w edytorze" else "Edytor gry ✓", Tv.Blue, filled = p.optString("script").isBlank()) { onCode(p) }
+            if (p.optDouble("progress") >= 0.6) StudioButton(if (releasing) "Anuluj" else "Wydaj…", Tv.Up, filled = !releasing) { releasing = !releasing }
+            if (kind == "game" && onCode != null) StudioButton(if (p.optString("script").isBlank()) "Edytor (admin)" else "Edytor (admin) ✓", Tv.Blue, filled = false) { onCode(p) }
             StudioButton("Porzuć", Tv.Down, filled = false, enabled = !busy) { act("cancel_project", JSONObject().put("id", pid)) }
         }
         if (releasing) ReleaseForm(p, cat, busy) { body -> act("release", body.put("id", pid)); releasing = false }
@@ -363,7 +360,7 @@ private fun TeamTab(st: JSONObject, busy: Boolean, act: (String, JSONObject) -> 
 private fun ReleasedTab(st: JSONObject, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onPlay: (JSONObject) -> Unit) {
     val released = st.optJSONArray("released").objs()
     val merch = st.optJSONArray("merch").objs()
-    if (released.isEmpty()) EmptyState("Nic jeszcze nie wydano", "Zrób grę w edytorze, skończ projekt i wydaj go samodzielnie albo u wydawcy.")
+    if (released.isEmpty()) EmptyState("Nic jeszcze nie wydano", "Skończ projekt i wydaj go samodzielnie albo u wydawcy.")
     released.forEach { r ->
         var merchOpen by remember(r.optLong("id")) { mutableStateOf(false) }
         TvCard {

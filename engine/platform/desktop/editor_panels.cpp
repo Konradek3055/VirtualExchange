@@ -982,7 +982,11 @@ void Editor::scriptPanel() {
     ImGui::TextDisabled("Ctrl+Spacja – podpowiedzi, Ctrl+F – szukaj");
     // edytor
     size_t before = code->GetUndoIndex();
+    ImGuiIO& cio = ImGui::GetIO();
+    ImFont* mono = cio.Fonts->Fonts.Size > 1 ? cio.Fonts->Fonts[1] : nullptr;
+    if (mono) ImGui::PushFont(mono, 15.0f);
     code->Render("kod");
+    if (mono) ImGui::PopFont();
     if (code->GetUndoIndex() != before) {
         std::string t = code->GetText();
         scr.set(codeFile, t);
