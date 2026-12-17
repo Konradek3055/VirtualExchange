@@ -94,6 +94,8 @@ public:
     void setEditorCamera(V3 pos, V3 target, float fovDeg) { camPos = pos; camTarget = target; fov = fovDeg; scene3D = true; follow = nullptr; }
     void setSelected(int id) { selectedId = id; }
     bool isEditMode() const { return editMode; }
+    /** Ekran dotykowy: wirtualny pad z use_pad() jest rysowany i obsługiwany (PC: klawiatura/pad sprzętowy). */
+    void setTouchUi(bool on) { touchUi = on; }
     /** Jedna klatka: dt w sekundach, rozmiar ekranu w pikselach. */
     void frame(float dt, int width, int height, const Input& in);
     const FrameData& frameData() const { return fd; }
@@ -117,6 +119,7 @@ private:
     vx::ObjClass* entityClass = nullptr;
     bool started = false;
     bool editMode = false;
+    bool touchUi = true;
     int selectedId = 0;
     void applyEnvironment(const Json& env);
     vx::Value callNative(const char* name, std::vector<vx::Value> args, std::vector<std::pair<std::string, vx::Value>> kw = {});

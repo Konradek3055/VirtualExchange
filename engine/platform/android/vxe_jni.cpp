@@ -28,7 +28,12 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL Java_pl_virtualexchange_vxengine_VxNative_create(JNIEnv* env, jclass, jstring script) {
     auto* h = new Host();
-    h->loadError = h->engine.load(str(env, script));
+    std::string src = str(env, script);
+    // Projekt (.vxp, JSON) albo sam skrypt VX
+    if (!src.empty() && src[0] == '{') {
+        try { h->loadError = h->engine.loadProject(vxe::Json::parse(src), false); }
+        catch (std::exception& e) { h->loadError = e.what(); }
+    } else h->loadError = h->engine.load(src);
     return (jlong)h;
 }
 

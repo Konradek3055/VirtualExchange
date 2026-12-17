@@ -1,4 +1,4 @@
-// Minimalny loader OpenGL 3.3 dla PC (wskaźniki z glfwGetProcAddress). Wygenerowany – patrz tools.
+// Minimalny loader OpenGL 3.3 dla PC (wskaźniki z glfwGetProcAddress). Wygenerowany: tools/gen_glload.py
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +29,7 @@ typedef unsigned int GLuint; typedef float GLfloat; typedef char GLchar; typedef
 #define GL_TEXTURE_2D 0x0DE1
 #define GL_RED 0x1903
 #define GL_RGBA 0x1908
+#define GL_RGBA8 0x8058
 #define GL_DEPTH_COMPONENT 0x1902
 #define GL_LINEAR 0x2601
 #define GL_TEXTURE_MAG_FILTER 0x2800
@@ -53,7 +54,9 @@ typedef unsigned int GLuint; typedef float GLfloat; typedef char GLchar; typedef
 #define GL_TEXTURE_COMPARE_FUNC 0x884D
 #define GL_COMPARE_REF_TO_TEXTURE 0x884E
 #define GL_FRAMEBUFFER 0x8D40
+#define GL_RENDERBUFFER 0x8D41
 #define GL_DEPTH_ATTACHMENT 0x8D00
+#define GL_COLOR_ATTACHMENT0 0x8CE0
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_FRAMEBUFFER_BINDING 0x8CA6
 #define GL_MULTISAMPLE 0x809D
@@ -97,6 +100,9 @@ extern PFN_glGetUniformLocation vxgl_glGetUniformLocation;
 typedef void (VXGL_API *PFN_glGenTextures)(GLsizei,GLuint*);
 extern PFN_glGenTextures vxgl_glGenTextures;
 #define glGenTextures vxgl_glGenTextures
+typedef void (VXGL_API *PFN_glDeleteTextures)(GLsizei,const GLuint*);
+extern PFN_glDeleteTextures vxgl_glDeleteTextures;
+#define glDeleteTextures vxgl_glDeleteTextures
 typedef void (VXGL_API *PFN_glBindTexture)(GLenum,GLuint);
 extern PFN_glBindTexture vxgl_glBindTexture;
 #define glBindTexture vxgl_glBindTexture
@@ -130,12 +136,27 @@ extern PFN_glVertexAttribPointer vxgl_glVertexAttribPointer;
 typedef void (VXGL_API *PFN_glGenFramebuffers)(GLsizei,GLuint*);
 extern PFN_glGenFramebuffers vxgl_glGenFramebuffers;
 #define glGenFramebuffers vxgl_glGenFramebuffers
+typedef void (VXGL_API *PFN_glDeleteFramebuffers)(GLsizei,const GLuint*);
+extern PFN_glDeleteFramebuffers vxgl_glDeleteFramebuffers;
+#define glDeleteFramebuffers vxgl_glDeleteFramebuffers
 typedef void (VXGL_API *PFN_glBindFramebuffer)(GLenum,GLuint);
 extern PFN_glBindFramebuffer vxgl_glBindFramebuffer;
 #define glBindFramebuffer vxgl_glBindFramebuffer
 typedef void (VXGL_API *PFN_glFramebufferTexture2D)(GLenum,GLenum,GLenum,GLuint,GLint);
 extern PFN_glFramebufferTexture2D vxgl_glFramebufferTexture2D;
 #define glFramebufferTexture2D vxgl_glFramebufferTexture2D
+typedef void (VXGL_API *PFN_glGenRenderbuffers)(GLsizei,GLuint*);
+extern PFN_glGenRenderbuffers vxgl_glGenRenderbuffers;
+#define glGenRenderbuffers vxgl_glGenRenderbuffers
+typedef void (VXGL_API *PFN_glBindRenderbuffer)(GLenum,GLuint);
+extern PFN_glBindRenderbuffer vxgl_glBindRenderbuffer;
+#define glBindRenderbuffer vxgl_glBindRenderbuffer
+typedef void (VXGL_API *PFN_glRenderbufferStorage)(GLenum,GLenum,GLsizei,GLsizei);
+extern PFN_glRenderbufferStorage vxgl_glRenderbufferStorage;
+#define glRenderbufferStorage vxgl_glRenderbufferStorage
+typedef void (VXGL_API *PFN_glFramebufferRenderbuffer)(GLenum,GLenum,GLenum,GLuint);
+extern PFN_glFramebufferRenderbuffer vxgl_glFramebufferRenderbuffer;
+#define glFramebufferRenderbuffer vxgl_glFramebufferRenderbuffer
 typedef void (VXGL_API *PFN_glDrawBuffers)(GLsizei,const GLenum*);
 extern PFN_glDrawBuffers vxgl_glDrawBuffers;
 #define glDrawBuffers vxgl_glDrawBuffers

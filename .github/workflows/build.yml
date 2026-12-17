@@ -63,11 +63,11 @@ jobs:
           ./vx_tests
       - name: Render examples headless
         run: |
-          g++ -std=c++17 -O2 -DVXE_GLES -Wno-unused-parameter engine/src/vx/*.cpp engine/src/engine/*.cpp engine/src/render/renderer.cpp engine/tools/headless.cpp -lEGL -lGLESv2 -o vx_headless
+          g++ -std=c++17 -O2 -DVXE_GLES -Wno-unused-parameter engine/src/vx/*.cpp engine/src/core/json.cpp engine/src/engine/*.cpp engine/src/render/renderer.cpp engine/tools/headless.cpp -lEGL -lGLESv2 -o vx_headless
           pip install -q pillow
           mkdir -p engine-shots
-          for f in engine/assets/vx/*.vx; do
-            n=$(basename "$f" .vx)
+          for f in engine/assets/vx/*.vx engine/assets/vx/*.vxp; do
+            n=$(basename "$f"); n=${n%.*}
             EGL_PLATFORM=surfaceless ./vx_headless "$f" "engine-shots/$n" 240 720 1280 120
           done
           python3 -c "
@@ -97,7 +97,8 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item build/Release/vxengine.exe out/
           Copy-Item -Recurse engine/assets/vx out/examples
-          Set-Content out/CZYTAJ.txt "VX Engine (PC)`r`nUruchom vxengine.exe (przyklady z folderu examples) albo przeciagnij plik .vx na vxengine.exe.`r`nCtrl+1..9 - zmiana przykladu, F5 - przeladuj, F11 - pelny ekran, F12 - zrzut, Esc - wyjscie.`r`nPlik .vx przeladowuje sie sam po zapisaniu w edytorze."
+          Copy-Item docs/VXENGINE.md out/
+          Set-Content out/CZYTAJ.txt "VX Engine (PC) - edytor, gra, testy i API w jednym programie.`r`nvxengine.exe [projekt.vxp]  - edytor (bez argumentu otwiera examples/demo_projekt.vxp)`r`nvxengine.exe --play projekt.vxp  - sama gra`r`nvxengine.exe --test projekt.vxp --frames 300 --shot test.png  - test bez okna`r`nvxengine.exe --api projekt.vxp  - polecenia JSON dla AI`r`nOpis: VXENGINE.md"
       - uses: actions/upload-artifact@v6
         with:
           name: VXEngine-Windows

@@ -1,0 +1,215 @@
+#include "project.h"
+
+#include <fstream>
+#include <sstream>
+
+#include "../core/png.h"
+
+namespace vxe {
+
+namespace project {
+
+Json create(const std::string& name) {
+    Json p = Json::parse(R"({"format":"vx-project","version":1,"name":"","settings":{"start_scene":"main","screen_width":360},
+      "scenes":{"main":{"environment":{"sky_top":"#4a90d9","sky_bottom":"#cfe6f5","sun":[-0.5,-1,-0.35],"sun_color":"#fff4e0","sun_power":1,
+      "ambient":"#8fa6c4","fog":["#cfe6f5",40,150],"shadows":true,"shadow_size":25,"camera":{"pos":[0,6,12],"target":[0,0,0],"fov":60}},
+      "entities":[{"id":1,"name":"Podłoga","shape":"plane","pos":[0,0,0],"rot":[0,0,0],"scale":[30,1,30],"color":"#7fa86a","pattern":"noise",
+      "pattern_color":"#2e4d2266","pattern_scale":0.5,"body":"static"}]}},
+      "scripts":{"main.vx":"def start():\n    pass\n\ndef update(dt):\n    pass\n\ndef draw():\n    pass\n"},"assets":{}})");
+    p.set("name", name);
+    return p;
+}
+
+Json& scene(Json& proj, const std::string& name) {
+    std::string sn = name.empty() ? proj["settings"]["start_scene"].str("main") : name;
+    return proj.ref("scenes").ref(sn);
+}
+
+Json* entity(Json& proj, int id, const std::string& sceneName) {
+    for (auto& e : scene(proj, sceneName).ref("entities").items()) if ((int)e["id"].num() == id) return &e;
+    return nullptr;
+}
+
+int nextId(const Json& proj) {
+    int m = 0;
+    for (auto& [sn, sc] : proj["scenes"].fields()) for (auto& e : sc["entities"].items()) m = std::max(m, (int)e["id"].num());
+    return m + 1;
+}
+
+Json newEntity(Json& proj, const std::string& shape) {
+    Json e = Json::object();
+    int id = nextId(proj);
+    e.set("id", id);
+    std::string nm = shape;
+    if (!nm.empty()) nm[0] = (char)std::toupper((unsigned char)nm[0]);
+    e.set("name", nm + " " + std::to_string(id));
+    e.set("shape", shape);
+    Json pos = Json::array(); pos.push(0.0); pos.push(shape == "plane" ? 0.0 : 1.0); pos.push(0.0);
+    e.set("pos", pos);
+    Json rot = Json::array(); rot.push(0.0); rot.push(0.0); rot.push(0.0);
+    e.set("rot", rot);
+    Json sc = Json::array();
+    double s = shape == "plane" ? 10 : 1;
+    sc.push(s); sc.push(1.0); sc.push(s);
+    e.set("scale", sc);
+    e.set("color", "#e0e0e0");
+    e.set("body", shape == "plane" ? "static" : "none");
+    return e;
+}
+
+bool load(const std::string& path, Json& out, std::string& err) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { err = "Nie można otworzyć " + path; return false; }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    std::string src = ss.str();
+    try {
+        if (path.size() > 3 && path.substr(path.size() - 3) == ".vx") {
+            // sam skrypt → projekt z jednym plikiem main.vx i pustą sceną
+            out = create("Skrypt");
+            scene(out).ref("entities") = Json::array();
+            out.ref("scripts").set("main.vx", src);
+            return true;
+        }
+        out = Json::parse(src);
+        if (out["format"].str() != "vx-project") { err = "To nie jest projekt VX"; return false; }
+        return true;
+    } catch (std::exception& e) {
+        err = e.what();
+        return false;
+    }
+}
+
+bool save(const std::string& path, const Json& proj, std::string& err) {
+    std::ofstream f(path, std::ios::binary);
+    if (!f) { err = "Nie można zapisać " + path; return false; }
+    f << proj.dump(2) << "\n";
+    return true;
+}
+
+Json check(const Json& proj) {
+    Json out = Json::object();
+    for (auto& [name, code] : proj["scripts"].fields()) out.set(name, vx::VM::check(code.str()));
+    return out;
+}
+
+}  // namespace project
+
+static Json ok() { Json r = Json::object(); r.set("ok", true); return r; }
+static Json fail(const std::string& e) { Json r = Json::object(); r.set("ok", false); r.set("error", e); return r; }
+
+Json Api::handle(const Json& c) {
+    std::string cmd = c["cmd"].str();
+    try {
+        if (cmd == "help") {
+            Json r = ok();
+            r.set("commands", "new{name} open{path} save{path?} get_project set_project{project} list add{entity} set{id,entity} remove{id} "
+                              "env{environment} set_script{file,code} get_script{file} delete_script{file} check run{frames,keys,screenshot,width,height} "
+                              "screenshot{path,edit,width,height}");
+            return r;
+        }
+        if (cmd == "new") { proj = project::create(c["name"].str("Nowy projekt")); path.clear(); return ok(); }
+        if (cmd == "open") {
+            std::string err;
+            if (!project::load(c["path"].str(), proj, err)) return fail(err);
+            path = c["path"].str();
+            return ok();
+        }
+        if (cmd == "save") {
+            std::string p = c["path"].str(path);
+            if (p.empty()) return fail("Podaj path");
+            std::string err;
+            if (!project::save(p, proj, err)) return fail(err);
+            path = p;
+            return ok();
+        }
+        if (cmd == "get_project") { Json r = ok(); r.set("project", proj); return r; }
+        if (cmd == "set_project") {
+            if (c["project"]["format"].str() != "vx-project") return fail("project: brak format=vx-project");
+            proj = c["project"];
+            return ok();
+        }
+        if (cmd == "list") {
+            Json r = ok(), list = Json::array();
+            for (auto& e : project::scene(proj)["entities"].items()) {
+                Json x = Json::object();
+                x.set("id", e["id"]); x.set("name", e["name"]); x.set("shape", e["shape"]); x.set("pos", e["pos"]); x.set("script", e["script"]);
+                list.push(x);
+            }
+            r.set("entities", list);
+            return r;
+        }
+        if (cmd == "add") {
+            Json e = project::newEntity(proj, c["entity"]["shape"].str("cube"));
+            for (auto& [k, v] : c["entity"].fields()) if (k != "id") e.set(k, v);
+            int id = (int)e["id"].num();
+            project::scene(proj).ref("entities").push(e);
+            Json r = ok(); r.set("id", id); return r;
+        }
+        if (cmd == "set") {
+            Json* e = project::entity(proj, (int)c["id"].num());
+            if (!e) return fail("Nie ma obiektu o id " + std::to_string((int)c["id"].num()));
+            for (auto& [k, v] : c["entity"].fields()) if (k != "id") e->set(k, v);
+            return ok();
+        }
+        if (cmd == "remove") {
+            auto& list = project::scene(proj).ref("entities").items();
+            int id = (int)c["id"].num();
+            for (size_t i = 0; i < list.size(); i++) if ((int)list[i]["id"].num() == id) { list.erase(list.begin() + i); return ok(); }
+            return fail("Nie ma takiego obiektu");
+        }
+        if (cmd == "env") {
+            Json& env = project::scene(proj).ref("environment");
+            for (auto& [k, v] : c["environment"].fields()) env.set(k, v);
+            return ok();
+        }
+        if (cmd == "set_script") {
+            std::string f = c["file"].str();
+            if (f.empty()) return fail("Podaj file (np. main.vx)");
+            proj.ref("scripts").set(f, c["code"].str());
+            Json r = ok();
+            std::string err = vx::VM::check(c["code"].str());
+            if (!err.empty()) r.set("syntax_error", err);
+            return r;
+        }
+        if (cmd == "get_script") { Json r = ok(); r.set("code", proj["scripts"][c["file"].str()]); return r; }
+        if (cmd == "delete_script") { proj.ref("scripts").remove(c["file"].str()); return ok(); }
+        if (cmd == "check") { Json r = ok(); r.set("scripts", project::check(proj)); return r; }
+        if (cmd == "run" || cmd == "screenshot") {
+            int w = (int)c["width"].num(720), h = (int)c["height"].num(1280);
+            int frames = (int)c["frames"].num(cmd == "run" ? 120 : 1);
+            bool edit = c["edit"].boolean(false);
+            Engine eng;
+            eng.setTouchUi(c["touch_ui"].boolean(false));
+            std::string err = eng.loadProject(proj, edit);
+            std::vector<uint8_t> px;
+            for (int i = 0; i < frames && err.empty(); i++) {
+                Input in;
+                // wejście sterujące: {"keys": ["right","space"]} na cały test albo {"timeline":[{"from":0,"to":30,"keys":[...]}]}
+                for (auto& k : c["keys"].items()) in.keysDown.push_back(k.str());
+                for (auto& t : c["timeline"].items())
+                    if (i >= t["from"].num() && i < t["to"].num(1e9)) for (auto& k : t["keys"].items()) in.keysDown.push_back(k.str());
+                eng.frame(1.0f / 60, w, h, in);
+                if (!eng.error().empty()) err = eng.error();
+            }
+            Json r = Json::object();
+            r.set("ok", err.empty());
+            if (!err.empty()) r.set("error", err);
+            Json log = Json::array();
+            for (auto& l : eng.log()) log.push(l);
+            r.set("log", log);
+            r.set("entities", (double)eng.entityCount());
+            std::string shot = c["screenshot"].str(c["path"].str());
+            if (!shot.empty() && render) {
+                px = render(eng, w, h);
+                if (!px.empty() && writePng(shot, w, h, px.data(), true)) r.set("screenshot", shot);
+            }
+            return r;
+        }
+        return fail("Nieznane polecenie '" + cmd + "' (spróbuj {\"cmd\":\"help\"})");
+    } catch (std::exception& e) {
+        return fail(e.what());
+    }
+}
+
+}  // namespace vxe

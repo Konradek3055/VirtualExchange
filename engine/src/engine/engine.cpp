@@ -1009,7 +1009,7 @@ void Engine::updatePad() {
     pad.a = pad.a || input.a;
     pad.b = pad.b || input.b;
     float sx = input.stickX, sy = input.stickY;
-    if (padOn) {
+    if (padOn && touchUi) {
         // lewa połowa dołu ekranu = drążek, prawa = przyciski
         float cx = W * 0.2f, cy = H - W * 0.22f, rad = W * 0.13f;
         float bx = W * 0.84f, by = H - W * 0.2f, br = W * 0.085f;
@@ -1026,7 +1026,7 @@ void Engine::updatePad() {
 }
 
 void Engine::drawPad() {
-    if (!padOn) return;
+    if (!padOn || !touchUi) return;
     float W = fd.virtW, H = fd.virtH;
     float cx = W * 0.2f, cy = H - W * 0.22f, rad = W * 0.13f;
     circle(cx, cy, rad, 0x30ffffff, 40);
@@ -1116,8 +1116,9 @@ void Engine::frame(float step, int width, int height, const Input& in) {
     input = in;
     fd.width = std::max(1, width);
     fd.height = std::max(1, height);
-    fd.virtW = virtW;
-    fd.virtH = virtW * fd.height / fd.width;
+    // Jednostki 2D: krótszy bok ekranu = screen() (domyślnie 360) – tekst i HUD mają ten sam rozmiar w pionie i poziomie
+    if (fd.width >= fd.height) { fd.virtH = virtW; fd.virtW = virtW * fd.width / fd.height; }
+    else { fd.virtW = virtW; fd.virtH = virtW * fd.height / fd.width; }
     fd.tris2d.clear();
     VM& vm = *vmp;
     vm.setGlobal("__time", Value::num(time));
