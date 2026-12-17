@@ -1,4 +1,4 @@
-"""Studia gier i animacji na serwerze: baza, przelewy, sklepy Glitch i Zanimation, oceny graczy.
+"""Studia gier i animacji na serwerze: baza, przelewy, lista wydanych gier, oceny graczy.
 
 Logika godziny jest w studio_core.py (wspólna z telefonem). Tu: zapis stanu, pensje do gospodarstw,
 przychody od gospodarstw, zakupy gier między graczami (cena idzie do autora, 30% prowizji do gospodarstw),
@@ -361,7 +361,7 @@ def action(account_id: int, op: str, body: dict) -> dict:
     return out
 
 
-# ------------------------------------------------------------------ sklepy Glitch i Zanimation
+# ------------------------------------------------------------------ lista wydanych produkcji
 
 def _row(r, me: int, owned: dict) -> dict:
     stars = owned.get(r["id"])

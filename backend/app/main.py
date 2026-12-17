@@ -700,7 +700,7 @@ def studio_view(x_api_key:str|None=Header(default=None)):
 
 @app.get("/studio/store/{kind}")
 def studio_store(kind:str, x_api_key:str|None=Header(default=None)):
-    """Sklep Glitch (gry) albo Zanimation (animacje): produkcje graczy i studiów NPC."""
+    """Lista wydanych produkcji graczy i studiów NPC (z serwera; aplikacja jej już nie pokazuje)."""
     account = account_from_key(x_api_key)
     return studios.store(account["id"], kind)
 

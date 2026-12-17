@@ -48,14 +48,14 @@ LEVELS = [
 ]
 FOUND_COST = 2_000_000                 # 20 000 USD
 CANDIDATES = 6
-PLATFORM_FEE = 30                      # Glitch / Zanimation biorą 30%
-AD_CENTS_PER_VIEW = 2                  # reklamy w Zanimation: 0,02 USD za wyświetlenie
+PLATFORM_FEE = 30                      # dystrybucja przy wydaniu własnym bierze 30%
+AD_CENTS_PER_VIEW = 2                  # reklamy przy animacjach: 0,02 USD za wyświetlenie
 MAX_PRICE = 7000                       # 70 USD
 MAX_SCRIPT = 65536                     # kod gry VX: do 64 KB
 
 PLATFORMS = {
-    "game": {"id": "glitch", "name": "Glitch"},
-    "anim": {"id": "zanimation", "name": "Zanimation"},
+    "game": {"id": "glitch", "name": "Wydanie własne"},
+    "anim": {"id": "zanimation", "name": "Wydanie własne"},
 }
 # Wydawcy NPC: (id, nazwa, rodzaj, udział wydawcy w %, zasięg reklamy).
 PUBLISHERS = [

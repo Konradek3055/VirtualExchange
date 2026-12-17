@@ -50,7 +50,7 @@ object StudioCore {
     const val PLATFORM_FEE = 30
     const val AD_CENTS_PER_VIEW = 2
     const val MAX_PRICE = 7000
-    val PLATFORMS = mapOf("game" to ("glitch" to "Glitch"), "anim" to ("zanimation" to "Zanimation"))
+    val PLATFORMS = mapOf("game" to ("glitch" to "Wydanie własne"), "anim" to ("zanimation" to "Wydanie własne"))
 
     data class Publisher(val id: String, val name: String, val kind: String, val cut: Int, val reach: Double)
 
@@ -454,8 +454,8 @@ class OfflineStudio {
             .put("merch", JSONArray(StudioCore.MERCH.map {
                 JSONObject().put("id", it.id).put("name", it.name).put("cost", it.cost).put("price", it.price)
             }))
-            .put("platforms", JSONObject().put("game", JSONObject().put("id", "glitch").put("name", "Glitch"))
-                .put("anim", JSONObject().put("id", "zanimation").put("name", "Zanimation")))
+            .put("platforms", JSONObject().put("game", JSONObject().put("id", "glitch").put("name", "Wydanie własne"))
+                .put("anim", JSONObject().put("id", "zanimation").put("name", "Wydanie własne")))
             .put("ai_texts", false)
     }
 

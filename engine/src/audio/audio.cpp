@@ -1,5 +1,9 @@
 // Mikser dźwięku VX. Pliki dekoduje miniaudio (WAV, MP3, FLAC) i stb_vorbis (OGG) – strumieniowo, bez
 // rozpakowywania całych utworów do pamięci. Syntezator 8-bit to wierny port games/Synth.kt + Music (Rhythm.kt).
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include "audio.h"
 
 #include <algorithm>

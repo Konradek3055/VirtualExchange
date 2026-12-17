@@ -117,8 +117,8 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope, onStudio: () -> Unit = {})
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             TvCard(Modifier.clickable { onStudio() }) {
-                Text("🎮 Studio gier i animacji", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("Zespół, gry i filmy, które da się zagrać i obejrzeć. Wydawaj na Glitch i Zanimation, sprzedawaj merch.",
+                Text("🎮 Studio gier", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Firma robiąca gry: zatrudniasz zespół, grę budujesz sam w edytorze VX, potem ją wydajesz i sprzedajesz merch.",
                     color = Tv.Muted, fontSize = 12.sp)
             }
         }

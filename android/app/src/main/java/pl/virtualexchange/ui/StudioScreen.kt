@@ -63,9 +63,8 @@ private fun field(label: String, value: String, number: Boolean = false, onChang
 }
 
 /**
- * Studio gier i animacji: zespół, projekty trwające tygodnie gry, wydania na Glitch (gry) i Zanimation
- * (animacje) albo u wydawców, merch i sklepy z produkcjami innych graczy. Gry i filmy da się uruchomić –
- * buduje je silnik aplikacji z projektu (pakiet games/), bez żadnego kodu z zewnątrz.
+ * Studio gier – zwykła firma: zespół, projekty trwające tygodnie gry, a samą grę gracz buduje w edytorze
+ * silnika VX. Gotową grę wydaje sam albo u wydawcy i sprzedaje do niej merch.
  */
 @Composable
 fun StudioScreen(store: Store) {
@@ -90,16 +89,6 @@ fun StudioScreen(store: Store) {
             } catch (e: Exception) {
                 message = e.message ?: "Operacja nie powiodła się"
             } finally { busy = false }
-        }
-    }
-
-    fun open(path: String) {
-        scope.launch {
-            try {
-                val o = Api.post(path, JSONObject())
-                val spec = o.getJSONObject("spec")
-                playing = Playing(o.optString("title"), o.optString("studio"), GameSpec.parse(spec, o.optString("title")), spec.optString("script"))
-            } catch (e: Exception) { message = e.message ?: "Nie udało się uruchomić" }
         }
     }
 
@@ -140,23 +129,20 @@ fun StudioScreen(store: Store) {
         if (st == null) {
             FoundStudio(cat, busy) { name -> act("found", JSONObject().put("name", name)) }
             if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 12.sp)
-            StoreTab(cat, "game", ::open)
             return@Column
         }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            PillTabs(listOf("Studio", "Projekty", "Zespół", "Wydane", "Glitch", "Zanimation"), tab, { tab = it })
+            PillTabs(listOf("Firma", "Projekty", "Zespół", "Wydane"), tab, { tab = it })
         }
         if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 12.sp)
         when (tab) {
             0 -> OverviewTab(st, busy, ::act)
             1 -> ProjectsTab(st, cat, busy, ::act) { p -> editing = p.optLong("id") to p.optString("script") }
             2 -> TeamTab(st, busy, ::act)
-            3 -> ReleasedTab(st, cat, busy, ::act) { r ->
+            else -> ReleasedTab(st, cat, busy, ::act) { r ->
                 val spec = r.getJSONObject("spec")
                 playing = Playing(r.optString("title"), st.optString("name"), GameSpec.parse(spec, r.optString("title")), spec.optString("script"))
             }
-            4 -> StoreTab(cat, "game", ::open)
-            else -> StoreTab(cat, "anim", ::open)
         }
     }
 }
@@ -165,9 +151,9 @@ fun StudioScreen(store: Store) {
 private fun FoundStudio(cat: JSONObject, busy: Boolean, onFound: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     TvCard {
-        Text("Załóż studio gier i animacji", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Text("Zatrudniasz zespół, robisz gry i filmy przez tygodnie gry i wydajesz je na Glitch albo Zanimation – " +
-            "albo u wydawcy za zaliczkę. Każdą produkcję da się naprawdę zagrać lub obejrzeć; jakość zależy od ludzi.",
+        Text("Załóż studio gier", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text("Zatrudniasz zespół, a grę budujesz sam w edytorze silnika VX. Gotową wydajesz samodzielnie albo u wydawcy " +
+            "za zaliczkę. Zespół wpływa na dopracowanie, błędy i sprzedaż.",
             color = Tv.Muted, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         field("Nazwa studia", name) { name = it }
@@ -234,10 +220,7 @@ private fun NewProject(cat: JSONObject, busy: Boolean, act: (String, JSONObject)
     val scopeC = rememberCoroutineScope()
     TvCard {
         Text("Nowy projekt", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Pill("Gra", kind == "game") { kind = "game"; genre = "platformer" }
-            Pill("Animacja", kind == "anim") { kind = "anim"; genre = "comedy" }
-        }
+        Text("Gra powstaje w edytorze VX – gatunek mówi tylko, na jaki rynek celujesz.", color = Tv.Muted, fontSize = 11.sp)
         Spacer(Modifier.height(6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             cat.optJSONArray(if (kind == "game") "game_genres" else "anim_genres").objs().forEach { g ->
@@ -282,6 +265,8 @@ private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject,
             Text("${fmtNum(p.optDouble("progress") * 100, 0)}%", color = Tv.Gold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
         Bar(p.optDouble("progress").toFloat(), Tv.Gold, Modifier.padding(vertical = 6.dp))
+        if (kind == "game" && p.optString("script").isBlank())
+            Text("Gry jeszcze nie ma – zbuduj ją w edytorze VX. Bez niej nie da się jej wydać.", color = Tv.Gold, fontSize = 11.sp)
         p.optJSONArray("areas").objs().forEach { a ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(AREA_LABELS[a.optString("id")] ?: a.optString("id"), color = Tv.Light, fontSize = 11.sp, modifier = Modifier.width(90.dp))
@@ -293,8 +278,9 @@ private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject,
         Text("Zespół: " + (staff.filter { it.optLong("id") in team }.joinToString { it.optString("name") + " (" + it.optString("role_label") + ")" }
             .ifBlank { "nikt – przydziel ludzi w zakładce Zespół" }), color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            if (p.optDouble("progress") >= 0.6) StudioButton(if (releasing) "Anuluj" else "Wydaj…", Tv.Up, filled = !releasing) { releasing = !releasing }
-            if (kind == "game") StudioButton(if (p.optString("script").isBlank()) "Kod gry (VX)" else "Kod gry ✓", Tv.Blue, filled = false) { onCode(p) }
+            val hasGame = kind != "game" || p.optString("script").isNotBlank()
+            if (p.optDouble("progress") >= 0.6 && hasGame) StudioButton(if (releasing) "Anuluj" else "Wydaj…", Tv.Up, filled = !releasing) { releasing = !releasing }
+            if (kind == "game") StudioButton(if (p.optString("script").isBlank()) "Zrób grę w edytorze" else "Edytor gry ✓", Tv.Blue, filled = p.optString("script").isBlank()) { onCode(p) }
             StudioButton("Porzuć", Tv.Down, filled = false, enabled = !busy) { act("cancel_project", JSONObject().put("id", pid)) }
         }
         if (releasing) ReleaseForm(p, cat, busy) { body -> act("release", body.put("id", pid)); releasing = false }
@@ -309,7 +295,7 @@ private fun ReleaseForm(p: JSONObject, cat: JSONObject, busy: Boolean, onRelease
     var price by remember { mutableStateOf("14.99") }
     Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (p.optDouble("progress") < 1.0) Text("Projekt nie jest skończony – ocena będzie niższa, a gra bardziej „poluzowana”.", color = Tv.Down, fontSize = 11.sp)
-        Pill("Sam na ${platform?.optString("name")} (prowizja 30%)", how == platform?.optString("id")) { how = platform?.optString("id") ?: "" }
+        Pill("Samodzielnie (dystrybucja bierze 30%)", how == platform?.optString("id")) { how = platform?.optString("id") ?: "" }
         p.optJSONArray("offers").objs().forEach { o ->
             Pill("${o.optString("name")}: zaliczka ${cents(o.optLong("advance_cents"))}, bierze ${o.optInt("cut")}%, reklama ×${fmtNum(o.optDouble("reach"), 1)}",
                 how == o.optString("id")) { how = o.optString("id") }
@@ -371,14 +357,14 @@ private fun TeamTab(st: JSONObject, busy: Boolean, act: (String, JSONObject) -> 
 private fun ReleasedTab(st: JSONObject, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onPlay: (JSONObject) -> Unit) {
     val released = st.optJSONArray("released").objs()
     val merch = st.optJSONArray("merch").objs()
-    if (released.isEmpty()) EmptyState("Nic jeszcze nie wydano", "Skończ projekt i wydaj go na Glitch, Zanimation albo u wydawcy.")
+    if (released.isEmpty()) EmptyState("Nic jeszcze nie wydano", "Zrób grę w edytorze, skończ projekt i wydaj go samodzielnie albo u wydawcy.")
     released.forEach { r ->
         var merchOpen by remember(r.optLong("id")) { mutableStateOf(false) }
         TvCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(r.optString("title"), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text((r.optString("publisher").ifBlank { if (r.optString("kind") == "game") "Glitch" else "Zanimation" }) +
+                    Text((r.optString("publisher").ifBlank { "Wydanie własne" }) +
                         " · ocena ${r.optInt("score")}" + (if (r.optInt("rating_n") >= 1) " · gracze ${fmtNum(r.optDouble("rating_sum") / r.optInt("rating_n"), 1)}★" else ""),
                         color = Tv.Muted, fontSize = 11.sp)
                 }
@@ -408,63 +394,6 @@ private fun ReleasedTab(st: JSONObject, cat: JSONObject, busy: Boolean, act: (St
                     }
                 }
                 Text("Merch kupują fani – im lepsza ocena i świeższa premiera, tym szybciej schodzi.", color = Tv.Muted, fontSize = 11.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun StoreTab(cat: JSONObject, kind: String, open: (String) -> Unit) {
-    val scope = rememberCoroutineScope()
-    var data by remember(kind) { mutableStateOf<JSONObject?>(null) }
-    var msg by remember { mutableStateOf("") }
-    suspend fun load() { try { data = Api.getObject("studio/store/$kind", auth = true) } catch (e: Exception) { msg = e.message ?: "" } }
-    LaunchedEffect(kind) { load() }
-    val d = data
-    TvCard {
-        Text(if (kind == "game") "Glitch – sklep z grami" else "Zanimation – animacje", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Text(if (kind == "game") "Gry studiów graczy i studiów z gry. Kupione gry zostają z tobą; oceniać mogą kupujący."
-            else "Filmy animowane – oglądasz za darmo, studia zarabiają na reklamach.", color = Tv.Muted, fontSize = 12.sp)
-        if (msg.isNotBlank()) Text(msg, color = Tv.Gold, fontSize = 12.sp)
-    }
-    if (d == null) { Text("Wczytywanie…", color = Tv.Muted); return }
-    val genres = (cat.optJSONArray("game_genres").objs() + cat.optJSONArray("anim_genres").objs()).associate { it.optString("id") to it.optString("name") }
-    val players = d.optJSONArray("players").objs()
-    if (players.isNotEmpty()) Text("Od graczy", color = Tv.Light, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    players.forEach { g -> StoreRow(g, genres, kind,
-        onOpen = { open("studio/store/${g.optLong("id")}/play") },
-        onBuy = { scope.launch { try { Api.post("studio/store/${g.optLong("id")}/buy", JSONObject()); msg = "Kupiono!"; load() } catch (e: Exception) { msg = e.message ?: "" } } },
-        onRate = { stars -> scope.launch { try { Api.post("studio/store/${g.optLong("id")}/rate", JSONObject().put("stars", stars)); msg = "Dziękujemy za ocenę"; load() } catch (e: Exception) { msg = e.message ?: "" } } }) }
-    Text("Studia z gry", color = Tv.Light, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    d.optJSONArray("npc").objs().forEach { g -> StoreRow(g, genres, kind, onOpen = { open("studio/store/${g.optLong("id")}/play") }, onBuy = {}, onRate = null) }
-}
-
-@Composable
-private fun StoreRow(g: JSONObject, genres: Map<String, String>, kind: String, onOpen: () -> Unit, onBuy: () -> Unit, onRate: ((Int) -> Unit)?) {
-    TvCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(pl.virtualexchange.games.Palette.hsv((g.optString("title").hashCode() % 360).toFloat(), 0.6f, 0.8f))),
-                contentAlignment = Alignment.Center) {
-                Text(g.optString("title").take(1), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
-            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                Text(g.optString("title"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("${g.optString("studio")} · ${genres[g.optString("genre")] ?: g.optString("genre")} · ocena ${g.optInt("score")}" +
-                    (if (!g.isNull("rating")) " · ${fmtNum(g.optDouble("rating"), 1)}★ (${g.optInt("ratings")})" else ""),
-                    color = Tv.Muted, fontSize = 11.sp)
-                if (g.optString("about").isNotBlank()) Text("„${g.optString("about")}”", color = Tv.Light, fontSize = 11.sp)
-            }
-            val price = g.optLong("price_cents")
-            val owned = g.optBoolean("owned")
-            if (owned || g.optBoolean("npc")) StudioButton(if (kind == "game") "Graj" else "Oglądaj") { onOpen() }
-            else StudioButton(cents(price), Tv.Up) { onBuy() }
-        }
-        if (onRate != null && g.optBoolean("owned") && !g.optBoolean("mine")) {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                Text("Twoja ocena: ", color = Tv.Muted, fontSize = 11.sp)
-                (1..5).forEach { s ->
-                    Text(if (s <= g.optInt("my_stars")) "★" else "☆", color = Tv.Gold, fontSize = 18.sp, modifier = Modifier.clickable { onRate(s) }.padding(2.dp))
-                }
             }
         }
     }
