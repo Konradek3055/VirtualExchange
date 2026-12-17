@@ -23,6 +23,14 @@ object VxNative {
     @JvmStatic external fun takeAudio(handle: Long): String
     @JvmStatic external fun error(handle: Long): String
     @JvmStatic external fun log(handle: Long): String
+    // edytor projektu (wątek GL)
+    @JvmStatic external fun editorReload(handle: Long, project: String)
+    @JvmStatic external fun editorCamera(handle: Long, px: Float, py: Float, pz: Float, tx: Float, ty: Float, tz: Float, selected: Int)
+    @JvmStatic external fun editorPick(handle: Long, x: Float, y: Float): Int
+    @JvmStatic external fun modelInfo(handle: Long, name: String): String
+    /** Definicje bloków/węzłów (JSON) i sprawdzenie całego projektu – bez wątku GL. */
+    @JvmStatic external fun graphDefs(): String
+    @JvmStatic external fun checkProject(project: String): String
     /** Sprawdzenie składni bez uruchamiania (pusty napis = OK). */
     @JvmStatic external fun check(script: String): String
 }
@@ -139,7 +147,7 @@ class VxEngineView(context: Context, private val script: String, private val ass
     }
 
     /** RGBA8 + głębia 24 + MSAA 4× (jeśli niedostępne – bez wygładzania). */
-    private class MsaaChooser : EGLConfigChooser {
+    internal class MsaaChooser : EGLConfigChooser {
         override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
             val es3 = 0x40   // EGL_OPENGL_ES3_BIT_KHR
             fun pick(samples: Int): EGLConfig? {

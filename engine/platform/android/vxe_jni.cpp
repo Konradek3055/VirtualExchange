@@ -3,6 +3,9 @@
 #include <android/asset_manager_jni.h>
 #include <jni.h>
 
+#include "../../src/app/project.h"
+#include "../../src/app/visual.h"
+
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -63,13 +66,61 @@ JNIEXPORT jlong JNICALL Java_pl_virtualexchange_vxengine_VxNative_create(JNIEnv*
         AAsset_close(a);
         return got == n;
     });
-    h->audio.open(&h->engine.mixer());
-    // Projekt (.vxp, JSON) albo sam skrypt VX
+    // Projekt (.vxp, JSON) albo sam skrypt VX; "\x01" na początku = tryb edytora (bez skryptów i dźwięku)
+    bool editor = !src.empty() && src[0] == '\x01';
+    if (editor) src.erase(0, 1);
+    if (!editor) h->audio.open(&h->engine.mixer());
     if (!src.empty() && src[0] == '{') {
-        try { h->loadError = h->engine.loadProject(vxe::Json::parse(src), false); }
+        try { h->loadError = h->engine.loadProject(vxe::Json::parse(src), editor); }
         catch (std::exception& e) { h->loadError = e.what(); }
+        if (editor) h->engine.setEditorOverlay(true);
     } else h->loadError = h->engine.load(src);
     return (jlong)h;
+}
+
+// ---- edytor projektu na telefonie (wywoływane z wątku GL)
+
+JNIEXPORT void JNICALL Java_pl_virtualexchange_vxengine_VxNative_editorReload(JNIEnv* env, jclass, jlong handle, jstring project) {
+    auto* h = (Host*)handle;
+    try { h->loadError = h->engine.loadProject(vxe::Json::parse(str(env, project)), true); }
+    catch (std::exception& e) { h->loadError = e.what(); }
+}
+
+JNIEXPORT void JNICALL Java_pl_virtualexchange_vxengine_VxNative_editorCamera(JNIEnv*, jclass, jlong handle, jfloat px, jfloat py, jfloat pz,
+                                                                             jfloat tx, jfloat ty, jfloat tz, jint selected) {
+    auto* h = (Host*)handle;
+    h->engine.setEditorCamera(vxe::V3(px, py, pz), vxe::V3(tx, ty, tz), 55);
+    h->engine.setSelected(selected);
+}
+
+JNIEXPORT jint JNICALL Java_pl_virtualexchange_vxengine_VxNative_editorPick(JNIEnv*, jclass, jlong handle, jfloat x, jfloat y) {
+    return ((Host*)handle)->engine.pick(x, y);
+}
+
+/** Informacje o modelu: {"height", "min_y", "clips": [...]} – do dopasowania skali po dodaniu. */
+JNIEXPORT jstring JNICALL Java_pl_virtualexchange_vxengine_VxNative_modelInfo(JNIEnv* env, jclass, jlong handle, jstring name) {
+    auto* h = (Host*)handle;
+    vxe::Json o = vxe::Json::object();
+    if (const vxe::ModelAsset* m = h->engine.model(h->engine.modelIndex(str(env, name)))) {
+        o.set("height", (double)(m->bmax.y - m->bmin.y));
+        o.set("width", (double)(m->bmax.x - m->bmin.x));
+        o.set("min_y", (double)m->bmin.y);
+        vxe::Json c = vxe::Json::array();
+        for (auto& clip : m->clips) c.push(clip.name);
+        o.set("clips", c);
+    }
+    return env->NewStringUTF(o.dump().c_str());
+}
+
+/** Definicje bloków / węzłów skryptów wizualnych (JSON). */
+JNIEXPORT jstring JNICALL Java_pl_virtualexchange_vxengine_VxNative_graphDefs(JNIEnv* env, jclass) {
+    return env->NewStringUTF(vxe::visual::defsJson().dump().c_str());
+}
+
+/** Sprawdzenie całego projektu: {"plik": "błąd albo pusty"}. */
+JNIEXPORT jstring JNICALL Java_pl_virtualexchange_vxengine_VxNative_checkProject(JNIEnv* env, jclass, jstring project) {
+    try { return env->NewStringUTF(vxe::project::check(vxe::Json::parse(str(env, project))).dump().c_str()); }
+    catch (std::exception& e) { return env->NewStringUTF((std::string("{\"projekt\":\"") + e.what() + "\"}").c_str()); }
 }
 
 JNIEXPORT void JNICALL Java_pl_virtualexchange_vxengine_VxNative_destroy(JNIEnv* env, jclass, jlong handle) {

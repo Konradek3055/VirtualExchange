@@ -203,7 +203,9 @@ fun VxEditor(initial: String? = null, onSave: ((String) -> Unit)? = null) {
     var help by remember { mutableStateOf(false) }
     var pick by remember { mutableStateOf(false) }
 
+    var sceneEditor by remember { mutableStateOf(false) }
     if (running) { VxPlayer(code) { running = false }; return }
+    if (sceneEditor) { VxProjectEditor(initial = null, title = "Moja gra", onSave = null) { sceneEditor = false }; return }
 
     fun persist(c: String) { if (initial == null) prefs.edit().putString("code", c).apply() }
 
@@ -219,6 +221,7 @@ fun VxEditor(initial: String? = null, onSave: ((String) -> Unit)? = null) {
             if (onSave != null) Chip("Zapisz w projekcie", Color(0xFF1F6FEB)) { onSave(code); status = "Zapisano kod w projekcie" }
             Chip("Przykłady", Panel) { pick = !pick; help = false }
             Chip("Nowa gra", Panel) { code = TEMPLATE_VX; persist(code) }
+            Chip("Edytor sceny (bez kodu)", Color(0xFF8957E5)) { sceneEditor = true }
             Chip(if (help) "Zamknij pomoc" else "Pomoc API", Panel) { help = !help; pick = false }
         }
         if (status.isNotBlank()) Text(status, color = if (status.startsWith("Błąd")) Color(0xFFFF7B72) else Color(0xFF7EE787), fontSize = 12.sp,

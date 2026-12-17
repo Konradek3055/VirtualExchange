@@ -75,7 +75,7 @@ fun StudioScreen(store: Store) {
     var busy by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<Playing?>(null) }
-    var editing by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var editing by remember { mutableStateOf<JSONObject?>(null) }
 
     fun act(op: String, body: JSONObject) {
         if (busy) return
@@ -105,12 +105,18 @@ fun StudioScreen(store: Store) {
         else StudioPlayer(p.title, p.studio, p.spec) { playing = null }
         return
     }
-    editing?.let { (pid, code) ->
-        Column(Modifier.fillMaxSize()) {
-            TvBackHeader("Kod gry – silnik VX", onBack = { editing = null })
-            pl.virtualexchange.vxengine.VxEditor(initial = code.ifBlank { null }) { c ->
-                act("set_script", JSONObject().put("id", pid).put("code", c))
+    editing?.let { p ->
+        val pid = p.optLong("id")
+        val code = p.optString("script")
+        if (code.isNotBlank() && !code.trimStart().startsWith("{")) {
+            // starszy projekt: sam kod VX
+            Column(Modifier.fillMaxSize()) {
+                TvBackHeader("Kod gry – silnik VX", onBack = { editing = null })
+                pl.virtualexchange.vxengine.VxEditor(initial = code) { c -> act("set_script", JSONObject().put("id", pid).put("code", c)) }
             }
+        } else {
+            pl.virtualexchange.vxengine.VxProjectEditor(initial = code.ifBlank { pl.virtualexchange.vxengine.newVxProject(p.optString("title")) },
+                title = p.optString("title"), onSave = { c -> act("set_script", JSONObject().put("id", pid).put("code", c)) }) { editing = null }
         }
         return
     }
@@ -137,7 +143,7 @@ fun StudioScreen(store: Store) {
         if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 12.sp)
         when (tab) {
             0 -> OverviewTab(st, busy, ::act)
-            1 -> ProjectsTab(st, cat, busy, ::act) { p -> editing = p.optLong("id") to p.optString("script") }
+            1 -> ProjectsTab(st, cat, busy, ::act) { p -> editing = p }
             2 -> TeamTab(st, busy, ::act)
             else -> ReleasedTab(st, cat, busy, ::act) { r ->
                 val spec = r.getJSONObject("spec")
