@@ -471,6 +471,7 @@ struct VM {
     void computeMro(ObjClass* c);
     /** json module (pure; every profile). Called by the VM constructor. */
     void installJson();
+    void installHashlib();
     /** Standard profile: fs, os, socket, http. Only for trusted hosts like the `vx` program – never for games. */
     void installStandard(const std::vector<std::string>& args);
     std::vector<int64_t> openSockets;

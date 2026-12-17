@@ -1342,6 +1342,8 @@ bool VM::resumeGen(ObjGen* g, Value& out) {
 
 Value VM::importModule(ObjStr* nameStr) {
     const std::string& name = nameStr->s;
+    // built-in modules written partly in VX are installed on first import (keeps VM start-up fast)
+    if (name == "hashlib") { installHashlib(); return *modules->find(Value::obj(nameStr)); }
     if (!moduleLoader) fail("ImportError", "Unknown module '" + name + "'");
     for (char c : name) if (!(std::isalnum((unsigned char)c) || c == '_' || c == '.')) fail("ImportError", "Invalid module name '" + name + "'");
     if (name.find("..") != std::string::npos || name.front() == '.' || name.back() == '.') fail("ImportError", "Invalid module name '" + name + "'");

@@ -245,7 +245,8 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | `property` (with `.setter`, read-only error), `staticmethod`, `classmethod` | done (real descriptors, `ObjDesc`) |
 | `__getattr__` fallback | done |
 | `__setattr__`, general descriptor protocol (`__get__`/`__set__`), `__slots__`, metaclasses | todo |
-| `complex`, `cmath`, `datetime`, `re`, `hashlib`, `zlib`, `sqlite`, `statistics`, threading | todo (stage 3 continued) |
+| `hashlib` (sha256, sha1, md5 with update/digest/hexdigest; every profile, loaded on first import) | done, identical to CPython |
+| `complex`, `cmath`, `datetime`, `re`, `zlib`, `sqlite`, `statistics`, threading | todo (stage 3 continued) |
 | Quickening (adaptive specialisation), hidden classes, generational GC | todo (4.8) |
 | Old Polish docs (`docs/VX_JEZYK.md`, `docs/VX_vs_PYTHON.md`) contradict this roadmap | this file is the source of truth; old docs to be rewritten in English |
 
