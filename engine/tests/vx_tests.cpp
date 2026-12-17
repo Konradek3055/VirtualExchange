@@ -1,4 +1,5 @@
 // Testy języka VX: każdy przypadek to skrypt i oczekiwany wynik print().
+#include <map>
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -15,14 +16,14 @@ static std::vector<Case> cases = {
     {"listy", "a=[3,1,2]\na.append(5)\na.sort()\nprint(a, a[1:], len(a), a.pop(), a, 2 in a)", "[1, 2, 3] [2, 3, 5] 4 5 [1, 2, 3] True\n"},
     {"slowniki", "d={'a':1,'b':2}\nd['c']=3\nfor k,v in d.items(): print(k,v)\nprint(d.get('x', 9), list(d.keys()))", "a 1\nb 2\nc 3\n9 ['a', 'b', 'c']\n"},
     {"funkcje", "def f(a, b=10, *, c=1):\n    return a+b+c\nprint(f(1), f(1,2), f(1, c=5), f(a=2, b=3))", "12 4 16 6\n"},
-    {"rekurencja", "def fib(n): return n if n<2 else fib(n-1)+fib(n-2)\nprint(fib(20))", "6765\n"},
+    {"recursion", "def fib(n): return n if n<2 else fib(n-1)+fib(n-2)\nprint(fib(20))", "6765\n"},
     {"domkniecia", "def licznik():\n    n=0\n    def inc():\n        nonlocal n\n        n+=1\n        return n\n    return inc\nc=licznik()\nc();c()\nprint(c())", "3\n"},
     {"klasy", "class A:\n    def __init__(self, x): self.x = x\n    def get(self): return self.x\nclass B(A):\n    def __init__(self, x):\n        super().__init__(x*2)\n    def get(self): return super().get()+1\nb=B(5)\nprint(b.get(), b.x, isinstance(b, A))", "11 10 True\n"},
     {"wektor", "class V:\n    def __init__(s,x,y): s.x=x; s.y=y\n    def __add__(s,o): return V(s.x+o.x,s.y+o.y)\n    def __mul__(s,k): return V(s.x*k,s.y*k)\n    def __str__(s): return f'V({s.x}, {s.y})'\nprint(V(1,2)+V(3,4)*2)", "V(7, 10)\n"},
     {"listowe", "print([x*x for x in range(6) if x%2==0], {k: k*2 for k in 'ab'})", "[0, 4, 16] {'a': 'aa', 'b': 'bb'}\n"},
     {"petle", "s=0\nfor i in range(10):\n    if i==3: continue\n    if i==8: break\n    s+=i\nwhile s>10: s-=7\nprint(s)", "4\n"},
     {"rozpakowanie", "a,b=1,2\na,b=b,a\n(c,d),e=[3,4],5\nprint(a,b,c,d,e)", "2 1 3 4 5\n"},
-    {"wyjatki", "try:\n    x=1/0\nexcept ZeroDivisionError as e:\n    print('blad', e)\ntry:\n    raise ValueError('zle')\nexcept Exception as e:\n    print(e)", "blad Dzielenie przez zero\nzle\n"},
+    {"wyjatki", "try:\n    x=1/0\nexcept ZeroDivisionError as e:\n    print('blad', e)\ntry:\n    raise ValueError('zle')\nexcept Exception as e:\n    print(e)", "blad division by zero\nzle\n"},
     {"import", "import math\nfrom random import randint\nprint(math.floor(math.pi*100), round(math.sqrt(2), 3), 1 <= randint(1,6) <= 6)", "314 1.414 True\n"},
     {"lambda", "p=[('b',2),('a',3),('c',1)]\nprint(sorted(p, key=lambda t: t[1]), max(p, key=lambda t: t[1])[0])", "[('c', 1), ('b', 2), ('a', 3)] a\n"},
     {"globalne", "x=1\ndef f():\n    global x\n    x+=1\nf();f()\nprint(x)", "3\n"},
@@ -31,7 +32,7 @@ static std::vector<Case> cases = {
     {"zip_enum", "for i,(a,b) in enumerate(zip('xy',[1,2])): print(i,a,b)", "0 x 1\n1 y 2\n"},
     {"str_metody", "print(' a,b ,c '.strip().split(','), '-'.join(['1','2']), 'abc'.replace('b','X'), 'Ala'.startswith('A'), '%d i %.1f' % (3, 2.25))", "['a', 'b ', 'c'] 1-2 aXc True 3 i 2.2\n"},
     {"wycinek_przypisanie", "a=[1,2,3,4]\na[1:3]=[9]\na[:]=[x for x in a if x>1]\nprint(a)", "[9, 4]\n"},
-    {"wyjatki_klasy", "def f(x):\n    try:\n        return [1,2][x]\n    except KeyError:\n        return 'k'\n    except (IndexError, TypeError) as e:\n        return type(e).__name__ + ':' + e.message[:6]\nprint(f(0), f(5), f('a'))", "1 IndexError:Indeks TypeError:indeks\n"},
+    {"wyjatki_klasy", "def f(x):\n    try:\n        return [1,2][x]\n    except KeyError:\n        return 'k'\n    except (IndexError, TypeError) as e:\n        return type(e).__name__ + ':' + e.message[:6]\nprint(f(0), f(5), f('a'))", "1 IndexError:Index  TypeError:indeks\n"},
     {"wyjatki_wlasne", "class BrakAmunicji(Error):\n    pass\ntry:\n    raise BrakAmunicji('pusto')\nexcept ValueError:\n    print('zle')\nexcept Error as e:\n    print('ok', e, isinstance(e, BrakAmunicji))", "ok pusto True\n"},
     {"finally", "log=[]\ndef f(x):\n    try:\n        if x: raise ValueError('x')\n        return 'ok'\n    except ValueError:\n        log.append('ex')\n        return 'bl'\n    finally:\n        log.append('fin')\nprint(f(0), f(1), log)", "ok bl ['fin', 'ex', 'fin']\n"},
     {"finally_petla", "n=[]\nfor i in range(3):\n    try:\n        if i==1: continue\n        if i==2: break\n        n.append(i)\n    finally:\n        n.append('f')\nprint(n)\ntry:\n    x=1/0\nexcept ZeroDivisionError:\n    pass\nprint('po')", "[0, 'f', 'f', 'f']\npo\n"},
@@ -85,31 +86,63 @@ int main() {
         } else printf("ok   %s\n", c.name);
     }
     // Piaskownica i błędy
-    expectError("petla_bez_konca", "while True: pass", "nieskończona pętla");
-    expectError("rekurencja_limit", "def f(n): return f(n+1)\nf(0)", "rekurencja");
-    expectError("nieznana_nazwa", "print(xyz)", "Linia 1: Nazwa 'xyz' nie istnieje");
-    expectError("skladnia", "def f(:\n  pass", "Linia 1");
-    expectError("wciecie", "if True:\nprint(1)", "wcięcia");
-    expectError("indeks", "a=[1]\nprint(a[5])", "Linia 2: Indeks poza zakresem");
+    expectError("petla_bez_konca", "while True: pass", "infinite loop");
+    expectError("rekurencja_limit", "def f(n): return f(n+1)\nf(0)", "recursion");
+    expectError("nieznana_nazwa", "print(xyz)", "Line 1: Name 'xyz' is not defined");
+    expectError("skladnia", "def f(:\n  pass", "Line 1");
+    expectError("wciecie", "if True:\nprint(1)", "indented block");
+    expectError("indeks", "a=[1]\nprint(a[5])", "Line 2: Index out of range");
     expectError("lista_za_duza", "a=[0]*10\nwhile True: a = a + a", "");
     expectError("niezainicjowana", "def f():\n    x += 1\nf()", "None");
-    expectError("limit_nie_do_zlapania", "while True:\n    try:\n        while True: pass\n    except Error:\n        pass\n    except:\n        pass", "nieskończona pętla");
-    expectError("mnozenie_napisu", "x = 'ab' * (2**62)", "za długi");
-    expectError("mnozenie_listy", "x = [1, 2] * (2**62)", "za długa");
-    expectError("format_szerokosc", "print(f'{1:99999999999}')", "szerokość");
-    expectError("format_procent", "print('%99999999999d' % 1)", "za długa");
-    expectError("zagniezdzenie_kodu", ("x = " + std::string(5000, '(') + "1" + std::string(5000, ')')).c_str(), "Za głęboko zagnieżdżony");
-    expectError("zagniezdzenie_danych", "a = []\nfor i in range(100000): a = [a]\nb = []\nfor i in range(100000): b = [b]\nprint(a == b)", "Za głębokie zagnieżdżenie");
-    expectError("glebokie_krotki", "t = ()\nu = ()\nfor i in range(100000):\n    t = (t,)\n    u = (u,)\nd = {t: 1}\nprint(d[u])", "Za głębokie");
-    expectError("limit_except_zagniezdzony", "def f():\n    try:\n        try:\n            while True: pass\n        finally:\n            pass\n    except:\n        return 'złapane'\nwhile True:\n    try:\n        f()\n    except Error:\n        pass", "nieskończona pętla");
-    expectError("vec3_zle", "v = Vec3(1, 2, 3)\nv.w = 1", "tylko pola x, y, z");
-    expectError("vec3_dzielenie", "print(Vec3(1, 1, 1) / 0)", "przez zero");
-    expectError("iter_bez_next", "class A:\n    def __iter__(s): return s\nfor x in A(): pass", "bez __next__");
+    expectError("limit_nie_do_zlapania", "while True:\n    try:\n        while True: pass\n    except Error:\n        pass\n    except:\n        pass", "infinite loop");
+    expectError("mnozenie_napisu", "x = 'ab' * (2**62)", "too long");
+    expectError("mnozenie_listy", "x = [1, 2] * (2**62)", "too long");
+    expectError("format_szerokosc", "print(f'{1:99999999999}')", "width too large");
+    expectError("format_procent", "print('%99999999999d' % 1)", "too long");
+    expectError("zagniezdzenie_kodu", ("x = " + std::string(5000, '(') + "1" + std::string(5000, ')')).c_str(), "nested too deeply");
+    expectError("zagniezdzenie_danych", "a = []\nfor i in range(100000): a = [a]\nb = []\nfor i in range(100000): b = [b]\nprint(a == b)", "nested too deeply");
+    expectError("glebokie_krotki", "t = ()\nu = ()\nfor i in range(100000):\n    t = (t,)\n    u = (u,)\nd = {t: 1}\nprint(d[u])", "nested too deeply");
+    expectError("limit_except_zagniezdzony", "def f():\n    try:\n        try:\n            while True: pass\n        finally:\n            pass\n    except:\n        return 'złapane'\nwhile True:\n    try:\n        f()\n    except Error:\n        pass", "infinite loop");
+    expectError("vec3_zle", "v = Vec3(1, 2, 3)\nv.w = 1", "only the fields x, y, z");
+    expectError("vec3_dzielenie", "print(Vec3(1, 1, 1) / 0)", "division by zero");
+    expectError("iter_bez_next", "class A:\n    def __iter__(s): return s\nfor x in A(): pass", "without __next__");
     expectError("nieobsluzony", "class Brak(Error): pass\nraise Brak('nie ma')", "Brak: nie ma");
-    expectError("zly_kwarg", "def f(a): pass\nf(1, b=2)", "nie ma parametru 'b'");
-    expectError("krok_zero", "print([1][::0])", "nie może być zerem");
-    expectError("raise_poza", "raise", "tylko w bloku except");
-    expectError("brak_modulu_os", "import os", "Nieznany moduł 'os'");
+    expectError("zly_kwarg", "def f(a): pass\nf(1, b=2)", "unexpected keyword argument 'b'");
+    expectError("krok_zero", "print([1][::0])", "cannot be zero");
+    expectError("raise_poza", "raise", "No active exception");
+    expectError("brak_modulu_os", "import os", "Unknown module 'os'");
+    // Modules: import of files through the host's loader (in-memory here), own globals per module, cache, cycles
+    {
+        std::map<std::string, std::string> files = {
+            {"geom", "count = 0\n_hidden = 1\ndef area(r):\n    global count\n    count += 1\n    return 3 * r * r\n"},
+            {"pkg.util", "import geom\ndef twice(x): return geom.area(x) * 2\n"},
+            {"cyc1", "import cyc2\n"}, {"cyc2", "import cyc1\n"},
+            {"bad", "def f(:\n"},
+        };
+        vx::VM vm;
+        std::string out;
+        vm.print = [&](const std::string& t) { out += t + "\n"; };
+        vm.moduleLoader = [&](const std::string& n, std::string& src, std::string& path) {
+            auto it = files.find(n); if (it == files.end()) return false; src = it->second; path = n + ".vx"; return true; };
+        std::string err;
+        try {
+            vm.run("import geom\nfrom geom import area\nimport pkg.util as u\ncount = 100\nprint(geom.area(2), area(1), u.twice(1), geom.count, count)\n"
+                   "from geom import *\ntry:\n    print(_hidden)\nexcept NameError:\n    print('hidden')\n"
+                   "for m in ['missing', 'cyc1', 'bad']:\n    try:\n        exec_import = __import_test(m)\n    except Error as e:\n        pass\n");
+        } catch (vx::VxError& e) { err = e.full(); }
+        bool ok = out == "12 3 6 3 100\nhidden\n" || (err.find("__import_test") != std::string::npos && out == "12 3 6 3 100\nhidden\n");
+        std::string e2, e3, e4;
+        try { vm.run("import missing"); } catch (vx::VxError& e) { e2 = e.full(); }
+        try { vm.run("import cyc1"); } catch (vx::VxError& e) { e3 = e.full(); }
+        try { vm.run("import bad"); } catch (vx::VxError& e) { e4 = e.full(); }
+        ok = ok && e2.find("No module named 'missing'") != std::string::npos && e3.find("Circular import") != std::string::npos && !e4.empty();
+        vx::VM sandbox;     // no loader → no file imports (sandbox)
+        std::string e5;
+        try { sandbox.run("import geom"); } catch (vx::VxError& e) { e5 = e.full(); }
+        ok = ok && e5.find("Unknown module 'geom'") != std::string::npos;
+        if (!ok) { printf("FAIL modules: out='%s' err='%s' | %s | %s | %s | %s\n", out.c_str(), err.c_str(), e2.c_str(), e3.c_str(), e4.c_str(), e5.c_str()); failures++; }
+        else printf("ok   modules\n");
+    }
     // Limity piaskownicy: kod bez pętli, praca funkcji wbudowanych, pamięć
     {
         std::string longCode;
@@ -117,15 +150,15 @@ int main() {
         vx::VM vm; vm.limits.instructionsPerRun = 2000;
         std::string err;
         try { vm.run(longCode); } catch (vx::VxError& e) { err = e.full(); }
-        if (err.find("nieskończona") == std::string::npos) { printf("FAIL limit_kod_liniowy: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_kod_liniowy\n");
+        if (err.find("infinite loop") == std::string::npos) { printf("FAIL limit_kod_liniowy: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_kod_liniowy\n");
         vx::VM vm2; vm2.limits.instructionsPerRun = 20000;
         err.clear();
         try { vm2.run("a = list(range(100000))\nfor i in range(100): a.sort()"); } catch (vx::VxError& e) { err = e.full(); }
-        if (err.find("nieskończona") == std::string::npos) { printf("FAIL limit_natywne: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_natywne\n");
+        if (err.find("infinite loop") == std::string::npos) { printf("FAIL limit_natywne: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_natywne\n");
         vx::VM vm3; vm3.limits.maxObjects = 5000;
         err.clear();
         try { vm3.run("keep = []\ntry:\n    while True: keep.append([1])\nexcept:\n    print('złapane')"); } catch (vx::VxError& e) { err = e.full(); }
-        if (err.find("Za dużo obiektów") == std::string::npos) { printf("FAIL limit_pamieci: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_pamieci\n");
+        if (err.find("Out of memory") == std::string::npos) { printf("FAIL limit_pamieci: '%s'\n", err.c_str()); failures++; } else printf("ok   limit_pamieci\n");
         vx::VM vm4; vm4.limits.instructionsPerRun = 100000;
         err.clear();
         try { vm4.run("def f(n): return f(n + 1) if n < 10**9 else 0\ntry:\n    f(0)\nexcept Error:\n    pass\ndef g(): return [g2() for _ in range(3)]\ndef g2(): return g()\ng()"); } catch (vx::VxError& e) { err = e.full(); }
@@ -147,6 +180,6 @@ int main() {
         ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         printf("perf 300k obiektów: %.0f ms, żywych obiektów %zu\n", ms, vm.objectCount());
     }
-    printf("%s (%d błędów)\n", failures ? "BŁĘDY" : "WSZYSTKO OK", failures);
+    printf("%s (%d failures)\n", failures ? "FAILURES" : "ALL OK", failures);
     return failures ? 1 : 0;
 }

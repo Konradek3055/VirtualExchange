@@ -33,6 +33,7 @@ public:
         ObjFunc* fn = vm.alloc<ObjFunc>();
         vm.roots.push_back(Value::obj(fn));
         fn->name = name;
+        fn->globals = vm.compilingGlobals;
         FuncState fs;
         fs.fn = fn;
         fs.module = true;
@@ -54,7 +55,7 @@ private:
 
     // ------------------------------------------------------------------ emisja
     size_t emit(Op op, uint32_t arg, int line) {
-        if (arg > 0xFFFFFF) throw VxError("Skrypt za duży (argument instrukcji)", line);
+        if (arg > 0xFFFFFF) throw VxError("Script too large (instruction argument overflow)", line);
         cur->fn->code.push_back(enc(op, arg));
         cur->fn->lines.push_back(line);
         return cur->fn->code.size() - 1;
@@ -178,7 +179,7 @@ private:
                 emit(OP_SET_INDEX, 1, t->line);     // arg 1: wartość jest pod obiektem i indeksem
                 break;
             case EK::Slice:
-                if (t->starArgs) throw VxError("Przypisanie do wycinka z krokiem nie jest obsługiwane", t->line);
+                if (t->starArgs) throw VxError("Slice assignment with a step is not supported", t->line);
                 expr(t->a.get());
                 if (t->b) expr(t->b.get()); else emit(OP_NIL, 0, t->line);
                 if (t->c) expr(t->c.get()); else emit(OP_NIL, 0, t->line);
@@ -188,7 +189,7 @@ private:
                 emit(OP_UNPACK, (uint32_t)t->items.size(), t->line);
                 for (auto& x : t->items) store(x.get());
                 break;
-            default: throw VxError("Nie można przypisać do tego wyrażenia", t->line);
+            default: throw VxError("Cannot assign to this expression", t->line);
         }
     }
 
@@ -224,7 +225,7 @@ private:
                     expr(t->a.get()); expr(t->b.get()); emit(OP_DUP2, 0, l); emit(OP_GET_INDEX, 0, l);
                     expr(s->v.get()); emit(OP_BIN, op, l);
                     emit(OP_SET_INDEX, 0, l);
-                } else throw VxError("Nie można zmienić tego wyrażenia", l);
+                } else throw VxError("Cannot modify this expression", l);
                 break;
             }
             case SK::If: {
@@ -271,18 +272,18 @@ private:
                 break;
             }
             case SK::Break:
-                if (cur->loops.empty()) throw VxError("break poza pętlą", l);
+                if (cur->loops.empty()) throw VxError("'break' outside loop", l);
                 unwindTries(cur->loops.back().tryLevel, l);
                 cur->loops.back().breaks.push_back(emit(OP_JUMP, 0, l));
                 break;
             case SK::Continue:
-                if (cur->loops.empty()) throw VxError("continue poza pętlą", l);
+                if (cur->loops.empty()) throw VxError("'continue' outside loop", l);
                 unwindTries(cur->loops.back().tryLevel, l);
                 emit(OP_JUMP, cur->loops.back().start, l);
                 break;
             case SK::Pass: case SK::Global: break;
             case SK::Return:
-                if (cur->module) throw VxError("return poza funkcją", l);
+                if (cur->module) throw VxError("'return' outside function", l);
                 if (s->e) expr(s->e.get()); else emit(OP_NIL, 0, l);
                 unwindTries(0, l);
                 emit(OP_RETURN, 0, l);
@@ -295,6 +296,8 @@ private:
                 break;
             case SK::Class: classDef(s); break;
             case SK::Import:
+                if (s->names.empty() && s->alias.empty() && s->name.find('.') != std::string::npos)
+                    throw VxError("Use 'import " + s->name + " as name' or 'from " + s->name + " import x'", l);
                 emit(OP_IMPORT, nameConst(s->name), l);
                 if (s->names.empty()) storeName(s->alias.empty() ? s->name.substr(0, s->name.find('.')) : s->alias, l);
                 else if (s->names.size() == 1 && s->names[0] == "*") emit(OP_IMPORT_STAR, 0, l);
@@ -307,7 +310,7 @@ private:
                 Expr* t = s->e.get();
                 if (t->k == EK::Index) { expr(t->a.get()); expr(t->b.get()); emit(OP_DEL_INDEX, 0, l); }
                 else if (t->k == EK::Name) { emit(OP_NIL, 0, l); storeName(t->s, l); }
-                else throw VxError("del obsługuje element listy/słownika albo zmienną", l);
+                else throw VxError("del supports a list/dict item or a variable", l);
                 break;
             }
             case SK::Raise:
@@ -398,7 +401,7 @@ private:
                 emit(OP_METHOD, nameConst(m->targets[0]->s), m->line);
             } else if (m->k == SK::Class || m->k == SK::Pass || m->k == SK::Expr) {
                 // klasy zagnieżdżone i opisy pomijamy
-            } else throw VxError("W ciele klasy dozwolone są metody (def) i atrybuty (nazwa = wartość)", m->line);
+            } else throw VxError("A class body may contain only methods (def) and attributes (name = value)", m->line);
         }
         for (size_t i = 0; i < s->decos.size(); i++) emit(OP_CALL, 1, l);
         storeName(s->name, l);
@@ -411,6 +414,7 @@ private:
         ObjFunc* fn = vm.alloc<ObjFunc>();
         uint32_t k = constant(Value::obj(fn));
         fn->name = name;
+        fn->globals = vm.compilingGlobals;
         fn->ndefaults = nd;
         fn->isMethod = method;
         FuncState fs;
@@ -421,14 +425,14 @@ private:
         for (auto& p : params) {
             if (p.star == 1) { npos = (int)fs.locals.size(); continue; }
             if (p.star) continue;
-            if (fs.locals.count(p.name)) throw VxError("Powtórzony parametr '" + p.name + "'", line);
+            if (fs.locals.count(p.name)) throw VxError("Duplicate parameter '" + p.name + "'", line);
             fs.locals[p.name] = (int)fs.locals.size();
             fn->paramNames.push_back(vm.str(p.name));
         }
         fn->nparams = (int)fs.locals.size();
         for (auto& p : params) {
             if (!p.star) continue;
-            if (fs.locals.count(p.name)) throw VxError("Powtórzony parametr '" + p.name + "'", line);
+            if (fs.locals.count(p.name)) throw VxError("Duplicate parameter '" + p.name + "'", line);
             int slot = (int)fs.locals.size();
             fs.locals[p.name] = slot;
             if (p.star == 1) fn->varargs = slot; else fn->varkw = slot;
@@ -454,7 +458,7 @@ private:
             {"+", B_ADD}, {"-", B_SUB}, {"*", B_MUL}, {"/", B_DIV}, {"//", B_IDIV}, {"%", B_MOD}, {"**", B_POW}, {"@", B_MATMUL},
             {"&", B_AND}, {"|", B_OR}, {"^", B_XOR}, {"<<", B_SHL}, {">>", B_SHR}};
         if (auto it = ops.find(o); it != ops.end()) return it->second;
-        throw VxError("Nieznany operator " + o, l);
+        throw VxError("Unknown operator " + o, l);
     }
     uint32_t cmpop(const std::string& o) {
         static const std::unordered_map<std::string, CmpOp> ops = {
@@ -562,7 +566,7 @@ private:
 
     bool isSuper(Expr* e) { return e->k == EK::Call && e->a->k == EK::Name && e->a->s == "super"; }
     void loadSelf(int l) {
-        if (cur->module || !cur->fn->isMethod || cur->fn->nparams == 0) throw VxError("super() działa tylko w metodzie klasy", l);
+        if (cur->module || !cur->fn->isMethod || cur->fn->nparams == 0) throw VxError("super() works only inside a method", l);
         emit(OP_GET_LOCAL, 0, l);
     }
 

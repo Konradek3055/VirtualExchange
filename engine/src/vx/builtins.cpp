@@ -34,6 +34,8 @@ class StopIteration(Error): pass
 class AttributeError(Error): pass
 class NotImplementedError(Error): pass
 class AssertionError(Error): pass
+class ImportError(Error): pass
+class NameError(Error): pass
 Exception = Error
 
 __events = {}
@@ -64,17 +66,17 @@ def send(name, *args, **kw):
 namespace {
 
 ObjStr* asStr(VM& vm, Value v, const char* what) {
-    if (!v.isObj() || v.o->type != OT::Str) vm.error(std::string(what) + ": oczekiwano napisu, jest " + vm.typeName(v));
+    if (!v.isObj() || v.o->type != OT::Str) vm.error(std::string(what) + ": expected a str, got " + vm.typeName(v));
     return (ObjStr*)v.o;
 }
 ObjList* asList(VM& vm, Value v, const char* what) {
-    if (!v.isObj() || v.o->type != OT::List) vm.error(std::string(what) + ": oczekiwano listy, jest " + vm.typeName(v));
+    if (!v.isObj() || v.o->type != OT::List) vm.error(std::string(what) + ": expected a list, got " + vm.typeName(v));
     return (ObjList*)v.o;
 }
 void needArgs(VM& vm, const char* name, int argc, int lo, int hi) {
     if (argc < lo || argc > hi) {
-        vm.error(std::string(name) + "() przyjmuje " + (lo == hi ? std::to_string(lo) : std::to_string(lo) + "–" + std::to_string(hi)) +
-                 " argumentów, podano " + std::to_string(argc));
+        vm.error(std::string(name) + "() takes " + (lo == hi ? std::to_string(lo) : std::to_string(lo) + "–" + std::to_string(hi)) +
+                 " arguments, got " + std::to_string(argc));
     }
 }
 Value kwarg(const KwArgs* kw, const char* name) {
@@ -90,7 +92,7 @@ ValVec toVec(VM& vm, Value v) {
     Value x;
     while (vm.iterNext((ObjIter*)it.o, x)) {
         out.push_back(x);
-        if (out.size() > vm.limits.maxCollection) vm.error("Za dużo elementów");
+        if (out.size() > vm.limits.maxCollection) vm.error("Too many items");
         if ((out.size() & 63) == 0) vm.budget(16);      // praca funkcji wbudowanej też liczy się do limitu
     }
     vm.roots.pop_back();
@@ -129,8 +131,8 @@ std::string strip(const std::string& s, const std::string& chars, bool l, bool r
 }
 
 void setAdd(VM& vm, ObjDict* d, Value x) {
-    if (x.isObj() && x.o->type == OT::List && !((ObjList*)x.o)->tuple) vm.fail("TypeError", "Lista nie może być elementem zbioru (użyj krotki)");
-    if (d->keys.size() >= vm.limits.maxCollection) vm.error("Zbiór jest za duży");
+    if (x.isObj() && x.o->type == OT::List && !((ObjList*)x.o)->tuple) vm.fail("TypeError", "A list cannot be a set element (use a tuple)");
+    if (d->keys.size() >= vm.limits.maxCollection) vm.error("Set is too large");
     d->set(x, Value::nil());
 }
 
@@ -159,7 +161,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                 }
             } else {
                 const std::string& sep = asStr(*this, a[0], "split")->s;
-                if (sep.empty()) error("split(): pusty separator");
+                if (sep.empty()) error("split(): empty separator");
                 size_t st = 0, k;
                 while ((k = s.find(sep, st)) != std::string::npos) { out.push_back(strv(s.substr(st, k - st))); st = k + sep.size(); }
                 out.push_back(strv(s.substr(st)));
@@ -176,7 +178,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             needArgs(*this, "join", argc, 1, 1);
             std::string out;
             auto items = toVec(*this, a[0]);
-            for (size_t i = 0; i < items.size(); i++) { if (i) out += s; out += toStr(items[i]); if (out.size() > limits.maxString) error("Napis byłby za długi"); }
+            for (size_t i = 0; i < items.size(); i++) { if (i) out += s; out += toStr(items[i]); if (out.size() > limits.maxString) error("String would be too long"); }
             return strv(out);
         }
         if (m == "replace") {
@@ -184,14 +186,14 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             const std::string& from = asStr(*this, a[0], "replace")->s; const std::string& to = asStr(*this, a[1], "replace")->s;
             if (from.empty()) return recv;
             std::string out; size_t st = 0, k; int64_t limit = argc > 2 ? intArg(a[2], "replace") : -1;
-            while ((k = s.find(from, st)) != std::string::npos && limit != 0) { out += s.substr(st, k - st) + to; st = k + from.size(); limit--; if (out.size() > limits.maxString) error("Napis byłby za długi"); }
+            while ((k = s.find(from, st)) != std::string::npos && limit != 0) { out += s.substr(st, k - st) + to; st = k + from.size(); limit--; if (out.size() > limits.maxString) error("String would be too long"); }
             return strv(out + s.substr(st));
         }
         if (m == "startswith") return Value::boolean(s.rfind(asStr(*this, a[0], m.c_str())->s, 0) == 0);
         if (m == "endswith") { auto& t = asStr(*this, a[0], m.c_str())->s; return Value::boolean(s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0); }
         if (m == "find" || m == "index") {
             size_t k = s.find(asStr(*this, a[0], m.c_str())->s);
-            if (k == std::string::npos) { if (m == "index") error("Nie znaleziono podnapisu"); return Value::num(-1); }
+            if (k == std::string::npos) { if (m == "index") error("Substring not found"); return Value::num(-1); }
             return Value::num((double)k);
         }
         if (m == "count") {
@@ -212,7 +214,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             char fill = m == "zfill" ? '0' : (argc > 1 ? asStr(*this, a[1], m.c_str())->s[0] : ' ');
             int64_t n = length(recv);
             if (w <= n) return recv;
-            if (w > (int64_t)limits.maxString) error("Za długi napis");
+            if (w > (int64_t)limits.maxString) error("String too long");
             std::string pad((size_t)(w - n), fill);
             if (m == "ljust") return strv(s + pad);
             if (m == "center") return strv(pad.substr(0, pad.size() / 2) + s + pad.substr(pad.size() / 2));
@@ -225,12 +227,12 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                 if (s[i] == '}' && i + 1 < s.size() && s[i + 1] == '}') { out += '}'; i++; continue; }
                 if (s[i] == '{') {
                     size_t j = s.find('}', i);
-                    if (j == std::string::npos) error("format(): brak }");
+                    if (j == std::string::npos) error("format(): missing }");
                     std::string inner = s.substr(i + 1, j - i - 1);
                     std::string field = inner.substr(0, inner.find(':'));
                     Value v;
-                    if (field.empty()) { if (k >= argc) error("format(): za mało argumentów"); v = a[k++]; }
-                    else if (std::isdigit((unsigned char)field[0])) { int idx = std::stoi(field); if (idx >= argc) error("format(): zły indeks"); v = a[idx]; }
+                    if (field.empty()) { if (k >= argc) error("format(): not enough arguments"); v = a[k++]; }
+                    else if (std::isdigit((unsigned char)field[0])) { int idx = std::stoi(field); if (idx >= argc) error("format(): bad index"); v = a[idx]; }
                     else { v = kwarg(kw, field.c_str()); }
                     out += toStr(v);
                     i = j;
@@ -247,10 +249,10 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         auto& v = l->v;
         bool mut = !l->tuple;
         if (m == "count") { int64_t n = 0; for (auto& x : v) if (equal(x, a[0])) n++; return Value::num((double)n); }
-        if (m == "index") { for (size_t i = 0; i < v.size(); i++) if (equal(v[i], a[0])) return Value::num((double)i); error("Elementu nie ma na liście"); }
+        if (m == "index") { for (size_t i = 0; i < v.size(); i++) if (equal(v[i], a[0])) return Value::num((double)i); error("Item not in list"); }
         if (mut) {
-            if (m == "append") { needArgs(*this, "append", argc, 1, 1); if (v.size() >= limits.maxCollection) error("Lista jest za duża"); v.push_back(a[0]); return Value::nil(); }
-            if (m == "extend") { auto items = toVec(*this, a[0]); if (v.size() + items.size() > limits.maxCollection) error("Lista jest za duża"); v.insert(v.end(), items.begin(), items.end()); return Value::nil(); }
+            if (m == "append") { needArgs(*this, "append", argc, 1, 1); if (v.size() >= limits.maxCollection) error("List is too large"); v.push_back(a[0]); return Value::nil(); }
+            if (m == "extend") { auto items = toVec(*this, a[0]); if (v.size() + items.size() > limits.maxCollection) error("List is too large"); v.insert(v.end(), items.begin(), items.end()); return Value::nil(); }
             if (m == "insert") {
                 needArgs(*this, "insert", argc, 2, 2);
                 int64_t i = intArg(a[0], "insert"), n = (int64_t)v.size();
@@ -260,17 +262,17 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                 return Value::nil();
             }
             if (m == "pop") {
-                if (v.empty()) error("pop() z pustej listy");
+                if (v.empty()) error("pop() from an empty list");
                 int64_t i = argc > 0 ? intArg(a[0], "pop") : (int64_t)v.size() - 1, n = (int64_t)v.size();
                 if (i < 0) i += n;
-                if (i < 0 || i >= n) error("pop(): indeks poza zakresem");
+                if (i < 0 || i >= n) error("pop(): index out of range");
                 Value r = v[i];
                 v.erase(v.begin() + i);
                 return r;
             }
             if (m == "remove") {
                 for (size_t i = 0; i < v.size(); i++) if (equal(v[i], a[0])) { v.erase(v.begin() + i); return Value::nil(); }
-                error("remove(): elementu nie ma na liście");
+                error("remove(): item not in list");
             }
             if (m == "clear") { v.clear(); return Value::nil(); }
             if (m == "reverse") { std::reverse(v.begin(), v.end()); return Value::nil(); }
@@ -286,7 +288,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
     if (recv.isObj() && recv.o->type == OT::Vec) {
         auto* w = (ObjVec*)recv.o;
         auto other = [&](int i) -> ObjVec* {
-            if (i >= argc || !a[i].isObj() || a[i].o->type != OT::Vec) fail("TypeError", "Vec3." + m + "(): oczekiwano Vec3");
+            if (i >= argc || !a[i].isObj() || a[i].o->type != OT::Vec) fail("TypeError", "Vec3." + m + "(): expected Vec3");
             return (ObjVec*)a[i].o;
         };
         auto len = [](double x, double y, double z) { return std::sqrt(x * x + y * y + z * z); };
@@ -305,7 +307,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
     if (recv.isObj() && recv.o->type == OT::Dict && ((ObjDict*)recv.o)->isSet) {
         auto* d = (ObjDict*)recv.o;
         auto other = [&](int i) {
-            if (i >= argc) error(m + "(): brak argumentu");
+            if (i >= argc) error(m + "(): missing argument");
             ObjDict* o = dict(); o->isSet = true;
             roots.push_back(Value::obj(o));
             for (auto& x : toVec(*this, a[i])) o->set(x, Value::nil());
@@ -318,10 +320,10 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             return r;
         };
         if (m == "add") { setAdd(*this, d, a[0]); return Value::nil(); }
-        if (m == "remove") { if (!d->erase(a[0])) fail("KeyError", "Brak elementu " + toStr(a[0], true) + " w zbiorze"); return Value::nil(); }
+        if (m == "remove") { if (!d->erase(a[0])) fail("KeyError", "Item not found: " + toStr(a[0], true) + " in set"); return Value::nil(); }
         if (m == "discard") { d->erase(a[0]); return Value::nil(); }
         if (m == "has") return Value::boolean(d->find(a[0]) != nullptr);
-        if (m == "pop") { if (d->keys.empty()) fail("KeyError", "pop() z pustego zbioru"); Value k = d->keys.back(); d->erase(k); return k; }
+        if (m == "pop") { if (d->keys.empty()) fail("KeyError", "pop() from an empty set"); Value k = d->keys.back(); d->erase(k); return k; }
         if (m == "clear") { d->clear(); return Value::nil(); }
         if (m == "copy") { ObjDict* c = dict(); c->isSet = true; c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
         if (m == "update") { for (int i = 0; i < argc; i++) for (auto& x : toVec(*this, a[i])) setAdd(*this, d, x); return Value::nil(); }
@@ -349,12 +351,12 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         }
         if (m == "pop") {
             Value* v = d->find(a[0]);
-            if (!v) { if (argc > 1) return a[1]; error("Brak klucza " + toStr(a[0], true)); }
+            if (!v) { if (argc > 1) return a[1]; error("Key not found: " + toStr(a[0], true)); }
             Value r = *v; d->erase(a[0]); return r;
         }
         if (m == "setdefault") { Value* v = d->find(a[0]); if (v) return *v; Value def = argc > 1 ? a[1] : Value::nil(); d->set(a[0], def); return def; }
         if (m == "update") {
-            if (argc > 0) { if (!a[0].isObj() || a[0].o->type != OT::Dict) error("update(): oczekiwano słownika"); auto* o = (ObjDict*)a[0].o; for (size_t i = 0; i < o->keys.size(); i++) d->set(o->keys[i], o->vals[i]); }
+            if (argc > 0) { if (!a[0].isObj() || a[0].o->type != OT::Dict) error("update(): expected a dict"); auto* o = (ObjDict*)a[0].o; for (size_t i = 0; i < o->keys.size(); i++) d->set(o->keys[i], o->vals[i]); }
             if (kw) for (auto& [k, v] : *kw) d->set(Value::obj(k), v);
             return Value::nil();
         }
@@ -382,14 +384,14 @@ void VM::builtins() {
         double st = 0, en, step = 1;
         if (argc == 1) en = (double)vm.intArg(a[0], "range");
         else { st = (double)vm.intArg(a[0], "range"); en = (double)vm.intArg(a[1], "range"); if (argc == 3) step = (double)vm.intArg(a[2], "range"); }
-        if (step == 0) vm.error("range(): krok nie może być 0");
+        if (step == 0) vm.error("range(): step must not be zero");
         return Value::obj(vm.alloc<ObjRange>(st, en, step));
     });
     def("int", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc == 0) return Value::num(0);
         if (a[0].isObj() && a[0].o->type == OT::Str) {
             try { size_t k; double d = std::stod(((ObjStr*)a[0].o)->s, &k); return Value::num(std::trunc(d)); }
-            catch (...) { vm.fail("ValueError", "int(): to nie liczba: " + vm.toStr(a[0], true)); }
+            catch (...) { vm.fail("ValueError", "invalid literal for int(): " + vm.toStr(a[0], true)); }
         }
         return Value::num(std::trunc(vm.numArg(a[0], "int")));
     });
@@ -398,7 +400,7 @@ void VM::builtins() {
         if (a[0].isObj() && a[0].o->type == OT::Str) {
             auto& s = ((ObjStr*)a[0].o)->s;
             if (s == "inf") return Value::num(INFINITY);
-            try { return Value::num(std::stod(s)); } catch (...) { vm.fail("ValueError", "float(): to nie liczba: " + vm.toStr(a[0], true)); }
+            try { return Value::num(std::stod(s)); } catch (...) { vm.fail("ValueError", "could not convert string to float: " + vm.toStr(a[0], true)); }
         }
         return Value::num(vm.numArg(a[0], "float"));
     });
@@ -409,7 +411,7 @@ void VM::builtins() {
     auto minmax = [](bool isMax) {
         return [isMax](VM& vm, int argc, Value* a, const KwArgs* kw) {
             ValVec v = argc == 1 ? toVec(vm, a[0]) : ValVec(a, a + argc);
-            if (v.empty()) { Value d = kwarg(kw, "default"); if (kw && !d.isNil()) return d; vm.error(isMax ? "max() z pustej listy" : "min() z pustej listy"); }
+            if (v.empty()) { Value d = kwarg(kw, "default"); if (kw && !d.isNil()) return d; vm.error(isMax ? "max() of an empty list" : "min() of an empty list"); }
             Value key = kwarg(kw, "key");
             Value best = v[0];
             Value bk = key.isNil() ? best : vm.callValue(key, 1, &best);
@@ -458,7 +460,7 @@ void VM::builtins() {
         vm.roots.push_back(Value::obj(d));
         if (argc > 0) {
             if (a[0].isObj() && a[0].o->type == OT::Dict) { auto* o = (ObjDict*)a[0].o; for (size_t i = 0; i < o->keys.size(); i++) d->set(o->keys[i], o->vals[i]); }
-            else for (auto& p : toVec(vm, a[0])) { auto pv = toVec(vm, p); if (pv.size() != 2) vm.error("dict(): oczekiwano par"); d->set(pv[0], pv[1]); }
+            else for (auto& p : toVec(vm, a[0])) { auto pv = toVec(vm, p); if (pv.size() != 2) vm.error("dict(): expected pairs"); d->set(pv[0], pv[1]); }
         }
         if (kw) for (auto& [k, v] : *kw) d->set(Value::obj(k), v);
         vm.roots.pop_back();
@@ -546,7 +548,7 @@ void VM::builtins() {
     });
     def("ord", [](VM& vm, int, Value* a, const KwArgs*) {
         auto& s = asStr(vm, a[0], "ord")->s;
-        if (s.empty()) vm.error("ord(): pusty napis");
+        if (s.empty()) vm.error("ord(): empty string");
         unsigned char c = s[0];
         if (c < 0x80) return Value::num(c);
         if ((c & 0xE0) == 0xC0 && s.size() > 1) return Value::num(((c & 0x1F) << 6) | (s[1] & 0x3F));
@@ -618,12 +620,12 @@ void VM::builtins() {
     });
     rf("randrange", [](VM& vm, int argc, Value* a, const KwArgs*) {
         int64_t x = argc > 1 ? vm.intArg(a[0], "randrange") : 0, y = vm.intArg(a[argc > 1 ? 1 : 0], "randrange");
-        if (y <= x) vm.error("randrange(): pusty zakres");
+        if (y <= x) vm.error("randrange(): empty range");
         return Value::num((double)std::uniform_int_distribution<int64_t>(x, y - 1)(vm.rng));
     });
     rf("choice", [](VM& vm, int, Value* a, const KwArgs*) {
         auto v = toVec(vm, a[0]);
-        if (v.empty()) vm.error("choice() z pustej listy");
+        if (v.empty()) vm.error("choice() from an empty list");
         return v[std::uniform_int_distribution<size_t>(0, v.size() - 1)(vm.rng)];
     });
     rf("shuffle", [](VM& vm, int, Value* a, const KwArgs*) { auto* l = asList(vm, a[0], "shuffle"); std::shuffle(l->v.begin(), l->v.end(), vm.rng); return Value::nil(); });
@@ -642,15 +644,15 @@ void VM::builtins() {
         if (argc == 1 && a[0].isObj() && a[0].o->type == OT::Vec) { auto* w = (ObjVec*)a[0].o; return vm.vec(w->x, w->y, w->z); }
         if (argc == 1 && a[0].isObj() && a[0].o->type == OT::List) {
             auto& l = ((ObjList*)a[0].o)->v;
-            if (l.size() != 3) vm.fail("ValueError", "Vec3((x, y, z)): potrzebne 3 liczby");
+            if (l.size() != 3) vm.fail("ValueError", "Vec3((x, y, z)): exactly 3 numbers required");
             for (int i = 0; i < 3; i++) c[i] = vm.numArg(l[i], "Vec3");
         } else {
-            if (argc > 3) vm.fail("TypeError", "Vec3(x, y, z): za dużo argumentów");
+            if (argc > 3) vm.fail("TypeError", "Vec3(x, y, z): too many arguments");
             for (int i = 0; i < argc; i++) c[i] = vm.numArg(a[i], "Vec3");
         }
         if (kw) for (auto& [k, v] : *kw) {
             if (k->s == "x") c[0] = vm.numArg(v, "Vec3"); else if (k->s == "y") c[1] = vm.numArg(v, "Vec3"); else if (k->s == "z") c[2] = vm.numArg(v, "Vec3");
-            else vm.fail("TypeError", "Vec3() nie ma parametru '" + k->s + "'");
+            else vm.fail("TypeError", "Vec3() got an unexpected keyword argument '" + k->s + "'");
         }
         return vm.vec(c[0], c[1], c[2]);
     });
@@ -658,7 +660,7 @@ void VM::builtins() {
     // ---- część języka napisana w VX: klasy błędów i zdarzenia
     run(LANG_PRELUDE, "vx");
     for (const char* n : {"Error", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError",
-                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError"}) {
+                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError"}) {
         Value c = global(n);
         if (c.isObj() && c.o->type == OT::Class) errClasses[n] = (ObjClass*)c.o;
     }

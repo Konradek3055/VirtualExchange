@@ -57,14 +57,11 @@ Platforms:
 
 ### Known debts (fix before new features)
 
-1. **Error messages and docs are in Polish.** VX must be English: keywords (already English), error messages, stdlib names, docs and examples. Plan:
-   - move every message to one table `vx/messages.h` with English text;
-   - keep an optional Polish catalog only for the VirtualExchange app UI;
-   - update tests to the English messages.
+1. **English:** **done for the VX core and the `vx` CLI.** All messages of the lexer, parser, compiler, VM, builtins and CLI are now English, type names follow Python (`int`, `float`, `str`, `list`, …), and the errors read `Line N: …`. Still Polish: VXScript game-API messages in `engine.cpp`, editor UI texts, code comments and the old docs (`docs/VX_JEZYK.md`, `docs/VX_vs_PYTHON.md`).
 2. **Numbers are one `double`.** Integers are exact only to 2^53. Planned: a separate `int` (int64 with an overflow check, big-int later) next to `float`.
 3. **Values are 16 bytes.** NaN-boxing to 8 bytes would speed up allocation-heavy code (currently about 2x slower than CPython). It must come as its own stage with benchmarks.
 4. **Missing language features:**
-   - `import` of other `.vx` files;
+   - ~~`import` of other `.vx` files~~ **done**: each module has its own globals, with builtins as the fallback. Modules are cached and run once; circular imports raise `ImportError`. `from m import *` skips `_private` names, and `import a.b as x` loads `a/b.vx` or `a/b/init.vx`. The host supplies `VM::moduleLoader`: the `vx` CLI uses the program's folder plus `VX_PATH`, and the sandbox has no loader, so it gets no file access;
    - generators (`yield`);
    - `match`;
    - stack traces with every frame.

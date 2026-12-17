@@ -931,8 +931,8 @@ void Editor::openScript(const std::string& file, int line) {
     codeErrorLine = -1;
     code->ClearMarkers();
     if (!codeError.empty()) {
-        size_t p = codeError.find("Linia ");
-        if (p != std::string::npos) codeErrorLine = std::atoi(codeError.c_str() + p + 6);
+        size_t p = codeError.find("Line ");
+        if (p != std::string::npos) codeErrorLine = std::atoi(codeError.c_str() + p + 5);
         if (codeErrorLine > 0) code->AddMarker((size_t)codeErrorLine - 1, IM_COL32(200, 40, 40, 255), IM_COL32(160, 30, 30, 90), codeError, codeError);
     }
     if (line > 0) { code->SetCursor(TextEditor::DocPos((size_t)line - 1, 0)); code->ScrollToLine((size_t)line - 1); }
@@ -994,8 +994,8 @@ void Editor::scriptPanel() {
         code->ClearMarkers();
         codeErrorLine = -1;
         if (!codeError.empty()) {
-            size_t p = codeError.find("Linia ");
-            if (p != std::string::npos) codeErrorLine = std::atoi(codeError.c_str() + p + 6);
+            size_t p = codeError.find("Line ");
+            if (p != std::string::npos) codeErrorLine = std::atoi(codeError.c_str() + p + 5);
             if (codeErrorLine > 0) code->AddMarker((size_t)codeErrorLine - 1, IM_COL32(200, 40, 40, 255), IM_COL32(160, 30, 30, 90), codeError, codeError);
         }
         dirty = true;
@@ -1018,15 +1018,15 @@ void Editor::consolePanel() {
     ImGui::Separator();
     ImGui::BeginChild("log");
     auto line = [&](const std::string& l, bool game) {
-        bool err = l.find("Błąd") != std::string::npos || l.find("błąd") != std::string::npos || l.find("Linia ") != std::string::npos || l.rfind("Brak ", 0) == 0;
+        bool err = l.find("Błąd") != std::string::npos || l.find("błąd") != std::string::npos || l.find("Line ") != std::string::npos || l.rfind("Brak ", 0) == 0;
         if (onlyErrors && !err) return;
         if (err) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.45f, 1));
         else if (game) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.75f, 0.88f, 1, 1));
         ImGui::TextWrapped("%s%s", game ? "[gra] " : "", l.c_str());
         if (err || game) ImGui::PopStyleColor();
         if (err && ImGui::IsItemClicked()) {
-            size_t p = l.find("Linia ");
-            int ln = p != std::string::npos ? std::atoi(l.c_str() + p + 6) : -1;
+            size_t p = l.find("Line ");
+            int ln = p != std::string::npos ? std::atoi(l.c_str() + p + 5) : -1;
             for (auto& [f, c] : proj["scripts"].fields()) if (l.find(f) != std::string::npos) { openScript(f, ln); ImGui::SetWindowFocus("Skrypty"); return; }
             if (ln > 0) { openScript(codeFile, ln); ImGui::SetWindowFocus("Skrypty"); }
         }

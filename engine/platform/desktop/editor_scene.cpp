@@ -572,8 +572,8 @@ void Editor::gameView(float dt) {
         ImGui::SetCursorScreenPos(ImVec2(origin.x + 10, origin.y + h - 60));
         if (ImGui::Button("Pokaż błąd w skrypcie")) {
             std::string e = play->error();
-            size_t ln = e.find("Linia ");
-            int line = ln != std::string::npos ? std::atoi(e.c_str() + ln + 6) : -1;
+            size_t ln = e.find("Line ");
+            int line = ln != std::string::npos ? std::atoi(e.c_str() + ln + 5) : -1;
             for (auto& [f, c] : proj["scripts"].fields()) if (e.find(f) != std::string::npos) { openScript(f, line); break; }
             if (line > 0 && e.find(".vx") == std::string::npos) openScript(codeFile, line);
         }

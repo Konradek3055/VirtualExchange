@@ -37,7 +37,7 @@ public:
                     while (col < indents.back()) {
                         indents.pop_back();
                         out.push_back({TT::Dedent, "", line});
-                        if (col > indents.back()) throw VxError("Niespójne wcięcie", line);
+                        if (col > indents.back()) throw VxError("Inconsistent indentation", line);
                     }
                 }
             }
@@ -92,7 +92,7 @@ private:
             i += 2;
             std::string bits;
             while (i < src.size() && (src[i] == '0' || src[i] == '1' || src[i] == '_')) { if (src[i] != '_') bits += src[i]; i++; }
-            if (bits.empty() || bits.size() > 62) throw VxError("Zła liczba dwójkowa", line);
+            if (bits.empty() || bits.size() > 62) throw VxError("Invalid binary literal", line);
             out.push_back({TT::Num, src.substr(st, i - st), line, (double)std::stoll(bits, nullptr, 2)});
             return;
         }
@@ -104,7 +104,7 @@ private:
         }
         std::string t;
         for (size_t k = st; k < i; k++) if (src[k] != '_') t += src[k];
-        try { out.push_back({TT::Num, t, line, std::stod(t)}); } catch (...) { throw VxError("Zła liczba: " + t, line); }
+        try { out.push_back({TT::Num, t, line, std::stod(t)}); } catch (...) { throw VxError("Invalid number: " + t, line); }
     }
 
     void str(bool f) {
@@ -114,11 +114,11 @@ private:
         std::string sb;
         int startLine = line;
         while (true) {
-            if (i >= src.size()) throw VxError("Niezamknięty napis", startLine);
+            if (i >= src.size()) throw VxError("Unterminated string", startLine);
             char c = src[i];
             if (triple && src.compare(i, 3, std::string(3, q)) == 0) { i += 3; break; }
             if (!triple && c == q) { i++; break; }
-            if (!triple && c == '\n') throw VxError("Niezamknięty napis", startLine);
+            if (!triple && c == '\n') throw VxError("Unterminated string", startLine);
             if (c == '\n') line++;
             if (c == '\\' && i + 1 < src.size()) {
                 char n = src[i + 1];
@@ -146,7 +146,7 @@ private:
         for (auto o : ops2) if (src.compare(i, 2, o) == 0) { out.push_back({TT::Op, o, line}); i += 2; return; }
         char c = src[i];
         if (std::string("+-*/%<>=()[]{},:.;@&|^~").find(c) == std::string::npos)
-            throw VxError(std::string("Nieznany znak '") + c + "'", line);
+            throw VxError(std::string("Unexpected character '") + c + "'", line);
         if (c == '(' || c == '[' || c == '{') depth++;
         if (c == ')' || c == ']' || c == '}') depth = depth > 0 ? depth - 1 : 0;
         out.push_back({TT::Op, std::string(1, c), line});
@@ -176,7 +176,7 @@ public:
     int nest = 0;
     struct Nest {
         Parser& p;
-        Nest(Parser& pp, int line) : p(pp) { if (++p.nest > 150) throw VxError("Za głęboko zagnieżdżony kod (limit 150 poziomów)", line); }
+        Nest(Parser& pp, int line) : p(pp) { if (++p.nest > 150) throw VxError("Code nested too deeply (limit 150 levels)", line); }
         ~Nest() { p.nest--; }
     };
 
@@ -202,21 +202,21 @@ private:
     bool at(const char* s) { const Tok& t = peek(); return (t.t == TT::Op || t.t == TT::Name) && t.s == s; }
     bool accept(const char* s) { if (at(s)) { p++; return true; } return false; }
     void expect(const char* s) {
-        if (!at(s)) throw VxError(std::string("Oczekiwano '") + s + "', jest '" + describe(peek()) + "'", peek().line);
+        if (!at(s)) throw VxError(std::string("Expected '") + s + "', got '" + describe(peek()) + "'", peek().line);
         p++;
     }
     static std::string describe(const Tok& t) {
         switch (t.t) {
-            case TT::Newline: return "koniec linii";
-            case TT::Indent: return "wcięcie";
-            case TT::Dedent: return "koniec bloku";
-            case TT::Eof: return "koniec pliku";
+            case TT::Newline: return "end of line";
+            case TT::Indent: return "indent";
+            case TT::Dedent: return "end of block";
+            case TT::Eof: return "end of file";
             default: return t.s;
         }
     }
     std::string name() {
         const Tok& t = next();
-        if (t.t != TT::Name || KEYWORDS.count(t.s)) throw VxError("Oczekiwano nazwy, jest '" + describe(t) + "'", t.line);
+        if (t.t != TT::Name || KEYWORDS.count(t.s)) throw VxError("Expected a name, got '" + describe(t) + "'", t.line);
         return t.s;
     }
 
@@ -231,7 +231,7 @@ private:
             return out;
         }
         p++;
-        if (peek().t != TT::Indent) throw VxError("Oczekiwano wcięcia (bloku kodu)", peek().line);
+        if (peek().t != TT::Indent) throw VxError("Expected an indented block", peek().line);
         p++;
         while (peek().t != TT::Dedent && peek().t != TT::Eof) {
             if (peek().t == TT::Newline) { p++; continue; }
@@ -251,10 +251,10 @@ private:
             std::vector<EP> decos;
             while (accept("@")) {
                 decos.push_back(expr());
-                if (peek().t != TT::Newline) throw VxError("Po dekoratorze oczekiwano nowej linii", peek().line);
+                if (peek().t != TT::Newline) throw VxError("Expected a new line after the decorator", peek().line);
                 p++;
             }
-            if (!(at("def") || at("class"))) throw VxError("Dekorator musi stać przed def albo class", peek().line);
+            if (!(at("def") || at("class"))) throw VxError("A decorator must be followed by def or class", peek().line);
             SP s = compound();
             s->decos = std::move(decos);
             out.push_back(std::move(s));
@@ -263,7 +263,7 @@ private:
         out.push_back(simple());
         while (accept(";")) { if (peek().t == TT::Newline) break; out.push_back(simple()); }
         if (peek().t == TT::Newline) p++;
-        else if (peek().t != TT::Eof && peek().t != TT::Dedent) throw VxError("Niespodziewane '" + describe(peek()) + "'", peek().line);
+        else if (peek().t != TT::Eof && peek().t != TT::Dedent) throw VxError("Unexpected '" + describe(peek()) + "'", peek().line);
     }
 
     SP compound() {
@@ -324,11 +324,11 @@ private:
             s->names.push_back(nm);
         }
         if (accept("else")) {
-            if (s->conds.empty()) throw VxError("else w try wymaga co najmniej jednego except", t.line);
+            if (s->conds.empty()) throw VxError("'else' in try requires at least one except", t.line);
             s->orelse = block();
         }
         if (accept("finally")) s->fin = block();
-        if (s->conds.empty() && s->fin.empty()) throw VxError("try wymaga except albo finally", t.line);
+        if (s->conds.empty() && s->fin.empty()) throw VxError("try requires except or finally", t.line);
         return s;
     }
 
@@ -427,7 +427,7 @@ private:
         switch (e->k) {
             case EK::Name: case EK::Index: case EK::Attr: case EK::Slice: return;
             case EK::List: case EK::Tuple: for (auto& x : e->items) checkTarget(x.get()); return;
-            default: throw VxError("Nie można przypisać do tego wyrażenia", e->line);
+            default: throw VxError("Cannot assign to this expression", e->line);
         }
     }
 
@@ -588,13 +588,13 @@ private:
                 auto c = std::make_unique<Expr>(EK::Call, t.line);
                 c->a = std::move(e);
                 while (!at(")")) {
-                    if (accept("**")) { if (c->starKw) throw VxError("Dozwolone jedno **słownik w wywołaniu", t.line); c->starKw = expr(); }
-                    else if (accept("*")) { if (c->starArgs) throw VxError("Dozwolone jedno *lista w wywołaniu", t.line); c->starArgs = expr(); }
+                    if (accept("**")) { if (c->starKw) throw VxError("Only one **dict is allowed in a call", t.line); c->starKw = expr(); }
+                    else if (accept("*")) { if (c->starArgs) throw VxError("Only one *list is allowed in a call", t.line); c->starArgs = expr(); }
                     else if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == "=") {
                         c->ops.push_back(next().s); p++;
                         c->items2.push_back(expr());
                     } else {
-                        if (c->starArgs || c->starKw) throw VxError("Zwykły argument nie może stać po *lista / **słownik", t.line);
+                        if (c->starArgs || c->starKw) throw VxError("Positional argument cannot follow *list / **dict", t.line);
                         EP a = expr();
                         if (at("for")) a = comprehension(std::move(a), t.line, nullptr);
                         c->items.push_back(std::move(a));
@@ -652,7 +652,7 @@ private:
                 if (t.s == "None") return std::make_unique<Expr>(EK::Nil, t.line);
                 if (t.s == "True") return std::make_unique<Expr>(EK::True, t.line);
                 if (t.s == "False") return std::make_unique<Expr>(EK::False, t.line);
-                if (KEYWORDS.count(t.s)) throw VxError("Niespodziewane słowo '" + t.s + "'", t.line);
+                if (KEYWORDS.count(t.s)) throw VxError("Unexpected keyword '" + t.s + "'", t.line);
                 { auto e = std::make_unique<Expr>(EK::Name, t.line); e->s = t.s; return e; }
             case TT::Op:
                 if (t.s == "(") {
@@ -712,7 +712,7 @@ private:
                 break;
             default: break;
         }
-        throw VxError("Niespodziewane '" + describe(t) + "'", t.line);
+        throw VxError("Unexpected '" + describe(t) + "'", t.line);
     }
 
     EP fstring(const std::string& s, int line) {
@@ -727,7 +727,7 @@ private:
                 int depth = 1;
                 size_t j = i + 1;
                 while (j < s.size() && depth > 0) { if (s[j] == '{') depth++; if (s[j] == '}') depth--; if (depth > 0) j++; }
-                if (j >= s.size()) throw VxError("Niezamknięte { w f-napisie", line);
+                if (j >= s.size()) throw VxError("Unclosed { in f-string", line);
                 std::string inner = s.substr(i + 1, j - i - 1), code = inner, fmt;
                 int d = 0;
                 for (size_t k = 0; k < inner.size(); k++) {

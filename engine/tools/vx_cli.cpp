@@ -8,6 +8,7 @@
 // To ten sam język i ta sama VM co w VX Engine, z tymi samymi zabezpieczeniami (brak dostępu do plików, sieci i systemu).
 // Limity są większe niż w grze (program w konsoli może liczyć dłużej), ale nadal obowiązują.
 #include <chrono>
+#include <cstdlib>
 #include <csignal>
 #include <cstdio>
 #include <fstream>
@@ -33,6 +34,33 @@ static void setupConsole() {
 #endif
 }
 
+static bool readFile(const std::string& path, std::string& out);
+
+// `import name` loads name.vx (dots = subfolders) from the program's folder, then from each folder in VX_PATH.
+static void setupImports(VM& vm, const std::string& baseDir) {
+    std::vector<std::string> dirs{baseDir.empty() ? "." : baseDir};
+    if (const char* env = std::getenv("VX_PATH")) {
+        std::string e = env, cur;
+#ifdef _WIN32
+        const char sep = ';';
+#else
+        const char sep = ':';
+#endif
+        for (char c : e) { if (c == sep) { if (!cur.empty()) dirs.push_back(cur); cur.clear(); } else cur += c; }
+        if (!cur.empty()) dirs.push_back(cur);
+    }
+    vm.moduleLoader = [dirs](const std::string& name, std::string& src, std::string& path) {
+        std::string rel = name;
+        for (char& c : rel) if (c == '.') c = '/';
+        for (auto& d : dirs) {
+            for (std::string cand : {d + "/" + rel + ".vx", d + "/" + rel + "/init.vx"}) {
+                if (readFile(cand, src)) { path = cand; return true; }
+            }
+        }
+        return false;
+    };
+}
+
 static void configure(VM& vm, const std::vector<std::string>& args) {
     vm.limits.instructionsPerRun = 50'000'000'000LL;   // ok. kilka minut liczenia na jedno uruchomienie
     vm.limits.maxDepth = 1000;
@@ -47,7 +75,7 @@ static void configure(VM& vm, const std::vector<std::string>& args) {
         if (kw) for (auto& [k, v] : *kw) {
             if (k->s == "sep") sep = vm.toStr(v);
             else if (k->s == "end") end = vm.toStr(v);
-            else vm.fail("TypeError", "print() nie ma parametru '" + k->s + "'");
+            else vm.fail("TypeError", "print() got an unexpected keyword argument '" + k->s + "'");
         }
         std::string out;
         for (int i = 0; i < argc; i++) { if (i) out += sep; out += vm.toStr(a[i]); }
@@ -59,9 +87,9 @@ static void configure(VM& vm, const std::vector<std::string>& args) {
     vm.defineNative("input", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc > 0) { std::string p = vm.toStr(a[0]); fwrite(p.data(), 1, p.size(), stdout); fflush(stdout); }
         std::string line;
-        if (!std::getline(std::cin, line)) vm.fail("RuntimeError", "input(): koniec danych wejściowych");
+        if (!std::getline(std::cin, line)) vm.fail("RuntimeError", "input(): end of input");
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.size() > vm.limits.maxString) vm.error("input(): za długa linia");
+        if (line.size() > vm.limits.maxString) vm.error("input(): line too long");
         return vm.strv(line);
     });
     vm.defineNative("exit", [](VM& vm, int argc, Value* a, const KwArgs*) -> Value {
@@ -95,7 +123,8 @@ static bool readFile(const std::string& path, std::string& out) {
 static int repl() {
     VM vm;
     configure(vm, {});
-    printf("%s – konsola. Wpisz kod VX; blok (def/if/for…) kończy pusta linia. exit() kończy.\n", VERSION);
+    setupImports(vm, ".");
+    printf("%s – console. Type VX code; an empty line ends a block (def/if/for…). exit() quits.\n", VERSION);
     std::string line;
     while (true) {
         printf(">>> ");
@@ -130,9 +159,9 @@ static int repl() {
                 vm.run(probe + "if __wynik_repl is not None: print(repr(__wynik_repl))", "konsola");
             } else vm.run(code, "konsola");
         } catch (VxError& e) {
-            printf("Błąd: %s\n", e.full().c_str());
+            printf("Error: %s\n", e.full().c_str());
         } catch (std::exception& e) {
-            printf("Błąd: %s\n", e.what());
+            printf("Error: %s\n", e.what());
         }
     }
 }
@@ -143,17 +172,17 @@ int main(int argc, char** argv) {
     std::string a1 = argv[1];
     if (a1 == "--version" || a1 == "-v") { printf("%s\n", VERSION); return 0; }
     if (a1 == "--help" || a1 == "-h") {
-        printf("%s\n\n  vx                     konsola interaktywna\n  vx program.vx [arg…]   uruchom program (argumenty w `args`)\n"
-               "  vx --check program.vx  sprawdź składnię\n  vx --version\n", VERSION);
+        printf("%s\n\n  vx                     interactive console\n  vx program.vx [arg…]   run a program (arguments in `args`)\n"
+               "  vx --check program.vx  check syntax only\n  vx --version\n", VERSION);
         return 0;
     }
     bool checkOnly = a1 == "--check";
     std::string path = checkOnly ? (argc > 2 ? argv[2] : "") : a1;
     std::string src;
-    if (path.empty() || !readFile(path, src)) { fprintf(stderr, "vx: nie mogę otworzyć pliku '%s'\n", path.c_str()); return 2; }
+    if (path.empty() || !readFile(path, src)) { fprintf(stderr, "vx: cannot open file '%s'\n", path.c_str()); return 2; }
     if (checkOnly) {
         std::string err = VM::check(src);
-        if (err.empty()) { printf("%s: składnia poprawna\n", path.c_str()); return 0; }
+        if (err.empty()) { printf("%s: syntax OK\n", path.c_str()); return 0; }
         fprintf(stderr, "%s: %s\n", path.c_str(), err.c_str());
         return 1;
     }
@@ -161,6 +190,8 @@ int main(int argc, char** argv) {
     for (int i = 2; i < argc; i++) args.push_back(argv[i]);
     VM vm;
     configure(vm, args);
+    size_t slash = path.find_last_of("/\\");
+    setupImports(vm, slash == std::string::npos ? "." : path.substr(0, slash));
     try {
         vm.run(src, path);
     } catch (VxError& e) {
@@ -169,7 +200,7 @@ int main(int argc, char** argv) {
         return 1;
     } catch (std::exception& e) {
         fflush(stdout);
-        fprintf(stderr, "%s: błąd: %s\n", path.c_str(), e.what());
+        fprintf(stderr, "%s: error: %s\n", path.c_str(), e.what());
         return 1;
     }
     return 0;

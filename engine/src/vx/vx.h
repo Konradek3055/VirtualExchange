@@ -128,6 +128,7 @@ struct ObjFunc : Obj {
     std::vector<uint32_t> gcache;   // pamięć podręczna zmiennych globalnych: stała → indeks w globals + 1
     bool isMethod = false;
     int npos = 0;               // parametry pozycyjne przed *args
+    ObjDict* globals = nullptr; // module globals (nullptr = the VM's root globals)
     int varargs = -1, varkw = -1;   // sloty *args / **kwargs (−1: brak)
     ObjFunc() : Obj(OT::Func) {}
 };
@@ -254,7 +255,7 @@ struct VxError : std::runtime_error {
     Value payload;          // obiekt błędu zgłoszony przez raise (nil = utworzyć z kind i komunikatu)
     bool fatal = false;     // limit piaskownicy (czas, pamięć): skrypt nie może go złapać przez except
     VxError(const std::string& m, int l = 0, std::string k = {}) : std::runtime_error(m), line(l), kind(std::move(k)) {}
-    std::string full() const { return line > 0 ? "Linia " + std::to_string(line) + ": " + what() : what(); }
+    std::string full() const { return line > 0 ? "Line " + std::to_string(line) + ": " + what() : what(); }
 };
 
 struct Limits {
@@ -357,6 +358,12 @@ struct VM {
     std::vector<Handler> handlers;
     ObjDict* globals;
     ObjDict* modules;
+    /** Loads the source of a module that is not built in: `import name` → (source, path). Not set = file imports
+     *  are disabled (sandbox). The host decides where modules may come from. */
+    std::function<bool(const std::string& name, std::string& source, std::string& path)> moduleLoader;
+    ObjDict* compilingGlobals = nullptr;      // set while compiling a module: functions get these globals
+    std::vector<std::string> importing;       // modules being imported right now (cycle detection)
+    Value importModule(ObjStr* name);
     /** Rejestruje moduł dostępny przez import (np. math, random, silnik). */
     ObjDict* module(const std::string& name);
     ObjUpval* openUpvals = nullptr;
@@ -400,7 +407,7 @@ template <class T, class... A> T* VM::alloc(A&&... a) {
     if (nobjects >= nextGc) gcPending = true;
     if (nobjects >= limits.maxObjects) [[unlikely]] outOfMemory();
     uint8_t cls = 0;
-    static_assert(alignof(T) <= POOL_GRAN, "pula daje wyrównanie 16 B");
+    static_assert(alignof(T) <= POOL_GRAN, "the pool gives 16-byte alignment");
     void* mem = poolAlloc(sizeof(T), cls);
     T* o;
     try { o = new (mem) T(std::forward<A>(a)...); } catch (...) { poolFree(mem, cls, cls ? 0 : sizeof(T)); throw; }
