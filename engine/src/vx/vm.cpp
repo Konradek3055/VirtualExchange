@@ -215,7 +215,7 @@ Value VM::makeError(const std::string& kind, const std::string& msg) {
 static ObjClass* errorBase(VM& vm, ObjClass* c) {
     auto it = vm.errClasses.find("Error");
     if (it == vm.errClasses.end()) return nullptr;
-    for (; c; c = c->base) if (c == it->second) return c;
+    if (c && c->isSubclassOf(it->second)) return c;
     return nullptr;
 }
 
@@ -267,7 +267,8 @@ void VM::markObj(Obj* root) {
             }
             case OT::Upval: pv(((ObjUpval*)o)->closed); pv(*((ObjUpval*)o)->loc); break;
             case OT::Native: pv(((ObjNative*)o)->self); break;
-            case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->base); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
+            case OT::Desc: { auto* d = (ObjDesc*)o; pv(d->fn); pv(d->setter); break; }
+            case OT::Class: { auto* c = (ObjClass*)o; push(c->name); push(c->base); for (auto* b : c->bases) push(b); for (auto& kv : c->methods) { push(kv.first); pv(kv.second); } break; }
             case OT::Inst: { auto* i = (ObjInst*)o; push(i->cls); for (auto& kv : i->fields) { push(kv.first); pv(kv.second); } break; }
             case OT::Bound: pv(((ObjBound*)o)->self); pv(((ObjBound*)o)->method); break;
             case OT::Range: break;
@@ -333,6 +334,7 @@ const char* VM::typeName(Value v) {
                 case OT::Inst: return ((ObjInst*)v.o)->cls->name->s.c_str();
                 case OT::Range: return "range";
                 case OT::Gen: return "generator";
+                case OT::Desc: return ((ObjDesc*)v.o)->kind == ObjDesc::Property ? "property" : ((ObjDesc*)v.o)->kind == ObjDesc::Static ? "staticmethod" : "classmethod";
                 case OT::Vec: return "Vec3";
                 default: return "object";
             }
@@ -577,6 +579,46 @@ void VM::setIndex(Value obj, Value idx, Value v) {
     error(std::string("Cannot modify items of type ") + typeName(obj));
 }
 
+/** Turns a class member into what `obj.name` gives: bound method, static function, class-bound method or property value. */
+Value VM::bindMember(Value self, Value m, ObjClass* cls) {
+    if (m.isObj()) {
+        if (m.o->type == OT::Closure || m.o->type == OT::Native) return Value::obj(alloc<ObjBound>(self, m));
+        if (m.o->type == OT::Desc) {
+            auto* d = (ObjDesc*)m.o;
+            if (d->kind == ObjDesc::Static) return d->fn;
+            if (d->kind == ObjDesc::ClassMethod) return Value::obj(alloc<ObjBound>(Value::obj(cls), d->fn));
+            return callValue(d->fn, 1, &self);       // property getter
+        }
+    }
+    return m;
+}
+
+/** C3 linearisation (the same method resolution order as Python). */
+void VM::computeMro(ObjClass* c) {
+    std::vector<std::vector<ObjClass*>> seqs;
+    for (auto* b : c->bases) seqs.push_back(b->mro.empty() ? std::vector<ObjClass*>{b} : b->mro);
+    seqs.push_back(c->bases);
+    std::vector<ObjClass*> out{c};
+    while (true) {
+        bool any = false;
+        for (auto& s : seqs) if (!s.empty()) { any = true; break; }
+        if (!any) break;
+        ObjClass* pick = nullptr;
+        for (auto& s : seqs) {
+            if (s.empty()) continue;
+            ObjClass* cand = s.front();
+            bool inTail = false;
+            for (auto& t : seqs) for (size_t i = 1; i < t.size(); i++) if (t[i] == cand) inTail = true;
+            if (!inTail) { pick = cand; break; }
+        }
+        if (!pick) fail("TypeError", "Cannot create a consistent method resolution order (MRO) for class " + c->name->s);
+        out.push_back(pick);
+        for (auto& s : seqs) if (!s.empty() && s.front() == pick) s.erase(s.begin());
+        if (out.size() > 1000) fail("TypeError", "Class hierarchy too deep");
+    }
+    c->mro = std::move(out);
+}
+
 Value VM::getAttr(Value obj, ObjStr* name) {
     if (obj.isObj()) {
         switch (obj.o->type) {
@@ -585,15 +627,23 @@ Value VM::getAttr(Value obj, ObjStr* name) {
                 auto it = in->fields.find(name);
                 if (it != in->fields.end()) return it->second;
                 Value* m = in->cls->lookup(name);
-                if (m) {
-                    if (m->isObj() && (m->o->type == OT::Closure || m->o->type == OT::Native)) return Value::obj(alloc<ObjBound>(obj, *m));
-                    return *m;
-                }
+                if (m) return bindMember(obj, *m, in->cls);
+                static const char* GA = "__getattr__";
+                ObjStr*& gaKey = nameCache[GA];
+                if (!gaKey) gaKey = str(GA);
+                if (Value* ga = in->cls->lookup(gaKey)) { Value args[2] = {obj, Value::obj(name)}; return callValue(*ga, 2, args); }
                 fail("AttributeError", "Object " + in->cls->name->s + " has no attribute '" + name->s + "'");
             }
             case OT::Class: {
                 Value* m = ((ObjClass*)obj.o)->lookup(name);
-                if (m) return *m;
+                if (m) {
+                    if (m->isObj() && m->o->type == OT::Desc) {
+                        auto* d = (ObjDesc*)m->o;
+                        if (d->kind == ObjDesc::Static) return d->fn;
+                        if (d->kind == ObjDesc::ClassMethod) return Value::obj(alloc<ObjBound>(obj, d->fn));
+                    }
+                    return *m;
+                }
                 if (name->s == "__name__") return Value::obj(((ObjClass*)obj.o)->name);
                 fail("AttributeError", "Class " + ((ObjClass*)obj.o)->name->s + " has no attribute '" + name->s + "'");
             }
@@ -601,6 +651,22 @@ Value VM::getAttr(Value obj, ObjStr* name) {
                 if (((ObjDict*)obj.o)->isSet) break;
                 Value* v = ((ObjDict*)obj.o)->find(Value::obj(name));
                 if (v) return *v;
+                break;
+            }
+            case OT::Desc: {
+                auto* d = (ObjDesc*)obj.o;
+                if (d->kind == ObjDesc::Property && (name->s == "setter" || name->s == "getter")) {
+                    bool isSetter = name->s == "setter";
+                    Value self = obj;
+                    return Value::obj(alloc<ObjNative>(name->s, [self, isSetter](VM& vm, int argc, Value* a, const KwArgs*) {
+                        if (argc != 1) vm.fail("TypeError", "property.setter takes 1 argument");
+                        auto* old = (ObjDesc*)self.o;
+                        auto* nd = vm.alloc<ObjDesc>(ObjDesc::Property, isSetter ? old->fn : a[0]);
+                        nd->setter = isSetter ? a[0] : old->setter;
+                        return Value::obj(nd);
+                    }));
+                }
+                if (name->s == "__func__") return d->fn;
                 break;
             }
             case OT::Vec: {
@@ -630,7 +696,21 @@ Value VM::getAttr(Value obj, ObjStr* name) {
 
 void VM::setAttr(Value obj, ObjStr* name, Value v) {
     if (obj.isObj()) {
-        if (obj.o->type == OT::Inst) { ((ObjInst*)obj.o)->fields[name] = v; return; }
+        if (obj.o->type == OT::Inst) {
+            auto* in = (ObjInst*)obj.o;
+            if (!in->cls->methods.empty() || !in->cls->mro.empty()) {
+                Value* m = in->cls->lookup(name);
+                if (m && m->isObj() && m->o->type == OT::Desc && ((ObjDesc*)m->o)->kind == ObjDesc::Property) {
+                    auto* d = (ObjDesc*)m->o;
+                    if (d->setter.isNil()) fail("AttributeError", "property '" + name->s + "' of '" + in->cls->name->s + "' object has no setter");
+                    Value args[2] = {obj, v};
+                    callValue(d->setter, 2, args);
+                    return;
+                }
+            }
+            in->fields[name] = v;
+            return;
+        }
         if (obj.o->type == OT::Dict) { ((ObjDict*)obj.o)->set(Value::obj(name), v); return; }
         if (obj.o->type == OT::Class) { ((ObjClass*)obj.o)->methods[name] = v; return; }
         if (obj.o->type == OT::Vec) {
@@ -715,7 +795,7 @@ bool VM::iterNext(ObjIter* it, Value& out) {
                 bool stop = e.kind == "StopIteration";
                 if (!stop && e.payload.isObj() && e.payload.o->type == OT::Inst) {
                     auto c = errClasses.find("StopIteration");
-                    for (ObjClass* k = ((ObjInst*)e.payload.o)->cls; k && c != errClasses.end(); k = k->base) if (k == c->second) { stop = true; break; }
+                    if (c != errClasses.end() && ((ObjInst*)e.payload.o)->cls->isSubclassOf(c->second)) stop = true;
                 }
                 if (!stop) throw;
                 closeUpvals(st);
@@ -1505,8 +1585,9 @@ void VM::execute(size_t stopDepth) {
                                 if (it != in->fields.end()) { stack[recvIdx] = it->second; callAt(recvIdx, argc, nullptr, false); handled = true; }
                                 else {
                                     Value* m = in->cls->lookup(name);
-                                    if (!m) error("Object " + in->cls->name->s + " has no method '" + name->s + "'");
-                                    if (m->isObj() && m->o->type == OT::Closure) { enterClosure((ObjClosure*)m->o, recvIdx, recvIdx, argc + 1, nullptr, false); }
+                                    if (!m) { stack[recvIdx] = getAttr(recv, name); callAt(recvIdx, argc, nullptr, false); handled = true; }      // __getattr__ or AttributeError
+                                    else if (m->isObj() && m->o->type == OT::Desc) { stack[recvIdx] = bindMember(recv, *m, in->cls); callAt(recvIdx, argc, nullptr, false); }
+                                    else if (m->isObj() && m->o->type == OT::Closure) { enterClosure((ObjClosure*)m->o, recvIdx, recvIdx, argc + 1, nullptr, false); }
                                     else if (m->isObj() && m->o->type == OT::Native) {
                                         Value r;
                                         { NativeScope ns(*this); r = ((ObjNative*)m->o)->fn(*this, argc + 1, &stack[recvIdx], nullptr); }
@@ -1517,7 +1598,7 @@ void VM::execute(size_t stopDepth) {
                             } else if (recv.o->type == OT::Class) {
                                 Value* m = ((ObjClass*)recv.o)->lookup(name);
                                 if (!m) error("Class " + ((ObjClass*)recv.o)->name->s + " has no method '" + name->s + "'");
-                                stack[recvIdx] = *m;
+                                stack[recvIdx] = getAttr(recv, name);
                                 callAt(recvIdx, argc, nullptr, false);
                                 handled = true;
                             } else if (recv.o->type == OT::Dict && !((ObjDict*)recv.o)->isSet) {
@@ -1627,6 +1708,7 @@ void VM::execute(size_t stopDepth) {
                         RELOAD();
                         break;
                     }
+                    case OP_PICK: push(stack[sp - 1 - arg]); break;
                     case OP_GET_ITER: { SAVE(); Value v = pop(); push(iterate(v)); break; }
                     case OP_FOR_ITER: {
                         uint32_t target = *ip++;
@@ -1679,7 +1761,10 @@ void VM::execute(size_t stopDepth) {
                             // class X(object) / class X(Exception) – bazy wbudowane pomijamy
                             break;
                         }
-                        ((ObjClass*)peek().o)->base = (ObjClass*)base.o;
+                        auto* c = (ObjClass*)peek().o;
+                        if (!c->base) c->base = (ObjClass*)base.o;
+                        c->bases.push_back((ObjClass*)base.o);
+                        computeMro(c);
                         break;
                     }
                     case OP_METHOD: {
@@ -1693,14 +1778,15 @@ void VM::execute(size_t stopDepth) {
                         SAVE();
                         Value self = pop();
                         ObjClass* owner = f->cl->owner;
-                        if (!owner || !owner->base) {
-                            // super().__init__() bez klasy bazowej – nic nie robi
+                        // super(): next class after the method's class in the MRO of type(self)
+                        ObjClass* start = self.isObj() && self.o->type == OT::Inst ? ((ObjInst*)self.o)->cls : owner;
+                        Value* m = owner && start ? start->lookupAfter(owner, KSTR(arg)) : nullptr;
+                        if (!m) {
+                            // super().__init__() with no base class – does nothing
                             if (KSTR(arg) == s_init) { push(Value::obj(alloc<ObjNative>("init", [](VM&, int, Value*, const KwArgs*) { return Value::nil(); }))); break; }
-                            error("super(): class has no base class");
+                            fail("AttributeError", "super(): no base class has '" + KSTR(arg)->s + "'");
                         }
-                        Value* m = owner->base->lookup(KSTR(arg));
-                        if (!m) error("Base class has no '" + KSTR(arg)->s + "'");
-                        push(Value::obj(alloc<ObjBound>(self, *m)));
+                        push(bindMember(self, *m, start));
                         break;
                     }
                     case OP_TRY_BEGIN: handlers.push_back({frames.size() - 1, sp, arg}); break;
@@ -1717,8 +1803,7 @@ void VM::execute(size_t stopDepth) {
                         auto isA = [&](Value t) {
                             if (!t.isObj() || t.o->type != OT::Class) { SAVE(); fail("TypeError", "except: expected an exception class"); }
                             if (!exc.isObj() || exc.o->type != OT::Inst) return false;
-                            for (ObjClass* c = ((ObjInst*)exc.o)->cls; c; c = c->base) if (c == (ObjClass*)t.o) return true;
-                            return false;
+                            return ((ObjInst*)exc.o)->cls->isSubclassOf((ObjClass*)t.o);
                         };
                         bool m = false;
                         if (type.isObj() && type.o->type == OT::List) { for (auto& t : ((ObjList*)type.o)->v) if (isA(t)) { m = true; break; } }

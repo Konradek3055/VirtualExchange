@@ -374,7 +374,14 @@ private:
         if (t.s == "class") {
             auto s = std::make_unique<Stmt>(SK::Class, t.line);
             s->name = name();
-            if (accept("(")) { if (!at(")")) s->e = expr(); while (accept(",")) expr(); expect(")"); }
+            if (accept("(")) {          // bases (several allowed); keyword arguments such as metaclass= are not supported
+                while (!at(")")) {
+                    if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == "=") throw VxError("Class keyword arguments (metaclass=…) are not supported", t.line);
+                    s->targets.push_back(expr());
+                    if (!accept(",")) break;
+                }
+                expect(")");
+            }
             s->body = block();
             return s;
         }

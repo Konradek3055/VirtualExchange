@@ -51,7 +51,7 @@ struct Value {
     bool isObj() const { return t == VT::Obj; }
 };
 
-enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen };
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen, Desc };
 
 struct Obj {
     OT type;
@@ -166,13 +166,37 @@ struct ObjNative : Obj {
 
 struct ObjClass : Obj {
     ObjStr* name;
-    ObjClass* base = nullptr;
-    std::unordered_map<ObjStr*, Value> methods;   // metody i atrybuty klasy
+    ObjClass* base = nullptr;                     // first base (kept for simple single-inheritance code paths)
+    std::vector<ObjClass*> bases;                 // all bases, in declaration order
+    std::vector<ObjClass*> mro;                   // C3 linearisation: this class first (empty = only this class)
+    std::unordered_map<ObjStr*, Value> methods;   // methods and class attributes
     explicit ObjClass(ObjStr* n) : Obj(OT::Class), name(n) {}
     Value* lookup(ObjStr* k) {
-        for (ObjClass* c = this; c; c = c->base) { auto it = c->methods.find(k); if (it != c->methods.end()) return &it->second; }
+        if (mro.empty()) { auto it = methods.find(k); return it == methods.end() ? nullptr : &it->second; }
+        for (ObjClass* c : mro) { auto it = c->methods.find(k); if (it != c->methods.end()) return &it->second; }
         return nullptr;
     }
+    /** Lookup starting after class `after` in this class's MRO (for super()). */
+    Value* lookupAfter(ObjClass* after, ObjStr* k) {
+        bool past = false;
+        for (ObjClass* c : mro.empty() ? std::vector<ObjClass*>{this} : mro) {
+            if (past) { auto it = c->methods.find(k); if (it != c->methods.end()) return &it->second; }
+            if (c == after) past = true;
+        }
+        return nullptr;
+    }
+    bool isSubclassOf(const ObjClass* k) const {
+        if (k == this) return true;
+        for (ObjClass* c : mro) if (c == k) return true;
+        return false;
+    }
+};
+
+/** Descriptor stored in a class: staticmethod, classmethod or property (getter + optional setter). */
+struct ObjDesc : Obj {
+    enum Kind : uint8_t { Static, ClassMethod, Property } kind;
+    Value fn, setter;
+    ObjDesc(Kind k, Value f) : Obj(OT::Desc), kind(k), fn(f) {}
 };
 
 /** Pola obiektu: tablica par (kolejność dodania) + przy większej liczbie pól mały indeks mieszający.
@@ -408,6 +432,8 @@ struct VM {
     ObjDict* compilingGlobals = nullptr;      // set while compiling a module: functions get these globals
     std::vector<std::string> importing;       // modules being imported right now (cycle detection)
     Value importModule(ObjStr* name);
+    Value bindMember(Value self, Value m, ObjClass* cls);
+    void computeMro(ObjClass* c);
     /** json module (pure; every profile). Called by the VM constructor. */
     void installJson();
     /** Standard profile: fs, os, socket, http. Only for trusted hosts like the `vx` program – never for games. */

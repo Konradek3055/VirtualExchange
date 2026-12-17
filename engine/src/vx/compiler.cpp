@@ -400,17 +400,25 @@ private:
         int l = s->line;
         for (auto& d : s->decos) expr(d.get());
         emit(OP_CLASS, nameConst(s->name), l);
-        if (s->e) { expr(s->e.get()); emit(OP_INHERIT, 0, l); }
+        for (auto& b : s->targets) { expr(b.get()); emit(OP_INHERIT, 0, l); }
+        std::set<std::string> members;          // names already defined in this class body (for @name.setter)
         for (auto& m : s->body) {
             if (m->k == SK::Def) {
-                // @staticmethod/@classmethod/@property – zgodność wsteczna: metoda zwykła
                 std::vector<Expr*> ds;
-                for (auto& d : m->decos)
-                    if (!(d->k == EK::Name && (d->s == "staticmethod" || d->s == "classmethod" || d->s == "property"))) ds.push_back(d.get());
-                for (auto* d : ds) expr(d);
+                for (auto& d : m->decos) ds.push_back(d.get());     // staticmethod/classmethod/property are real descriptors
+                for (size_t k = 0; k < ds.size(); k++) {
+                    Expr* d = ds[k];
+                    // @celsius.setter refers to a member defined earlier in this class: take it from the class object
+                    if (d->k == EK::Attr && d->a->k == EK::Name && members.count(d->a->s)) {
+                        emit(OP_PICK, (uint32_t)k, d->line);                     // the class is k slots below the top
+                        emit(OP_GET_ATTR, nameConst(d->a->s), d->line);
+                        emit(OP_GET_ATTR, nameConst(d->s), d->line);
+                    } else expr(d);
+                }
                 function(m->name, m->params, m->body, nullptr, m->line, true);
                 for (size_t i = 0; i < ds.size(); i++) emit(OP_CALL, 1, m->line);
                 emit(OP_METHOD, nameConst(m->name), m->line);
+                members.insert(m->name);
             } else if (m->k == SK::Assign && m->targets.size() == 1 && m->targets[0]->k == EK::Name) {
                 expr(m->v.get());
                 emit(OP_METHOD, nameConst(m->targets[0]->s), m->line);

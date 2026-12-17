@@ -523,7 +523,7 @@ void VM::builtins() {
         ValVec classes = (c.isObj() && c.o->type == OT::List) ? ((ObjList*)c.o)->v : ValVec{c};
         for (auto& k : classes) {
             if (k.isObj() && k.o->type == OT::Class && v.isObj() && v.o->type == OT::Inst)
-                for (ObjClass* x = ((ObjInst*)v.o)->cls; x; x = x->base) if (x == (ObjClass*)k.o) return Value::boolean(true);
+                if (((ObjInst*)v.o)->cls->isSubclassOf((ObjClass*)k.o)) return Value::boolean(true);
             if (k.isObj() && k.o->type == OT::Native) {
                 auto& n = ((ObjNative*)k.o)->name;
                 if ((n == "int" || n == "float") && v.isNum()) return Value::boolean(n == "float" ? (v.fl || v.n != std::floor(v.n)) : (!v.fl && v.n == std::floor(v.n)));
@@ -678,6 +678,22 @@ void VM::builtins() {
     ObjDict* tm = module("time");
     tm->set(strv("time"), Value::obj(alloc<ObjNative>("time", [](VM& vm, int, Value*, const KwArgs*) { Value v = vm.global("__time"); return Value::fnum(v.isNum() ? v.n : 0.0); })));
     tm->set(strv("perf_counter"), *tm->find(strv("time")));
+
+    // ---- descriptors: staticmethod, classmethod, property (with .setter)
+    def("staticmethod", [](VM& vm, int argc, Value* a, const KwArgs*) { if (argc != 1) vm.fail("TypeError", "staticmethod() takes 1 argument"); return Value::obj(vm.alloc<ObjDesc>(ObjDesc::Static, a[0])); });
+    def("classmethod", [](VM& vm, int argc, Value* a, const KwArgs*) { if (argc != 1) vm.fail("TypeError", "classmethod() takes 1 argument"); return Value::obj(vm.alloc<ObjDesc>(ObjDesc::ClassMethod, a[0])); });
+    def("property", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc < 1 || argc > 2) vm.fail("TypeError", "property() takes 1 or 2 arguments");
+        auto* d = vm.alloc<ObjDesc>(ObjDesc::Property, a[0]);
+        if (argc > 1) d->setter = a[1];
+        return Value::obj(d);
+    });
+    def("issubclass", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc != 2 || !a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "issubclass() arg 1 must be a class");
+        auto test = [&](Value k) { return k.isObj() && k.o->type == OT::Class && ((ObjClass*)a[0].o)->isSubclassOf((ObjClass*)k.o); };
+        if (a[1].isObj() && a[1].o->type == OT::List) { for (auto& k : ((ObjList*)a[1].o)->v) if (test(k)) return Value::boolean(true); return Value::boolean(false); }
+        return Value::boolean(test(a[1]));
+    });
 
     // ---- iterators: iter(x), next(it[, default])
     def("iter", [](VM& vm, int argc, Value* a, const KwArgs*) {
