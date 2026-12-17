@@ -363,6 +363,17 @@ bool VM::truthy(Value v) const {
                 case OT::List: return !((ObjList*)v.o)->v.empty();
                 case OT::Dict: return !((ObjDict*)v.o)->keys.empty();
                 case OT::Range: return ((ObjRange*)v.o)->size() > 0;
+                case OT::Inst: {        // __bool__, else __len__, else True (like Python)
+                    auto* in = (ObjInst*)v.o;
+                    if (in->cls->methods.empty() && in->cls->mro.empty()) return true;
+                    VM* self = const_cast<VM*>(this);
+                    bool done = false;
+                    Value r = self->instanceOp(v, "__bool__", Value::nil(), done);
+                    if (done) return self->truthy(r);
+                    r = self->instanceOp(v, "__len__", Value::nil(), done);
+                    if (done) return self->intArg(r, "__len__") != 0;
+                    return true;
+                }
                 default: return true;
             }
     }
@@ -551,7 +562,7 @@ Value VM::instanceOp(Value a, const char* name, Value b, bool& done) {
     Value* m = ((ObjInst*)a.o)->cls->lookup(key);
     if (!m) return Value::nil();
     done = true;
-    bool unary = b.isNil() && (std::strcmp(name, "__len__") == 0 || std::strcmp(name, "__neg__") == 0);
+    bool unary = b.isNil() && (std::strcmp(name, "__len__") == 0 || std::strcmp(name, "__neg__") == 0 || std::strcmp(name, "__bool__") == 0);
     if (m->isObj() && (m->o->type == OT::Closure || m->o->type == OT::Native)) {
         Value args[2] = {a, b};               // metoda: self jako pierwszy argument, bez tworzenia obiektu metody
         return callValue(*m, unary ? 1 : 2, args);
@@ -1236,6 +1247,15 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
     if (!fn.isObj()) fail("TypeError", std::string("Not callable: ") + typeName(fn));
     switch (fn.o->type) {
         case OT::Closure: enterClosure((ObjClosure*)fn.o, callee + 1, callee, argc, kw, false); return;
+        case OT::Inst: {        // callable object: obj(...) → obj.__call__(...)
+            static const char* CALL = "__call__";
+            ObjStr*& key = nameCache[CALL];
+            if (!key) key = str(CALL);
+            Value* m = ((ObjInst*)fn.o)->cls->lookup(key);
+            if (!m) fail("TypeError", "'" + ((ObjInst*)fn.o)->cls->name->s + "' object is not callable");
+            if (m->isObj() && m->o->type == OT::Closure) { enterClosure((ObjClosure*)m->o, callee, callee, argc + 1, kw, false); return; }
+            fail("TypeError", "__call__ must be a method");
+        }
         case OT::Native: {
             auto* nf = (ObjNative*)fn.o;
             Value r;
@@ -1344,6 +1364,7 @@ Value VM::importModule(ObjStr* nameStr) {
     const std::string& name = nameStr->s;
     // built-in modules written partly in VX are installed on first import (keeps VM start-up fast)
     if (name == "hashlib") { installHashlib(); return *modules->find(Value::obj(nameStr)); }
+    if (installVxModule(name)) return *modules->find(Value::obj(nameStr));
     if (!moduleLoader) fail("ImportError", "Unknown module '" + name + "'");
     for (char c : name) if (!(std::isalnum((unsigned char)c) || c == '_' || c == '.')) fail("ImportError", "Invalid module name '" + name + "'");
     if (name.find("..") != std::string::npos || name.front() == '.' || name.back() == '.') fail("ImportError", "Invalid module name '" + name + "'");
@@ -1463,6 +1484,11 @@ void VM::execute(size_t stopDepth) {
                             v.erase(v.begin() + normIndex(*this, intArg(i, "indeks"), (int64_t)v.size()));
                         } else if (o.isObj() && o.o->type == OT::Dict) {
                             if (!((ObjDict*)o.o)->erase(i)) fail("KeyError", "Key not found: " + toStr(i, true));
+                        } else if (o.isObj() && o.o->type == OT::Inst) {
+                            bool done = false;
+                            instanceOp(o, "__delitem__", i, done);
+                            if (!done) fail("TypeError", "'" + std::string(typeName(o)) + "' object doesn't support item deletion");
+                            RELOAD();
                         } else error("del works on lists and dicts");
                         break;
                     }
