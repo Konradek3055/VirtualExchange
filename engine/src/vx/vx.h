@@ -51,7 +51,7 @@ struct Value {
     bool isObj() const { return t == VT::Obj; }
 };
 
-enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec };
+enum class OT : uint8_t { Str, List, Dict, Func, Closure, Upval, Native, Class, Inst, Bound, Range, Iter, Vec, Gen };
 
 struct Obj {
     OT type;
@@ -130,6 +130,7 @@ struct ObjFunc : Obj {
     std::vector<UpvalDesc> upvals;
     std::vector<uint32_t> gcache;   // pamięć podręczna zmiennych globalnych: stała → indeks w globals + 1
     bool isMethod = false;
+    bool isGenerator = false;   // contains yield: calling it returns a generator
     int npos = 0;               // parametry pozycyjne przed *args
     ObjDict* globals = nullptr; // module globals (nullptr = the VM's root globals)
     int varargs = -1, varkw = -1;   // sloty *args / **kwargs (−1: brak)
@@ -270,15 +271,28 @@ struct Limits {
     size_t maxPoolBytes = 256u << 20;         // pamięć puli obiektów VM (zwalniana razem z VM)
 };
 
+struct ObjGen;
 struct CallFrame {
     ObjClosure* cl;
     const uint32_t* ip;
-    size_t base;            // indeks pierwszego slotu (slot 0 = pierwszy parametr / self)
-    size_t ret;             // gdzie położyć wynik po powrocie
+    uint32_t base;          // first slot index (slot 0 = first parameter / self); 32 bits keep the frame at 40 bytes
+    uint32_t ret;           // where the result goes after return
     bool init = false;      // __init__: zwraca obiekt zamiast None
+    ObjGen* gen = nullptr;  // this frame runs a generator (yield suspends it)
 };
 
 struct Handler { size_t frame; size_t stack; uint32_t target; };
+
+/** Generator: a suspended function. Its frame (locals + temporaries) and try-blocks are saved here between yields. */
+struct ObjGen : Obj {
+    ObjClosure* cl;
+    std::vector<Value> saved;           // stack slice of the frame from its base
+    uint32_t ip = 0;                    // offset into cl->fn->code
+    std::vector<Handler> handlers;      // try-blocks of the frame (frame = 0, stack relative to base)
+    bool running = false, done = false;
+    bool inYieldFrom = false;           // suspended inside `yield from` (resumes the same instruction)
+    explicit ObjGen(ObjClosure* c) : Obj(OT::Gen), cl(c) {}
+};
 
 struct VM {
     VM();
@@ -349,7 +363,34 @@ struct VM {
     static constexpr size_t STACK_MAX = 1 << 16;
     std::vector<Value> stack;     // stały rozmiar (wskaźniki upvalue wskazują na sloty)
     size_t sp = 0;
-    std::vector<CallFrame> frames;
+    /** Call-frame stack. A thin wrapper over std::vector so that push_back is always inlined in the call path. */
+    struct FrameStack {
+        CallFrame* d = nullptr;
+        size_t n = 0, cap = 0;
+        FrameStack() = default;
+        FrameStack(const FrameStack&) = delete;
+        FrameStack& operator=(const FrameStack&) = delete;
+        ~FrameStack() { delete[] d; }
+        void grow(size_t want) {
+            size_t c = cap ? cap * 2 : 64;
+            while (c < want) c *= 2;
+            CallFrame* nd = new CallFrame[c];
+            for (size_t i = 0; i < n; i++) nd[i] = d[i];
+            delete[] d;
+            d = nd; cap = c;
+        }
+        VX_INLINE void push_back(const CallFrame& f) { if (n == cap) [[unlikely]] grow(n + 1); d[n++] = f; }
+        VX_INLINE CallFrame& back() { return d[n - 1]; }
+        VX_INLINE void pop_back() { n--; }
+        VX_INLINE size_t size() const { return n; }
+        VX_INLINE bool empty() const { return n == 0; }
+        void clear() { n = 0; }
+        void resize(size_t k) { if (k > cap) grow(k); for (size_t i = n; i < k; i++) d[i] = CallFrame{}; n = k; }
+        void reserve(size_t k) { if (k > cap) grow(k); }
+        CallFrame& operator[](size_t i) { return d[i]; }
+        CallFrame* begin() { return d; }
+        CallFrame* end() { return d + n; }
+    } frames;
     VX_INLINE void push(Value v) { if (sp >= STACK_MAX) [[unlikely]] stackOverflow(); stack[sp++] = v; }
     [[noreturn]] void stackOverflow();
     VX_INLINE Value pop() { return stack[--sp]; }
@@ -372,6 +413,8 @@ struct VM {
     /** Standard profile: fs, os, socket, http. Only for trusted hosts like the `vx` program – never for games. */
     void installStandard(const std::vector<std::string>& args);
     std::vector<int64_t> openSockets;
+    /** Runs a generator to its next yield. false = finished (StopIteration). */
+    bool resumeGen(ObjGen* g, Value& out);
     std::vector<std::function<void()>> onDestroy;      // host/stdlib cleanup (closes sockets)     // sockets opened by this VM (only these may be used or closed)
     /** Rejestruje moduł dostępny przez import (np. math, random, silnik). */
     ObjDict* module(const std::string& name);

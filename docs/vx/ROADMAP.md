@@ -237,7 +237,9 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | `str.encode()` returns the string itself – needs a real `bytes`/`bytearray` type | todo (stage 2b) |
 | `upper`/`lower`/`isalpha` are ASCII-only – full Unicode case tables | todo |
 | `map`/`filter`/`zip`/`enumerate` return lists – should be lazy iterators | todo (with generators, stage 4) |
-| `yield` generators, `with` (`__enter__`/`__exit__`), `async/await`, `match` | todo (stage 4, resumable frames) |
+| `yield` generators, `yield from`, `next()`, `iter()` | done: resumable frames that save the frame's stack slice and try-blocks; output identical to CPython on the test script. Limit: a closure created inside a generator gets a snapshot of the generator's locals at each `yield`; `send()`/`throw()`/`close()` are not done yet |
+| `with` (`__enter__`/`__exit__`, several managers, suppression by returning True, return/break inside) | done (desugared to try/except/finally); identical to CPython |
+| `async/await`, `match` | todo |
 | Multiple inheritance with C3 MRO, `property`/`classmethod`/`staticmethod` semantics, `__getattr__`/`__setattr__`, descriptors, `__slots__`, metaclasses | todo (object-model stage) |
 | `complex`, `cmath`, `datetime`, `re`, `hashlib`, `zlib`, `sqlite`, `statistics`, threading | todo (stage 3 continued) |
 | Quickening (adaptive specialisation), hidden classes, generational GC | todo (4.8) |

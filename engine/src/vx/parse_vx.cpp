@@ -177,7 +177,7 @@ private:
 
 static const std::set<std::string> KEYWORDS = {
     "def", "class", "if", "elif", "else", "while", "for", "in", "return", "break", "continue", "pass", "and", "or", "not",
-    "is", "None", "True", "False", "assert", "global", "nonlocal", "import", "from", "as", "lambda", "del", "try", "except",
+    "is", "None", "True", "False", "assert", "yield", "with", "global", "nonlocal", "import", "from", "as", "lambda", "del", "try", "except",
     "finally", "raise"};
 
 class Parser {
@@ -203,6 +203,13 @@ public:
 
     EP expr() {
         Nest guard(*this, peek().line);
+        if (at("yield")) {           // yield [value] / yield from iterable
+            int l = next().line;
+            if (accept("from")) { auto e = std::make_unique<Expr>(EK::YieldFrom, l); e->a = expr(); return e; }
+            auto e = std::make_unique<Expr>(EK::Yield, l);
+            if (!(peek().t == TT::Newline || at(")") || at("]") || at("}") || at(",") || at("=") || peek().t == TT::Eof)) e->a = exprList();
+            return e;
+        }
         if (at("lambda")) {
             int l = next().line;
             auto e = std::make_unique<Expr>(EK::Lambda, l);
@@ -268,6 +275,7 @@ private:
             out.push_back(compound());
             return;
         }
+        if (t.t == TT::Name && t.s == "with") { withStmt(out); return; }
         if (t.t == TT::Op && t.s == "@") {      // dekoratory: @nazwa / @wyrażenie(...) przed def albo class
             std::vector<EP> decos;
             while (accept("@")) {
@@ -285,6 +293,70 @@ private:
         while (accept(";")) { if (peek().t == TT::Newline) break; out.push_back(simple()); flushPending(out); }
         if (peek().t == TT::Newline) p++;
         else if (peek().t != TT::Eof && peek().t != TT::Dedent) throw VxError("Unexpected '" + describe(peek()) + "'", peek().line);
+    }
+
+    // ---- with A as x, B as y: body  →  nested blocks of:
+    //   $m = A; $ok = True; x = $m.__enter__()
+    //   try: body
+    //   except Error as $e: $ok = False; if not $m.__exit__(type($e), $e, None): raise
+    //   finally: if $ok: $m.__exit__(None, None, None)
+    int withCounter = 0;
+    EP nameE(const std::string& n, int l) { auto e = std::make_unique<Expr>(EK::Name, l); e->s = n; return e; }
+    EP callMethod(const std::string& obj, const char* m, std::vector<EP> args, int l) {
+        auto at = std::make_unique<Expr>(EK::Attr, l); at->a = nameE(obj, l); at->s = m;
+        auto c = std::make_unique<Expr>(EK::Call, l); c->a = std::move(at); c->items = std::move(args);
+        return c;
+    }
+    SP assign(EP target, EP value, int l) {
+        auto s = std::make_unique<Stmt>(SK::Assign, l);
+        s->targets.push_back(std::move(target)); s->v = std::move(value);
+        return s;
+    }
+    void withStmt(Block& out) {
+        int l = next().line;     // with
+        struct Item { EP mgr; EP target; };
+        std::vector<Item> items;
+        do {
+            Item it; it.mgr = expr();
+            if (accept("as")) { it.target = expr(); checkTarget(it.target.get()); }
+            items.push_back(std::move(it));
+        } while (accept(","));
+        Block body = block();
+        for (size_t k = items.size(); k-- > 0;) {        // innermost manager wraps the body first
+            std::string id = std::to_string(withCounter++);
+            std::string m = "__with_m" + id, ok = "__with_ok" + id, ex = "__with_e" + id;
+            Block wrapped;
+            wrapped.push_back(assign(nameE(m, l), std::move(items[k].mgr), l));
+            wrapped.push_back(assign(nameE(ok, l), std::make_unique<Expr>(EK::True, l), l));
+            EP enter = callMethod(m, "__enter__", {}, l);
+            if (items[k].target) wrapped.push_back(assign(std::move(items[k].target), std::move(enter), l));
+            else { auto s = std::make_unique<Stmt>(SK::Expr, l); s->e = std::move(enter); wrapped.push_back(std::move(s)); }
+            auto tr = std::make_unique<Stmt>(SK::Try, l);
+            tr->body = std::move(body);
+            Block handler;
+            handler.push_back(assign(nameE(ok, l), std::make_unique<Expr>(EK::False, l), l));
+            std::vector<EP> exArgs;
+            { auto tc = std::make_unique<Expr>(EK::Call, l); tc->a = nameE("type", l); tc->items.push_back(nameE(ex, l)); exArgs.push_back(std::move(tc)); }
+            exArgs.push_back(nameE(ex, l));
+            exArgs.push_back(std::make_unique<Expr>(EK::Nil, l));
+            auto notExit = std::make_unique<Expr>(EK::Unary, l); notExit->s = "not"; notExit->a = callMethod(m, "__exit__", std::move(exArgs), l);
+            auto ifs = std::make_unique<Stmt>(SK::If, l);
+            Block re; re.push_back(std::make_unique<Stmt>(SK::Raise, l));
+            ifs->conds.emplace_back(std::move(notExit), std::move(re));
+            handler.push_back(std::move(ifs));
+            tr->conds.emplace_back(nameE("Error", l), std::move(handler));
+            tr->names.push_back(ex);
+            std::vector<EP> none3;
+            for (int z = 0; z < 3; z++) none3.push_back(std::make_unique<Expr>(EK::Nil, l));
+            auto fin = std::make_unique<Stmt>(SK::If, l);
+            Block exitNormal;
+            { auto s = std::make_unique<Stmt>(SK::Expr, l); s->e = callMethod(m, "__exit__", std::move(none3), l); exitNormal.push_back(std::move(s)); }
+            fin->conds.emplace_back(nameE(ok, l), std::move(exitNormal));
+            tr->fin.push_back(std::move(fin));
+            wrapped.push_back(std::move(tr));
+            body = std::move(wrapped);
+        }
+        for (auto& s : body) out.push_back(std::move(s));
     }
 
     SP compound() {

@@ -506,6 +506,19 @@ private:
             case EK::List: for (auto& x : e->items) expr(x.get()); emit(OP_BUILD_LIST, (uint32_t)e->items.size(), l); break;
             case EK::Tuple: for (auto& x : e->items) expr(x.get()); emit(OP_BUILD_TUPLE, (uint32_t)e->items.size(), l); break;
             case EK::Set: for (auto& x : e->items) expr(x.get()); emit(OP_BUILD_SET, (uint32_t)e->items.size(), l); break;
+            case EK::Yield:
+                if (cur->module) throw VxError("'yield' outside function", l);
+                cur->fn->isGenerator = true;
+                if (e->a) expr(e->a.get()); else emit(OP_NIL, 0, l);
+                emit(OP_YIELD, 0, l);           // leaves the value sent in (None) on the stack
+                break;
+            case EK::YieldFrom:
+                if (cur->module) throw VxError("'yield' outside function", l);
+                cur->fn->isGenerator = true;
+                expr(e->a.get());
+                emit(OP_GET_ITER, 0, l);
+                emit(OP_YIELD_FROM, 0, l);      // repeats itself until the inner iterator ends; then None
+                break;
             case EK::Dict:
                 for (size_t i = 0; i < e->items.size(); i++) { expr(e->items2[i].get()); expr(e->items[i].get()); }
                 emit(OP_BUILD_DICT, (uint32_t)e->items.size(), l);

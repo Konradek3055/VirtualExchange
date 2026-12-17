@@ -679,6 +679,25 @@ void VM::builtins() {
     tm->set(strv("time"), Value::obj(alloc<ObjNative>("time", [](VM& vm, int, Value*, const KwArgs*) { Value v = vm.global("__time"); return Value::fnum(v.isNum() ? v.n : 0.0); })));
     tm->set(strv("perf_counter"), *tm->find(strv("time")));
 
+    // ---- iterators: iter(x), next(it[, default])
+    def("iter", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc != 1) vm.fail("TypeError", "iter() takes 1 argument");
+        if (a[0].isObj() && a[0].o->type == OT::Iter) return a[0];
+        return vm.iterate(a[0]);
+    });
+    def("next", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc < 1 || argc > 2) vm.fail("TypeError", "next() takes 1 or 2 arguments");
+        Value x;
+        bool has;
+        if (a[0].isObj() && a[0].o->type == OT::Gen) has = vm.resumeGen((ObjGen*)a[0].o, x);
+        else if (a[0].isObj() && a[0].o->type == OT::Iter) has = vm.iterNext((ObjIter*)a[0].o, x);
+        else if (a[0].isObj() && a[0].o->type == OT::Inst) { bool done = false; x = vm.instanceOp(a[0], "__next__", Value::nil(), done); if (!done) vm.fail("TypeError", "object is not an iterator"); return x; }
+        else vm.fail("TypeError", std::string("'") + vm.typeName(a[0]) + "' object is not an iterator");
+        if (has) return x;
+        if (argc > 1) return a[1];
+        vm.fail("StopIteration", "");
+    });
+
     // ---- Vec3: natywny wektor (Vec3(), Vec3(x, y, z), Vec3((x, y, z)), Vec3(inny))
     def("Vec3", [](VM& vm, int argc, Value* a, const KwArgs* kw) {
         double c[3] = {0, 0, 0};

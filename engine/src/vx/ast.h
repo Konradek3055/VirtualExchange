@@ -9,7 +9,7 @@ namespace vx {
 
 enum class EK {
     Num, Str, FStr, Name, Nil, True, False, List, Tuple, Dict, Unary, Bin, And, Or, Compare, Call, Index, Slice,
-    Attr, Cond, Lambda, ListComp, DictComp, Set
+    Attr, Cond, Lambda, ListComp, DictComp, Set, Yield, YieldFrom
 };
 
 struct Expr;

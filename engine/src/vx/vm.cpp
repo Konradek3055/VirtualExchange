@@ -272,6 +272,7 @@ void VM::markObj(Obj* root) {
             case OT::Bound: pv(((ObjBound*)o)->self); pv(((ObjBound*)o)->method); break;
             case OT::Range: break;
             case OT::Iter: pv(((ObjIter*)o)->src); break;
+            case OT::Gen: { auto* g = (ObjGen*)o; push(g->cl); for (auto& x : g->saved) pv(x); break; }
             case OT::Vec: break;
         }
     }
@@ -331,6 +332,7 @@ const char* VM::typeName(Value v) {
                 case OT::Class: return "type";
                 case OT::Inst: return ((ObjInst*)v.o)->cls->name->s.c_str();
                 case OT::Range: return "range";
+                case OT::Gen: return "generator";
                 case OT::Vec: return "Vec3";
                 default: return "object";
             }
@@ -424,6 +426,7 @@ std::string VM::toStr(Value v, bool repr) {
             return "<" + in->cls->name->s + ">";
         }
         case OT::Range: { auto* r = (ObjRange*)v.o; return "range(" + fmtNum(r->start) + ", " + fmtNum(r->stop) + ")"; }
+        case OT::Gen: return "<generator " + ((ObjGen*)v.o)->cl->fn->name + ">";
         case OT::Vec: {
             auto* w = (ObjVec*)v.o;
             char b[128];
@@ -646,7 +649,7 @@ Value VM::iterate(Value src) {
     if (src.isObj()) {
         switch (src.o->type) {
             case OT::Iter: return src;
-            case OT::List: case OT::Str: case OT::Dict: case OT::Range: return Value::obj(alloc<ObjIter>(src));
+            case OT::List: case OT::Str: case OT::Dict: case OT::Range: case OT::Gen: return Value::obj(alloc<ObjIter>(src));
             case OT::Vec: {     // x, y, z = wektor
                 auto* w = (ObjVec*)src.o;
                 ObjList* l = list(); l->tuple = true;
@@ -689,6 +692,7 @@ bool VM::iterNext(ObjIter* it, Value& out) {
         case OT::List: { auto& v = ((ObjList*)s.o)->v; if (it->i >= (int64_t)v.size()) return false; out = v[it->i++]; return true; }
         case OT::Dict: { auto& k = ((ObjDict*)s.o)->keys; if (it->i >= (int64_t)k.size()) return false; out = k[it->i++]; return true; }
         case OT::Range: { auto* r = (ObjRange*)s.o; if (it->i >= r->size()) return false; out = Value::num(r->start + (it->i++) * r->step); return true; }
+        case OT::Gen: return resumeGen((ObjGen*)s.o, out);
         case OT::Str: {
             auto& str_ = ((ObjStr*)s.o)->s;
             if (it->i >= (int64_t)str_.size()) return false;
@@ -1005,7 +1009,15 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
     }
     if (f->varkw >= 0) stack[base + f->varkw] = extraKw.isNil() ? Value::obj(dict()) : extraKw;
     sp = base + f->nlocals;
-    frames.push_back({cl, f->code.data(), base, ret, init});
+    frames.push_back({cl, f->code.data(), (uint32_t)base, (uint32_t)ret, init});
+    if (f->isGenerator) {
+        // calling a generator function does not run it: the prepared frame is saved in a generator object
+        ObjGen* g = alloc<ObjGen>(cl);
+        g->saved.assign(stack.begin() + base, stack.begin() + sp);
+        frames.pop_back();
+        sp = ret;
+        push(Value::obj(g));
+    }
 }
 
 void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
@@ -1083,6 +1095,38 @@ void VM::run(const std::string& source, const std::string& name) {
     roots.back() = Value::obj(cl);
     try { call(Value::obj(cl), {}); } catch (...) { roots.pop_back(); throw; }
     roots.pop_back();
+}
+
+bool VM::resumeGen(ObjGen* g, Value& out) {
+    if (g->done) return false;
+    if (g->running) fail("ValueError", "generator already executing");
+    if (frames.size() >= (size_t)std::min(limits.maxDepth, 1000)) error("Maximum recursion depth exceeded (limit " + std::to_string(limits.maxDepth) + ")");
+    budget(8);
+    size_t ret = sp;
+    if (ret + 1 + g->saved.size() + 64 >= STACK_MAX) stackOverflow();
+    push(Value::nil());                          // slot for the yielded value
+    size_t base = sp;
+    for (auto& v : g->saved) stack[sp++] = v;
+    const uint32_t* ip = g->cl->fn->code.data() + g->ip;
+    bool first = g->ip == 0;
+    frames.push_back({g->cl, ip, (uint32_t)base, (uint32_t)ret, false, g});
+    size_t me = frames.size() - 1;
+    for (auto& h : g->handlers) handlers.push_back({me, h.stack + base, h.target});
+    g->handlers.clear();
+    if (!first && !g->inYieldFrom) push(Value::nil());   // value of the yield expression (send() is not supported yet)
+    g->running = true;
+    try {
+        execute(me);
+    } catch (...) {
+        g->running = false;
+        g->done = true;                          // an exception ends the generator (like Python)
+        g->saved.clear();
+        throw;
+    }
+    g->running = false;
+    out = stack[ret];
+    sp = ret;
+    return !g->done;
 }
 
 Value VM::importModule(ObjStr* nameStr) {
@@ -1494,6 +1538,7 @@ void VM::execute(size_t stopDepth) {
                     }
                     case OP_RETURN: {
                         Value r = pop();
+                        if (f->gen) { f->gen->done = true; f->gen->saved.clear(); f->gen->handlers.clear(); r = Value::nil(); }
                         closeUpvals(f->base);
                         if (f->init) r = stack[f->base];
                         size_t ret = f->ret;
@@ -1544,6 +1589,42 @@ void VM::execute(size_t stopDepth) {
                         }
                         if (items.size() != arg) error("Unpacking: expected " + std::to_string(arg) + " values, got " + std::to_string(items.size()));
                         for (size_t i = items.size(); i-- > 0;) push(items[i]);
+                        break;
+                    }
+                    case OP_YIELD: case OP_YIELD_FROM: {
+                        ObjGen* g = f->gen;
+                        if (!g) { SAVE(); error("'yield' outside a running generator"); }
+                        Value v;
+                        if (opOf(w) == OP_YIELD_FROM) {
+                            Value x;
+                            SAVE();
+                            if (!iterNext((ObjIter*)peek().o, x)) {     // inner iterator finished: continue after yield from
+                                RELOAD();
+                                sp--;
+                                push(Value::nil());
+                                break;
+                            }
+                            RELOAD();
+                            v = x;
+                            ip--;                                       // resume at this same instruction
+                            g->inYieldFrom = true;
+                        } else { v = pop(); g->inYieldFrom = false; }
+                        // suspend: save the frame's stack slice and its try-blocks, then return v to the caller
+                        size_t me = frames.size() - 1;
+                        g->saved.assign(stack.begin() + f->base, stack.begin() + sp);
+                        g->ip = (uint32_t)(ip - f->cl->fn->code.data());
+                        g->handlers.clear();
+                        size_t firstH = handlers.size();
+                        while (firstH > 0 && handlers[firstH - 1].frame >= me) firstH--;
+                        for (size_t k = firstH; k < handlers.size(); k++) g->handlers.push_back({0, handlers[k].stack - f->base, handlers[k].target});
+                        handlers.resize(firstH);
+                        closeUpvals(f->base);
+                        size_t ret = f->ret;
+                        frames.pop_back();
+                        sp = ret;
+                        push(v);
+                        if (frames.size() <= stopDepth) return;
+                        RELOAD();
                         break;
                     }
                     case OP_GET_ITER: { SAVE(); Value v = pop(); push(iterate(v)); break; }

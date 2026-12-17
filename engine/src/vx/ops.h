@@ -18,6 +18,7 @@ enum Op : uint8_t {
     OP_BNOT, OP_EXC_MATCH, OP_CALL_EX, OP_BUILD_SET,
     // instrukcje złożone (mniej skoków w pętli VM): arg = pola bitowe, patrz compiler.cpp
     OP_BIN_K, OP_CMP_K, OP_AUG_LOCAL, OP_FOR_LOCAL, OP_LOCAL_ATTR,
+    OP_YIELD, OP_YIELD_FROM,
 };
 
 // Operatory dla OP_BIN / OP_CMP
