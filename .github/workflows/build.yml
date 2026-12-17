@@ -65,6 +65,12 @@ jobs:
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wno-unused-parameter engine/src/vx/*.cpp engine/tests/vx_tests.cpp -o vx_asan
           ./vx_asan
+      - name: Samodzielny język VX (vx) – przykłady z konsoli
+        run: |
+          g++ -std=c++20 -O2 -Wno-unused-parameter engine/src/vx/*.cpp engine/tools/vx_cli.cpp -o vx
+          echo Konrad | ./vx engine/assets/vx/jezyk/witaj.vx
+          ./vx engine/assets/vx/jezyk/szybkosc.vx
+          ./vx --check engine/assets/vx/jezyk/zgadywanka.vx
       - name: Render examples headless
         run: |
           g++ -std=c++20 -O2 -DVXE_GLES -DVXE_NO_AUDIO_DEVICE -Wno-unused-parameter engine/src/vx/*.cpp engine/src/core/json.cpp engine/src/engine/*.cpp engine/src/app/visual.cpp engine/src/audio/audio.cpp engine/src/render/renderer.cpp engine/tools/headless.cpp -lEGL -lGLESv2 -lpthread -ldl -o vx_headless

@@ -389,7 +389,7 @@ void VM::builtins() {
         if (argc == 0) return Value::num(0);
         if (a[0].isObj() && a[0].o->type == OT::Str) {
             try { size_t k; double d = std::stod(((ObjStr*)a[0].o)->s, &k); return Value::num(std::trunc(d)); }
-            catch (...) { vm.error("int(): to nie liczba: " + vm.toStr(a[0], true)); }
+            catch (...) { vm.fail("ValueError", "int(): to nie liczba: " + vm.toStr(a[0], true)); }
         }
         return Value::num(std::trunc(vm.numArg(a[0], "int")));
     });
@@ -398,7 +398,7 @@ void VM::builtins() {
         if (a[0].isObj() && a[0].o->type == OT::Str) {
             auto& s = ((ObjStr*)a[0].o)->s;
             if (s == "inf") return Value::num(INFINITY);
-            try { return Value::num(std::stod(s)); } catch (...) { vm.error("float(): to nie liczba: " + vm.toStr(a[0], true)); }
+            try { return Value::num(std::stod(s)); } catch (...) { vm.fail("ValueError", "float(): to nie liczba: " + vm.toStr(a[0], true)); }
         }
         return Value::num(vm.numArg(a[0], "float"));
     });

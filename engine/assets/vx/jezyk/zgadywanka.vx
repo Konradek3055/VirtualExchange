@@ -1,0 +1,20 @@
+# Gra w zgadywanie liczby. Uruchom: vx zgadywanka.vx
+import random
+random.seed(int(input("Podaj dowolną liczbę (ziarno losowania): ") or "7"))
+cel = random.randint(1, 100)
+proby = 0
+while True:
+    tekst = input("Zgadnij liczbę 1–100: ")
+    try:
+        x = int(tekst)
+    except ValueError:
+        print("To nie jest liczba.")
+        continue
+    proby += 1
+    if x < cel:
+        print("Za mało")
+    elif x > cel:
+        print("Za dużo")
+    else:
+        print(f"Brawo! Zgadłeś w {proby} próbach.")
+        break

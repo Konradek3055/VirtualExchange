@@ -1,0 +1,24 @@
+# Pierwszy program w VX. Uruchom: vx witaj.vx
+imie = input("Jak masz na imię? ")
+print(f"Cześć, {imie}! To jest język VX.")
+
+# Listy, słowniki, zbiory
+liczby = [5, 3, 8, 1]
+print("posortowane:", sorted(liczby), "suma:", sum(liczby))
+oceny = {"Ala": 5, "Ola": 4}
+for kto, ocena in oceny.items():
+    print(kto, "→", ocena)
+print("unikalne litery:", sorted(set("abrakadabra")))
+
+# Natywny wektor 3D – wbudowany w VX (w Pythonie trzeba pisać własną klasę albo instalować bibliotekę)
+pozycja = Vec3(0, 0, 0)
+predkosc = Vec3(1, 2, 0.5)
+for krok in range(10):
+    pozycja += predkosc * 0.1
+print("pozycja po 1 s:", pozycja, "odległość:", round(pozycja.length(), 2))
+
+# Zdarzenia – też wbudowane
+@on("punkty")
+def pokaz(ile):
+    print("zdobyto punktów:", ile)
+send("punkty", 10)

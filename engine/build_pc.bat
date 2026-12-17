@@ -33,13 +33,14 @@ cmake -S . -B build-pc -DVXE_DESKTOP=ON -A x64
 if errorlevel 1 goto blad
 
 echo [2/3] Kompilacja...
-cmake --build build-pc --config %CONFIG% --target vxengine --parallel
+cmake --build build-pc --config %CONFIG% --target vxengine vx --parallel
 if errorlevel 1 goto blad
 
 echo [3/3] Pakowanie do out\VXEngine...
 if exist out\VXEngine rmdir /s /q out\VXEngine
 mkdir out\VXEngine
 copy /y build-pc\%CONFIG%\vxengine.exe out\VXEngine\ >nul
+copy /y build-pc\%CONFIG%\vx.exe out\VXEngine\ >nul
 xcopy /e /i /y build-pc\%CONFIG%\examples out\VXEngine\examples >nul
 if exist ..\docs\VXENGINE.md copy /y ..\docs\VXENGINE.md out\VXEngine\ >nul
 
@@ -48,6 +49,8 @@ echo Gotowe: %CD%\out\VXEngine\vxengine.exe
 echo   vxengine.exe                 - edytor
 echo   vxengine.exe --play gra.vxp  - sama gra
 echo   vxengine.exe --api gra.vxp   - API dla AI (JSON na wejsciu)
+echo   vx.exe                       - sam jezyk VX: konsola
+echo   vx.exe program.vx            - uruchom program w VX
 if /I not "%2"=="nostart" start "" "%CD%\out\VXEngine\vxengine.exe"
 exit /b 0
 

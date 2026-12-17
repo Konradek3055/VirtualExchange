@@ -78,7 +78,7 @@ Każda odpowiedź to jedna linia JSON z `ok` (i `error` przy błędzie).
 
 Składnia jak w Pythonie: `def`, `class`, `if/elif/else`, `for`, `while`, listy, słowniki, f-napisy, wyrażenia listowe,
 `lambda`, dekoratory, `*args/**kwargs`, zbiory `{a, b}`, operacje bitowe, `try/except/else/finally` z klasami błędów
-(`class MojBlad(Error)`), zdarzenia `on/send/off`, moduły `math`, `random`, `time`. Audyt, poprawki i plan: `docs/VX_JEZYK.md`.
+(`class MojBlad(Error)`), zdarzenia `on/send/off`, moduły `math`, `random`, `time`. Audyt, poprawki i plan: `docs/VX_JEZYK.md`. Sam język bez silnika: `vx.exe`, porównanie z Pythonem: `docs/VX_vs_PYTHON.md`.
 Funkcje silnika: podpowiedzi w edytorze kodu na PC (lista: spawn, camera, camera_follow, sun, ambient, sky, fog, shadows, exposure, emit,
 raycast, find, with_tag, entities, rect, circle, line, tri, poly, text, screen, width, height, pad, taps, touches,
 use_pad, key, sfx, tone, music, stop_music, time, after, every, tween, cancel, Behaviour, Vec3).
