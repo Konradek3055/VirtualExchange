@@ -63,7 +63,7 @@ jobs:
           ./vx_tests
       - name: Render examples headless
         run: |
-          g++ -std=c++17 -O2 -DVXE_GLES -DVXE_NO_AUDIO_DEVICE -Wno-unused-parameter engine/src/vx/*.cpp engine/src/core/json.cpp engine/src/engine/*.cpp engine/src/audio/audio.cpp engine/src/render/renderer.cpp engine/tools/headless.cpp -lEGL -lGLESv2 -lpthread -ldl -o vx_headless
+          g++ -std=c++17 -O2 -DVXE_GLES -DVXE_NO_AUDIO_DEVICE -Wno-unused-parameter engine/src/vx/*.cpp engine/src/core/json.cpp engine/src/engine/*.cpp engine/src/app/visual.cpp engine/src/audio/audio.cpp engine/src/render/renderer.cpp engine/tools/headless.cpp -lEGL -lGLESv2 -lpthread -ldl -o vx_headless
           pip install -q pillow
           mkdir -p engine-shots
           for f in engine/assets/vx/*.vx engine/assets/vx/*.vxp; do

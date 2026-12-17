@@ -1,4 +1,5 @@
 #include "project.h"
+#include "visual.h"
 
 #include <filesystem>
 #include <fstream>
@@ -93,6 +94,10 @@ bool save(const std::string& path, const Json& proj, std::string& err) {
 Json check(const Json& proj) {
     Json out = Json::object();
     for (auto& [name, code] : proj["scripts"].fields()) out.set(name, vx::VM::check(code.str()));
+    for (auto& [name, g] : proj["graphs"].fields()) {
+        std::string err, code = visual::compile(name, g, err);
+        out.set("graf " + name, err.empty() ? vx::VM::check(code) : err);
+    }
     return out;
 }
 
@@ -208,7 +213,8 @@ Json Api::handle(const Json& c) {
             r.set("commands", "new{name} open{path} save{path?} get_project set_project{project} list add{entity} set{id,entity} remove{id} "
                               "env{environment} set_script{file,code} get_script{file} delete_script{file} check run{frames,keys,screenshot,width,height} "
                               "screenshot{path,edit,width,height} assets import_asset{file,embed} add_asset{name,data_base64} remove_asset{name} "
-                              "scenes add_scene{name} set_start_scene{name} prefabs make_prefab{id,name} delete_prefab{name}");
+                              "scenes add_scene{name} set_start_scene{name} prefabs make_prefab{id,name} delete_prefab{name} "
+                              "graph_nodes set_graph{name,graph} get_graph{name}");
             return r;
         }
         if (cmd == "new") { proj = project::create(c["name"].str("Nowy projekt")); path.clear(); return ok(); }
@@ -334,6 +340,17 @@ Json Api::handle(const Json& c) {
             Json r = ok(); r.set("name", n); return r;
         }
         if (cmd == "delete_prefab") { proj.ref("prefabs").remove(c["name"].str()); return ok(); }
+        if (cmd == "graph_nodes") { Json r = ok(); r.set("nodes", visual::defsJson()); return r; }
+        if (cmd == "set_graph") {
+            if (!c["graph"].isObj()) return fail("Podaj graph: {nodes:[...], links:[...]}");
+            proj.ref("graphs").set(c["name"].str("graf"), c["graph"]);
+            std::string err, code = visual::compile(c["name"].str("graf"), c["graph"], err);
+            Json r = err.empty() ? ok() : fail(err);
+            r.set("class", visual::className(c["name"].str("graf")));
+            r.set("code", code);
+            return r;
+        }
+        if (cmd == "get_graph") { Json r = ok(); r.set("graph", proj["graphs"][c["name"].str()]); return r; }
         if (cmd == "get_script") { Json r = ok(); r.set("code", proj["scripts"][c["file"].str()]); return r; }
         if (cmd == "delete_script") { proj.ref("scripts").remove(c["file"].str()); return ok(); }
         if (cmd == "check") { Json r = ok(); r.set("scripts", project::check(proj)); return r; }

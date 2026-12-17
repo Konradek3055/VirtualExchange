@@ -453,6 +453,8 @@ void fullscreen(GLuint vao) { glBindVertexArray(vao); glDrawArrays(GL_TRIANGLES,
 
 std::string Renderer::init() {
     std::string err;
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);   // init nie może zmienić celu rysowania
     prog3d = program(VS3, FS3, err);
     prog2d = program(VS2, FS2, err);
     progDepth = program(VS_DEPTH, FS_DEPTH, err);
@@ -545,7 +547,7 @@ std::string Renderer::init() {
     glDrawBuffers(1, &none);
     glReadBuffer(GL_NONE);
     shadowOk = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
     glBindVertexArray(0);
     GLint ms = 0;
     glGetIntegerv(GL_MAX_SAMPLES, &ms);

@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 file(GLOB VX_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/vx/*.cpp)
 file(GLOB ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/engine/*.cpp)
+list(APPEND ENGINE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/app/visual.cpp)
 set(RENDER_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/render/renderer.cpp)
 set(AUDIO_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/audio/audio.cpp)
 
@@ -25,23 +26,27 @@ else()
         set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
         set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
         FetchContent_Declare(glfw GIT_REPOSITORY https://github.com/glfw/glfw.git GIT_TAG 3.4 GIT_SHALLOW TRUE)
-        FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.91.6-docking GIT_SHALLOW TRUE)
-        FetchContent_MakeAvailable(glfw imgui)
+        FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.93.1-docking GIT_SHALLOW TRUE)
+        # edytor kodu z kolorowaniem składni, podpowiedziami i wyszukiwaniem (MIT)
+        FetchContent_Declare(textedit GIT_REPOSITORY https://github.com/goossens/ImGuiColorTextEdit.git GIT_TAG 22dd074d789c425fa9538b639a91e3577e1cdc01)
+        FetchContent_MakeAvailable(glfw imgui textedit)
         add_library(imgui STATIC ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
             ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/imgui_demo.cpp ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
-            ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
-        target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+            ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+            ${textedit_SOURCE_DIR}/TextEditor.cpp)
+        target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${textedit_SOURCE_DIR})
         target_link_libraries(imgui PUBLIC glfw)
+        file(GLOB EDITOR_SOURCES ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor*.cpp)
         add_executable(vxengine ${VX_SOURCES} ${ENGINE_SOURCES} ${RENDER_SOURCES} ${AUDIO_SOURCES} ${CMAKE_CURRENT_LIST_DIR}/src/render/glload.cpp
                        ${CMAKE_CURRENT_LIST_DIR}/src/core/json.cpp ${CMAKE_CURRENT_LIST_DIR}/src/app/project.cpp
-                       ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/editor.cpp)
+                       ${CMAKE_CURRENT_LIST_DIR}/platform/desktop/main.cpp ${EDITOR_SOURCES})
         target_link_libraries(vxengine imgui glfw)
         if(UNIX)
             target_link_libraries(vxengine pthread dl m)
         endif()
         if(MSVC)
             target_compile_options(vxengine PRIVATE /utf-8 /O2 /EHsc)
-            target_compile_options(imgui PRIVATE /utf-8)
+            target_compile_options(imgui PRIVATE /utf-8 /bigobj)
             target_compile_definitions(vxengine PRIVATE _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
         endif()
         add_custom_command(TARGET vxengine POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory

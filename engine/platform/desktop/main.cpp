@@ -185,22 +185,6 @@ static int runApi(const std::string& path, const std::vector<std::string>& args)
     return 0;
 }
 
-static void defaultLayout(ImGuiID dock) {
-    ImGui::DockBuilderRemoveNode(dock);
-    ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->Size);
-    ImGuiID left, right, bottom, center = dock;
-    ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.17f, &left, &center);
-    ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26f, &right, &center);
-    ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.34f, &bottom, &center);
-    ImGui::DockBuilderDockWindow("Hierarchia", left);
-    ImGui::DockBuilderDockWindow("Inspector", right);
-    ImGui::DockBuilderDockWindow("Świat", right);
-    ImGui::DockBuilderDockWindow("Skrypty", bottom);
-    ImGui::DockBuilderDockWindow("Konsola", bottom);
-    ImGui::DockBuilderDockWindow("###Podgląd", center);
-    ImGui::DockBuilderFinish(dock);
-}
 
 static int runEditor(const std::string& path) {
     GLFWwindow* win = makeWindow(1600, 900, true, "VX Engine");
@@ -211,23 +195,24 @@ static int runEditor(const std::string& path) {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = "vxengine_layout.ini";
+    io.IniFilename = "vxengine_layout2.ini";   // nowy układ (Unity/Unreal) – stary plik ignorujemy
     bool firstRun = !fs::exists(io.IniFilename);
-    // Czcionka systemowa z polskimi znakami
-    static const ImWchar ranges[] = {0x0020, 0x00FF, 0x0100, 0x017F, 0x2000, 0x22FF, 0x25A0, 0x25FF, 0};
+    // Czcionka systemowa z polskimi znakami (od ImGui 1.92 znaki ładowane w locie)
     for (const char* f : {"C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"})
-        if (fs::exists(f)) { io.Fonts->AddFontFromFileTTF(f, 17.0f, nullptr, ranges); break; }
+        if (fs::exists(f)) { io.Fonts->AddFontFromFileTTF(f, 16.0f); break; }
     ImGui::StyleColorsDark();
-    ImGuiStyle& st = ImGui::GetStyle();
-    st.WindowRounding = 6; st.FrameRounding = 4; st.TabRounding = 4; st.GrabRounding = 4;
-    st.Colors[ImGuiCol_WindowBg] = ImVec4(0.09f, 0.10f, 0.12f, 1);
-    st.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.12f, 0.22f, 0.38f, 1);
     ImGui_ImplGlfw_InitForOpenGL(win, true);
     ImGui_ImplOpenGL3_Init("#version 330 core");
     glEnable(GL_MULTISAMPLE);
     {
         Editor ed(win, path);
-        if (firstRun) ed.layout = [](unsigned id) { defaultLayout(id); };
+        if (firstRun) ed.resetLayout();
+        // pliki przeciągnięte z Eksploratora → import do projektu
+        static Editor* edp = &ed;
+        glfwSetDropCallback(win, [](GLFWwindow*, int n, const char** files) {
+            std::vector<std::string> v(files, files + n);
+            edp->dropFiles(v);
+        });
         auto last = std::chrono::steady_clock::now();
         while (!glfwWindowShouldClose(win) && !ed.wantsQuit()) {
             glfwPollEvents();

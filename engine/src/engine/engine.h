@@ -147,6 +147,17 @@ public:
     audio::Mixer& mixer() { return mix; }
     /** Widok sceny w edytorze: siatka, ikony świateł, obrysy koliderów. */
     void setEditorOverlay(bool on) { overlay = on; }
+    /** Stan obiektu na żywo (Inspector w trybie Play): pola jak w projekcie. */
+    Json entityJson(int id);
+    /** Lista obiektów sceny na żywo: [{id, name, parent, kind}] (hierarchia w trybie Play, także obiekty z spawn()). */
+    Json listEntities();
+    /** Podgląd animacji w edytorze: klip, czas (s), prędkość (0 = stoi). */
+    void animPreview(int id, const std::string& clip, float time, float speed);
+    float animTime(int id);
+    /** Macierz świata obiektu (po ostatniej klatce) – uchwyty edytora dla obiektów z rodzicem. */
+    bool entityWorld(int id, M4& out);
+    V3 entityBoundsMin(int id);
+    V3 entityBoundsMax(int id);
     /** Materiał z indeksu (import modeli). */
     std::vector<Material>& materials() { return matList; }
     size_t entityCount() const { return ents.size(); }
@@ -229,6 +240,7 @@ private:
     void scriptError(const std::string& e);
     void destroyMarked();
     void loadSceneNow(const std::string& name);
+    void startSounds(const Json& entities);
     Entity* findById(int id);
     void attachScript(Entity* e, const std::string& cls);
 

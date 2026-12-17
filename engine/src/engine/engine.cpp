@@ -7,6 +7,7 @@
 #include <functional>
 #include <unordered_set>
 
+#include "../app/visual.h"
 #include "../render/font_atlas.h"
 
 namespace vxe {
@@ -527,6 +528,7 @@ void Engine::bind() {
         if (shape != "light") f[vm.str("visible")] = Value::boolean(true);
         f[vm.str("name")] = vm.strv("");
         f[vm.str("tag")] = vm.strv("");
+        f[vm.str("_id")] = Value::num(nextRuntimeId++);
         f[vm.str("on_ground")] = Value::boolean(false);
         Value body = kw(k, "body");
         f[vm.str("body")] = body.isNil() ? (mesh == MESH_PLANE ? vm.strv("static") : vm.strv("none")) : body;
@@ -1044,8 +1046,97 @@ void Engine::loadSceneNow(const std::string& name) {
             if (pid) if (Entity* par = findById(pid)) me->inst->fields[vmp->str("parent")] = Value::obj(par->inst);
             attachScript(me, e["script"].str());
         }
+        startSounds(scene["entities"]);
         callHook("on_scene", {vmp->strv(name)});
     } catch (vx::VxError& er) { scriptError(er.full()); } catch (std::exception& er) { scriptError(er.what()); }
+}
+
+
+void Engine::startSounds(const Json& list) {
+    for (auto& e : list.items()) {
+        std::string snd = e["sound"].str();
+        if (snd.empty()) continue;
+        Entity* me = findById((int)e["id"].num(0));
+        auto bytes = soundBytes(snd);
+        if (!me || !bytes) continue;
+        int id = mix.play(bytes, 0, 0, 1, e["sound_loop"].boolean(true), false);
+        if (id) positional.push_back({id, me, (float)e["sound_volume"].num(1), (float)e["sound_range"].num(25)});
+    }
+}
+
+Json Engine::entityJson(int id) {
+    VM& vm = *vmp;
+    sync();
+    Entity* e = findById(id);
+    Json j = Json::object();
+    if (!e) return j;
+    auto arr = [](V3 v) { Json a = Json::array(); a.push(std::round(v.x * 1000) / 1000); a.push(std::round(v.y * 1000) / 1000); a.push(std::round(v.z * 1000) / 1000); return a; };
+    j.set("id", id);
+    j.set("pos", arr(e->pos));
+    j.set("rot", arr(e->rot));
+    j.set("scale", arr(e->scale));
+    j.set("vel", arr(e->vel));
+    for (auto& [k, v] : e->inst->fields) {
+        const std::string& n = k->s;
+        if (n.empty() || n[0] == '_' || n == "x" || n == "y" || n == "z" || n == "rx" || n == "ry" || n == "rz" || n == "sx" || n == "sy" || n == "sz" ||
+            n == "vx" || n == "vy" || n == "vz") continue;
+        if (v.isNum()) j.set(n, v.n);
+        else if (v.isBool()) j.set(n, v.b);
+        else if (v.isObj() && v.o->type == vx::OT::Str) j.set(n, ((ObjStr*)v.o)->s);
+        else if (v.isObj() && v.o->type == vx::OT::Inst && ((ObjInst*)v.o)->host) {
+            if (n == "parent") j.set("parent", (int)fieldNum(vm, ((ObjInst*)v.o), "_id", 0));
+        } else if (!v.isNil()) j.set(n, vm.toStr(v));
+    }
+    j.set("on_ground", e->onGround);
+    if (const ModelAsset* m = model(e->model)) {
+        Json clips = Json::array();
+        for (auto& c : m->clips) clips.push(c.name);
+        j.set("_clips", clips);
+        if (e->anim.clip >= 0) j.set("_anim", m->clips[e->anim.clip].name);
+    }
+    return j;
+}
+
+Json Engine::listEntities() {
+    VM& vm = *vmp;
+    Json out = Json::array();
+    for (auto& e : ents) {
+        if (e->dead) continue;
+        Json x = Json::object();
+        x.set("id", (int)fieldNum(vm, e->inst, "_id", 0));
+        auto nm = e->inst->fields.find(vm.str("name"));
+        x.set("name", nm != e->inst->fields.end() ? vm.toStr(nm->second) : "");
+        x.set("parent", e->parent ? (int)fieldNum(vm, e->parent->inst, "_id", 0) : 0);
+        x.set("kind", e->light ? "light" : e->model >= 0 ? "model" : "shape");
+        x.set("shape", e->mesh >= 0 && e->mesh < MESH_BUILTIN_COUNT ? SHAPES[e->mesh] : "cube");
+        out.push(x);
+    }
+    return out;
+}
+
+void Engine::animPreview(int id, const std::string& clip, float t, float speed) {
+    sync();
+    Entity* e = findById(id);
+    if (!e) return;
+    const ModelAsset* m = model(e->model);
+    if (!m) return;
+    for (size_t i = 0; i < m->clips.size(); i++)
+        if (m->clips[i].name == clip) { e->anim.clip = (int)i; e->anim.time = t; e->anim.speed = speed; e->anim.loop = true; e->fadeLen = 0; }
+}
+
+bool Engine::entityWorld(int id, M4& out) {
+    Entity* e = findById(id);
+    if (!e) return false;
+    out = e->world;
+    return true;
+}
+
+V3 Engine::entityBoundsMin(int id) { Entity* e = findById(id); return e ? e->aabbMin() : V3(); }
+V3 Engine::entityBoundsMax(int id) { Entity* e = findById(id); return e ? e->aabbMax() : V3(); }
+
+float Engine::animTime(int id) {
+    Entity* e = findById(id);
+    return e ? e->anim.time : 0;
 }
 
 // ====================================================================== projekty
@@ -1110,6 +1201,11 @@ void Engine::applyEnvironment(const Json& env) {
         callNative("camera", {Value::num(p.x), Value::num(p.y), Value::num(p.z), Value::num(t.x), Value::num(t.y), Value::num(t.z), Value::num(cam["fov"].num(60))});
     }
     if (env.has("screen_width")) virtW = (float)env["screen_width"].num(360);
+    fd.bloom = (float)env["bloom"].num(0);
+    fd.bloomThreshold = (float)env["bloom_threshold"].num(0.85);
+    fd.vignette = (float)env["vignette"].num(0);
+    fd.ssao = (float)env["ssao"].num(0);
+    fd.sunDisc = env["sun_disc"].boolean(true);
 }
 
 
@@ -1131,12 +1227,12 @@ void Engine::applyEntityJson(int id, const Json& j) {
         setv("shape", vm.strv(sh));
     }
     for (const char* k : {"color", "body", "name", "tag", "pattern", "pattern_color", "script", "model", "texture", "normal_map", "animation",
-                          "light", "light_color", "collider", "parent_bone"})
+                          "light", "light_color", "collider", "parent_bone", "sound"})
         if (j.has(k)) setv(k, j[k].isStr() && j[k].str().empty() ? Value::nil() : jsonToValue(j[k]));
     for (const char* k : {"roughness", "metal", "emissive", "pattern_scale", "gravity", "bounce", "friction", "uv_scale", "intensity", "range",
-                          "spot_angle", "mass"})
+                          "spot_angle", "mass", "sound_volume", "sound_range"})
         if (j.has(k)) setv(k, Value::num(j[k].num()));
-    for (const char* k : {"visible", "shadow", "trigger", "lit"})
+    for (const char* k : {"visible", "shadow", "trigger", "lit", "sound_loop"})
         if (j.has(k)) setv(k, Value::boolean(j[k].boolean(true)));
     // zmiana animacji w edytorze → od razu widać nowy klip
     if (j.has("animation")) e->modelName = "\x01";
@@ -1182,6 +1278,12 @@ std::string Engine::loadProject(const Json& proj, bool edit, const std::string& 
                 if (name == "main.vx") continue;
                 try { vm.run(code.str(), name); } catch (vx::VxError& e) { throw std::runtime_error(name + ": " + e.full()); }
             }
+            // skrypty wizualne (grafy / bloki) → klasy Graf_<nazwa>
+            for (auto& [name, g] : proj["graphs"].fields()) {
+                std::string gerr, code = visual::compile(name, g, gerr);
+                if (!gerr.empty()) throw std::runtime_error("graf " + name + ": " + gerr);
+                try { vm.run(code, "graf " + name); } catch (vx::VxError& e) { throw std::runtime_error("graf " + name + ": " + e.full()); }
+            }
         } else {
             for (auto& [name, code] : scripts.fields()) {
                 std::string c = vx::VM::check(code.str());
@@ -1197,6 +1299,7 @@ std::string Engine::loadProject(const Json& proj, bool edit, const std::string& 
             if (pid) if (Entity* par = findById(pid)) me->inst->fields[vm.str("parent")] = Value::obj(par->inst);
             attachScript(me, e["script"].str());
         }
+        if (!edit) startSounds(scene["entities"]);
         if (!edit && scripts.has("main.vx")) {
             try { vm.run(scripts["main.vx"].str(), "main.vx"); } catch (vx::VxError& e) { throw std::runtime_error("main.vx: " + e.full()); }
         }
