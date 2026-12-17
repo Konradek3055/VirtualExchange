@@ -92,6 +92,7 @@ private:
         if (!e) return;
         if (e->k == EK::ListComp || e->k == EK::DictComp) collectTarget(e->items[0].get(), out);
         if (e->k == EK::Lambda) return;
+        if (e->k == EK::Bind) out.insert(e->s);
         collectExpr(e->a.get(), out); collectExpr(e->b.get(), out); collectExpr(e->c.get(), out);
         for (auto& x : e->items) collectExpr(x.get(), out);
         collectExpr(e->starArgs.get(), out); collectExpr(e->starKw.get(), out);
@@ -109,8 +110,8 @@ private:
                     else for (auto& n : s->names) if (n != "*") out.insert(n.find('\x01') != std::string::npos ? n.substr(n.find('\x01') + 1) : n);
                     break;
                 case SK::Global: for (auto& n : s->names) globs.insert(s->op == "nonlocal" ? "\x02" + n : n); break;
-                case SK::If: for (auto& c : s->conds) collect(c.second, out, globs); collect(s->orelse, out, globs); break;
-                case SK::While: collect(s->body, out, globs); collect(s->orelse, out, globs); break;
+                case SK::If: for (auto& c : s->conds) { collectExpr(c.first.get(), out); collect(c.second, out, globs); } collect(s->orelse, out, globs); break;
+                case SK::While: collectExpr(s->e.get(), out); collect(s->body, out, globs); collect(s->orelse, out, globs); break;
                 case SK::Try:
                     collect(s->body, out, globs); collect(s->orelse, out, globs); collect(s->fin, out, globs);
                     for (auto& c : s->conds) collect(c.second, out, globs);
@@ -503,6 +504,12 @@ private:
             }
             case EK::Str: emit(OP_CONST, constant(vm.strv(e->s)), l); break;
             case EK::Bytes: emit(OP_CONST, constant(vm.bytes(e->s)), l); break;
+            case EK::Bind:      // name := value   (num == 1: the expression's value is True – used by match patterns)
+                expr(e->a.get());
+                emit(OP_DUP, 0, l);
+                storeName(e->s, l);
+                if (e->num == 1) { emit(OP_POP, 0, l); emit(OP_TRUE, 0, l); }
+                break;
             case EK::Nil: emit(OP_NIL, 0, l); break;
             case EK::True: emit(OP_TRUE, 0, l); break;
             case EK::False: emit(OP_FALSE, 0, l); break;

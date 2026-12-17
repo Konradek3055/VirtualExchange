@@ -229,6 +229,13 @@ public:
             if (!(peek().t == TT::Newline || at(")") || at("]") || at("}") || at(",") || at("=") || peek().t == TT::Eof)) e->a = exprList();
             return e;
         }
+        if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == ":=") {     // name := value
+            auto e = std::make_unique<Expr>(EK::Bind, peek().line);
+            e->s = name();
+            p++;
+            e->a = expr();
+            return e;
+        }
         if (at("lambda")) {
             int l = next().line;
             auto e = std::make_unique<Expr>(EK::Lambda, l);
@@ -295,6 +302,7 @@ private:
             return;
         }
         if (t.t == TT::Name && t.s == "with") { withStmt(out); return; }
+        if (t.t == TT::Name && t.s == "match" && isMatchStmt()) { matchStmt(out); return; }
         if (t.t == TT::Op && t.s == "@") {      // dekoratory: @nazwa / @wyrażenie(...) przed def albo class
             std::vector<EP> decos;
             while (accept("@")) {
@@ -376,6 +384,251 @@ private:
             body = std::move(wrapped);
         }
         for (auto& s : body) out.push_back(std::move(s));
+    }
+
+    // ---- match (soft keyword): `match <expr>:` NEWLINE INDENT `case` …
+    bool isMatchStmt() {
+        int depth = 0;
+        size_t k = p + 1;
+        if (toks[k].t == TT::Op && (toks[k].s == "=" || toks[k].s == "." || toks[k].s == ":=" || toks[k].s == ",")) return false;
+        for (; k < toks.size() && toks[k].t != TT::Newline && toks[k].t != TT::Eof; k++) {
+            if (toks[k].t == TT::Op && (toks[k].s == "(" || toks[k].s == "[" || toks[k].s == "{")) depth++;
+            if (toks[k].t == TT::Op && (toks[k].s == ")" || toks[k].s == "]" || toks[k].s == "}")) depth--;
+        }
+        if (k < 2 || !(toks[k - 1].t == TT::Op && toks[k - 1].s == ":") || depth != 0) return false;
+        return k + 2 < toks.size() && toks[k + 1].t == TT::Indent && toks[k + 2].t == TT::Name && toks[k + 2].s == "case";
+    }
+
+    // A pattern is turned into a condition expression on a "subject path" (subject, subject[0], subject["k"], subject.attr…).
+    // Captures become `name := value` bindings evaluated as True, so the whole case is a plain if/elif chain.
+    struct Path { std::vector<std::pair<int, std::string>> steps; };   // 0 index(int), 1 key(str-literal), 2 attr, 3 slice(from,to-from-end)
+    std::string matchVar;
+    EP pathExpr(const Path& path, int l) {
+        EP e = nameE(matchVar, l);
+        for (auto& [kind, v] : path.steps) {
+            if (kind == 2) { auto a = std::make_unique<Expr>(EK::Attr, l); a->a = std::move(e); a->s = v; e = std::move(a); continue; }
+            if (kind == 3) {        // slice "from:back" → e[from:len(e)-back]
+                size_t c = v.find(':');
+                int from = std::stoi(v.substr(0, c)), back = std::stoi(v.substr(c + 1));
+                auto sl = std::make_unique<Expr>(EK::Slice, l);
+                sl->a = std::move(e);
+                sl->b = numE(from, l);
+                if (back > 0) sl->c = numE(-back, l);
+                e = std::move(sl);
+                continue;
+            }
+            auto ix = std::make_unique<Expr>(EK::Index, l);
+            ix->a = std::move(e);
+            if (kind == 0) ix->b = numE(std::stoi(v), l);
+            else { auto s = std::make_unique<Expr>(EK::Str, l); s->s = v; ix->b = std::move(s); }
+            e = std::move(ix);
+        }
+        return e;
+    }
+    EP numE(double v, int l) { auto e = std::make_unique<Expr>(EK::Num, l); e->num = v; return e; }
+    EP andE(EP a, EP b, int l) { if (!a) return b; if (!b) return a; auto e = std::make_unique<Expr>(EK::And, l); e->a = std::move(a); e->b = std::move(b); return e; }
+    EP callE(const char* fn, std::vector<EP> args, int l) { auto c = std::make_unique<Expr>(EK::Call, l); c->a = nameE(fn, l); c->items = std::move(args); return c; }
+    EP cmpE(EP a, const char* op, EP b, int l) { auto e = std::make_unique<Expr>(EK::Compare, l); e->ops.push_back(op); e->items.push_back(std::move(a)); e->items.push_back(std::move(b)); return e; }
+    EP bindE(const std::string& n, EP v, int l) { auto e = std::make_unique<Expr>(EK::Bind, l); e->s = n; e->a = std::move(v); e->num = 1; return e; }
+    EP trueE(int l) { return std::make_unique<Expr>(EK::True, l); }
+
+    // pattern parser returning the condition
+    EP pattern(const Path& path) {
+        EP c = orPattern(path);
+        if (accept("as")) { int l = peek().line; c = andE(std::move(c), bindE(name(), pathExpr(path, l), l), l); }
+        return c;
+    }
+    EP orPattern(const Path& path) {
+        EP c = closedPattern(path);
+        while (peek().t == TT::Op && peek().s == "|") {
+            int l = next().line;
+            auto o = std::make_unique<Expr>(EK::Or, l);
+            o->a = std::move(c);
+            o->b = closedPattern(path);
+            c = std::move(o);
+        }
+        return c;
+    }
+    EP seqPattern(const Path& path, const char* close, int l) {
+        // collect sub-patterns, find *rest
+        struct Item { bool star; std::string starName; size_t tokPos; };
+        std::vector<Item> items;
+        size_t save = p;
+        // first pass: count items and the star position (patterns are parsed for real in the second pass)
+        int n = 0, starAt = -1;
+        while (!at(close)) {
+            if (accept("*")) { if (starAt >= 0) throw VxError("match: only one *name in a sequence pattern", l); starAt = n; name(); }
+            else { Path dummy; matchVarGuard g(*this); pattern(dummy); }
+            n++;
+            if (!accept(",")) break;
+        }
+        p = save;
+        int after = starAt < 0 ? 0 : n - starAt - 1;
+        EP cond = callE("__match_seq", [&] { std::vector<EP> a; a.push_back(pathExpr(path, l)); a.push_back(numE(starAt < 0 ? n : n - 1, l)); a.push_back(std::make_unique<Expr>(starAt < 0 ? EK::False : EK::True, l)); return a; }(), l);
+        int idx = 0;
+        while (!at(close)) {
+            if (accept("*")) {
+                std::string nm = name();
+                if (nm != "_") {
+                    Path sp = path; sp.steps.push_back({3, std::to_string(idx) + ":" + std::to_string(after)});
+                    EP lst = callE("list", [&] { std::vector<EP> a; a.push_back(pathExpr(sp, l)); return a; }(), l);
+                    cond = andE(std::move(cond), bindE(nm, std::move(lst), l), l);
+                }
+            } else {
+                Path sp = path;
+                if (starAt >= 0 && idx > starAt) sp.steps.push_back({0, std::to_string(-(n - idx))});
+                else sp.steps.push_back({0, std::to_string(idx)});
+                cond = andE(std::move(cond), pattern(sp), l);
+            }
+            idx++;
+            if (!accept(",")) break;
+        }
+        return cond;
+    }
+    struct matchVarGuard { Parser& ps; std::string saved; matchVarGuard(Parser& p_) : ps(p_), saved(p_.matchVar) {} ~matchVarGuard() { ps.matchVar = saved; } };
+    EP literalCond(EP lit, const Path& path, int l) {
+        bool ident = lit->k == EK::Nil || lit->k == EK::True || lit->k == EK::False;
+        if (ident) {       // None/True/False compare by identity (type too): 1 does not match True
+            return callE("__match_is", [&] { std::vector<EP> a; a.push_back(pathExpr(path, l)); a.push_back(std::move(lit)); return a; }(), l);
+        }
+        return cmpE(pathExpr(path, l), "==", std::move(lit), l);
+    }
+    EP closedPattern(const Path& path) {
+        const Tok& t = peek();
+        int l = t.line;
+        if (t.t == TT::Num || t.t == TT::Str || t.t == TT::Bytes || (t.t == TT::Op && t.s == "-") || at("None") || at("True") || at("False")) {
+            EP lit = unaryLiteral();
+            return literalCond(std::move(lit), path, l);
+        }
+        if (accept("(")) {
+            if (accept(")")) return callE("__match_seq", [&] { std::vector<EP> a; a.push_back(pathExpr(path, l)); a.push_back(numE(0, l)); a.push_back(std::make_unique<Expr>(EK::False, l)); return a; }(), l);
+            size_t save = p;
+            EP inner = pattern(path);
+            if (accept(")")) return inner;          // parenthesised pattern
+            p = save;                               // tuple pattern
+            EP c = seqPattern(path, ")", l);
+            expect(")");
+            return c;
+        }
+        if (accept("[")) { EP c = seqPattern(path, "]", l); expect("]"); return c; }
+        if (accept("{")) {
+            EP cond = callE("__match_map", [&] { std::vector<EP> a; a.push_back(pathExpr(path, l)); return a; }(), l);
+            while (!at("}")) {
+                if (accept("**")) { std::string rest = name(); cond = andE(std::move(cond), bindE(rest, callE("dict", [&] { std::vector<EP> a; a.push_back(pathExpr(path, l)); return a; }(), l), l), l); }
+                else {
+                    if (peek().t != TT::Str) throw VxError("match: mapping pattern keys must be string literals", l);
+                    std::string key = next().s;
+                    expect(":");
+                    auto has = std::make_unique<Expr>(EK::Compare, l);
+                    has->ops.push_back("in");
+                    { auto k = std::make_unique<Expr>(EK::Str, l); k->s = key; has->items.push_back(std::move(k)); }
+                    has->items.push_back(pathExpr(path, l));
+                    Path sp = path; sp.steps.push_back({1, key});
+                    cond = andE(andE(std::move(cond), std::move(has), l), pattern(sp), l);
+                }
+                if (!accept(",")) break;
+            }
+            expect("}");
+            return cond;
+        }
+        if (t.t == TT::Name) {
+            std::string first = name();
+            std::string dotted = first;
+            bool isDotted = false;
+            while (at(".")) { p++; dotted += "." + name(); isDotted = true; }
+            if (accept("(")) {         // class pattern: Point(x, y=0)
+                EP cls = dottedExpr(dotted, l);
+                EP cond = callE("isinstance", [&] { std::vector<EP> a; a.push_back(pathExpr(path, l)); a.push_back(dottedExpr(dotted, l)); return a; }(), l);
+                int pos = 0;
+                while (!at(")")) {
+                    if (peek().t == TT::Name && peek(1).t == TT::Op && peek(1).s == "=") {
+                        std::string attr = name(); p++;
+                        Path sp = path; sp.steps.push_back({2, attr});
+                        EP has = callE("hasattr", [&] { std::vector<EP> a; a.push_back(pathExpr(path, l)); auto s = std::make_unique<Expr>(EK::Str, l); s->s = attr; a.push_back(std::move(s)); return a; }(), l);
+                        cond = andE(andE(std::move(cond), std::move(has), l), pattern(sp), l);
+                    } else {
+                        // positional: attribute named by Class.__match_args__[pos]
+                        std::string attrVar = "__match_attr";
+                        EP nameOf = callE("__match_arg", [&] { std::vector<EP> a; a.push_back(dottedExpr(dotted, l)); a.push_back(numE(pos, l)); return a; }(), l);
+                        Path sp = path;
+                        // value = getattr(subject_path, Class.__match_args__[pos])
+                        std::string tmp = "__match_pos" + std::to_string(withCounter++);
+                        EP val = callE("getattr", [&] { std::vector<EP> a; a.push_back(pathExpr(path, l)); a.push_back(std::move(nameOf)); return a; }(), l);
+                        cond = andE(std::move(cond), bindE(tmp, std::move(val), l), l);
+                        std::string savedVar = matchVar;
+                        matchVar = tmp;
+                        Path root;
+                        cond = andE(std::move(cond), pattern(root), l);
+                        matchVar = savedVar;
+                        pos++;
+                    }
+                    if (!accept(",")) break;
+                }
+                expect(")");
+                (void)cls;
+                return cond;
+            }
+            if (isDotted) return cmpE(pathExpr(path, l), "==", dottedExpr(dotted, l), l);      // value pattern
+            if (first == "_") return trueE(l);                                                  // wildcard
+            return bindE(first, pathExpr(path, l), l);                                          // capture
+        }
+        throw VxError("match: invalid pattern", l);
+    }
+    EP dottedExpr(const std::string& d, int l) {
+        size_t s = 0, k;
+        EP e;
+        while (true) {
+            k = d.find('.', s);
+            std::string part = d.substr(s, k == std::string::npos ? std::string::npos : k - s);
+            if (!e) e = nameE(part, l);
+            else { auto a = std::make_unique<Expr>(EK::Attr, l); a->a = std::move(e); a->s = part; e = std::move(a); }
+            if (k == std::string::npos) break;
+            s = k + 1;
+        }
+        return e;
+    }
+    EP unaryLiteral() {
+        int l = peek().line;
+        bool neg = accept("-");
+        EP e = atom();
+        if (neg) {
+            if (e->k != EK::Num) throw VxError("match: '-' only before a number", l);
+            auto u = std::make_unique<Expr>(EK::Unary, l); u->s = "-"; u->a = std::move(e); return u;
+        }
+        while (peek().t == TT::Str && e->k == EK::Str) e->s += next().s;
+        return e;
+    }
+
+    void matchStmt(Block& out) {
+        int l = next().line;     // match
+        EP subject = exprList();
+        expect(":");
+        if (peek().t != TT::Newline) throw VxError("match: expected a new line", l);
+        p++;
+        if (peek().t != TT::Indent) throw VxError("match: expected indented case blocks", l);
+        p++;
+        std::string var = "__match_s" + std::to_string(withCounter++);
+        out.push_back(assign(nameE(var, l), std::move(subject), l));
+        auto chain = std::make_unique<Stmt>(SK::If, l);
+        while (at("case")) {
+            int cl = next().line;
+            matchVar = var;
+            Path root;
+            EP cond;
+            // top level `case a, b:` is a sequence pattern without brackets
+            size_t save = p;
+            pattern(root);
+            bool tuple = at(",");
+            p = save;
+            if (tuple) cond = seqPattern(root, ":", cl);
+            else cond = pattern(root);
+            if (accept("if")) cond = andE(std::move(cond), expr(), cl);
+            Block body = block();
+            chain->conds.emplace_back(std::move(cond), std::move(body));
+        }
+        if (peek().t == TT::Dedent) p++;
+        else if (peek().t != TT::Eof) throw VxError("match: only case blocks are allowed inside match", l);
+        if (!chain->conds.empty()) out.push_back(std::move(chain));
     }
 
     SP compound() {

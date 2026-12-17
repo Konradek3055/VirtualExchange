@@ -239,7 +239,8 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | `map`/`filter`/`zip`/`enumerate` lazy (native `ObjLazy`), `map` with several iterables, `enumerate(start=)`, short-circuit `any`/`all` | done, identical to CPython |
 | `yield` generators, `yield from`, `next()`, `iter()` | done: resumable frames that save the frame's stack slice and try-blocks; output identical to CPython on the test script. Limit: a closure created inside a generator gets a snapshot of the generator's locals at each `yield`; `send()`/`throw()`/`close()` are not done yet |
 | `with` (`__enter__`/`__exit__`, several managers, suppression by returning True, return/break inside) | done (desugared to try/except/finally); identical to CPython |
-| `async/await`, `match` | todo |
+| `match` (literals, captures, `_`, `|`, `as`, guards, sequence with `*rest`, mapping, class patterns with keywords and `__match_args__`, value patterns) and walrus `:=` | done (desugared to an if/elif chain with bindings); identical to CPython on the test script. `{**rest}` binds a copy of the whole dict |
+| `async/await` | todo |
 | Multiple inheritance with C3 MRO, `super()` along the MRO, `issubclass` | done (identical to CPython on the test script) |
 | `property` (with `.setter`, read-only error), `staticmethod`, `classmethod` | done (real descriptors, `ObjDesc`) |
 | `__getattr__` fallback | done |

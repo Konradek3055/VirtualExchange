@@ -889,6 +889,23 @@ void VM::builtins() {
         return vm.bytes(out);
     });
 
+    // ---- helpers used by `match` patterns (generated code; names start with __)
+    def("__match_seq", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (!a[0].isObj() || a[0].o->type != OT::List) return Value::boolean(false);     // list/tuple only (not str/bytes)
+        int64_t n = (int64_t)((ObjList*)a[0].o)->v.size(), want = vm.intArg(a[1], "match");
+        return Value::boolean(vm.truthy(a[2]) ? n >= want : n == want);
+    });
+    def("__match_map", [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(a[0].isObj() && a[0].o->type == OT::Dict && !((ObjDict*)a[0].o)->isSet); });
+    def("__match_is", [](VM& vm, int, Value* a, const KwArgs*) { return Value::boolean(a[0].t == a[1].t && (a[0].isNil() || (a[0].isBool() && a[0].b == a[1].b))); });
+    def("__match_arg", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (!a[0].isObj() || a[0].o->type != OT::Class) vm.fail("TypeError", "match: class pattern needs a class");
+        Value* ma = ((ObjClass*)a[0].o)->lookup(vm.str("__match_args__"));
+        int64_t i = vm.intArg(a[1], "match");
+        if (!ma || !ma->isObj() || ma->o->type != OT::List || i >= (int64_t)((ObjList*)ma->o)->v.size())
+            vm.fail("TypeError", ((ObjClass*)a[0].o)->name->s + "() accepts " + std::to_string(ma && ma->isObj() && ma->o->type == OT::List ? ((ObjList*)ma->o)->v.size() : 0) + " positional sub-patterns (set __match_args__)");
+        return ((ObjList*)ma->o)->v[(size_t)i];
+    });
+
     // ---- iterators: iter(x), next(it[, default])
     def("iter", [](VM& vm, int argc, Value* a, const KwArgs*) {
         if (argc != 1) vm.fail("TypeError", "iter() takes 1 argument");
