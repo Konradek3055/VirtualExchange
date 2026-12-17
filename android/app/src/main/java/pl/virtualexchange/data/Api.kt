@@ -834,10 +834,31 @@ object Api {
         reconnectAttempt++
         reconnectJob = botScope.launch {
             delay(wait)
-            if (!offline && socketSymbol.isNotEmpty()) {
+            if (!offline && inForeground && socketSymbol.isNotEmpty()) {
                 connect(socketSymbol)
             }
         }
+    }
+
+    /**
+     * Aplikacja na ekranie? W tle nie odpytujemy serwera, zamykamy gniazdo i nie przeliczamy symulacji – bateria.
+     * Po powrocie gniazdo łączy się od nowa, a Store odświeża wszystko jednym zapytaniem.
+     */
+    @Volatile var inForeground = true
+        private set
+
+    fun onBackground() {
+        inForeground = false
+        persistNow()
+        val symbol = socketSymbol
+        disconnect()
+        socketSymbol = symbol
+    }
+
+    fun onForeground() {
+        if (inForeground) return
+        inForeground = true
+        if (!offline && socketSymbol.isNotEmpty()) connect(socketSymbol)
     }
 
     fun disconnect() {

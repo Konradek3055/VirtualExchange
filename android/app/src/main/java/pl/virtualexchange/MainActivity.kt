@@ -61,7 +61,13 @@ import pl.virtualexchange.ui.VeTheme
 class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
-        Api.persistNow()      // gra offline zapisana przy każdym zejściu w tło, nie tylko przy zamknięciu ekranu
+        // Gra offline zapisana przy każdym zejściu w tło; w tle bez odpytywania serwera i bez gniazda (bateria).
+        Api.onBackground()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Api.onForeground()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -133,6 +139,7 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
         if (!Api.offline && Api.ensureServer()) store.refreshAll()
         while (true) {
             kotlinx.coroutines.delay(10_000)
+            if (!Api.inForeground) continue
             if (Api.shouldRecheckServer() && Api.ensureServer(force = true)) {
                 Api.connect(store.selected)
                 store.refreshAll()

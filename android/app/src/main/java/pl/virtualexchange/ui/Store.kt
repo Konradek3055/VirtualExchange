@@ -102,8 +102,16 @@ class Store {
 
     /** Jedyna pętla odświeżania w tle (uruchamiana raz w MainActivity). */
     suspend fun runRefreshLoop() {
+        var wasAway = false
         while (true) {
-            val plan = planner.plan()
+            if (!Api.inForeground) {
+                // W tle nic nie odpytujemy; po powrocie jedno pełne odświeżenie zamiast nadrabiania kolejki.
+                wasAway = true
+                delay(500)
+                continue
+            }
+            val plan = if (wasAway) planner.planAll() else planner.plan()
+            wasAway = false
             if (plan.parts.isNotEmpty()) execute(plan)
             delay(250)
         }

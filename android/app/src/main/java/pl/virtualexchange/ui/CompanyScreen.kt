@@ -99,6 +99,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
     LaunchedEffect(store.userId, Api.offline) {
         if (Api.loggedIn) {
             while (true) {
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
                 delay(10_000)
                 try { privateCompanies = Api.getArray("companies/private", auth = true).objects(); privateError = "" }
                 catch (e: Exception) { privateError = "Lista Twoich firm się nie odświeżyła: ${e.message ?: "błąd"}" }

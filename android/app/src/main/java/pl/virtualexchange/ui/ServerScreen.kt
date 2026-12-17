@@ -154,6 +154,7 @@ fun ServerStatusChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
     var notice by remember { mutableStateOf(Api.serverNotice()) }
     LaunchedEffect(Unit) {
         while (true) {
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
             Api.peekServerStatus()
             notice = Api.serverNotice()
             kotlinx.coroutines.delay(60_000)

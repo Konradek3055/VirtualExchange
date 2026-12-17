@@ -71,6 +71,7 @@ fun InstrumentScreen(store: Store, onBack: () -> Unit, onTrade: (String) -> Unit
     }
     LaunchedEffect(store.selected) {
         while (true) {
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
             fundamentals = try { Api.getObject("companies/${store.selected}/fundamentals") } catch (_: Exception) { null }
             delay(8000)
         }
