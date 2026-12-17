@@ -92,6 +92,7 @@ VM::VM() {
 }
 
 VM::~VM() {
+    for (auto& f : onDestroy) f();
     Obj* o = objects;
     while (o) { Obj* n = o->next; freeObj(o); o = n; }
     delete globals;

@@ -106,7 +106,7 @@ private:
                 case SK::Def: case SK::Class: out.insert(s->name); break;
                 case SK::Import:
                     if (s->names.empty()) out.insert(s->alias.empty() ? s->name.substr(0, s->name.find('.')) : s->alias);
-                    else for (auto& n : s->names) if (n != "*") out.insert(n);
+                    else for (auto& n : s->names) if (n != "*") out.insert(n.find('\x01') != std::string::npos ? n.substr(n.find('\x01') + 1) : n);
                     break;
                 case SK::Global: for (auto& n : s->names) globs.insert(s->op == "nonlocal" ? "\x02" + n : n); break;
                 case SK::If: for (auto& c : s->conds) collect(c.second, out, globs); collect(s->orelse, out, globs); break;
@@ -302,7 +302,11 @@ private:
                 if (s->names.empty()) storeName(s->alias.empty() ? s->name.substr(0, s->name.find('.')) : s->alias, l);
                 else if (s->names.size() == 1 && s->names[0] == "*") emit(OP_IMPORT_STAR, 0, l);
                 else {
-                    for (auto& n : s->names) { emit(OP_DUP, 0, l); emit(OP_GET_ATTR, nameConst(n), l); storeName(n, l); }
+                    for (auto& n : s->names) {
+                        size_t sep = n.find('\x01');
+                        std::string src = n.substr(0, sep), dst = sep == std::string::npos ? n : n.substr(sep + 1);
+                        emit(OP_DUP, 0, l); emit(OP_GET_ATTR, nameConst(src), l); storeName(dst, l);
+                    }
                     emit(OP_POP, 0, l);
                 }
                 break;

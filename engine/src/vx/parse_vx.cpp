@@ -125,6 +125,25 @@ private:
                 switch (n) {
                     case 'n': sb += '\n'; break;
                     case 't': sb += '\t'; break;
+                    case 'r': sb += '\r'; break;
+                    case '0': sb += '\0'; break;
+                    case 'x': case 'u': case 'U': {    // \xHH, \uXXXX, \UXXXXXXXX → UTF-8
+                        int len = n == 'x' ? 2 : n == 'u' ? 4 : 8;
+                        uint32_t cp = 0;
+                        for (int k = 0; k < len; k++) {
+                            char h = i + 2 + k < src.size() ? src[i + 2 + k] : 0;
+                            int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+                            if (d < 0) throw VxError(std::string("Invalid \\") + n + " escape", line);
+                            cp = cp * 16 + (uint32_t)d;
+                        }
+                        if (cp > 0x10FFFF) throw VxError("Invalid Unicode code point", line);
+                        if (cp < 0x80) sb += (char)cp;
+                        else if (cp < 0x800) { sb += (char)(0xC0 | (cp >> 6)); sb += (char)(0x80 | (cp & 63)); }
+                        else if (cp < 0x10000) { sb += (char)(0xE0 | (cp >> 12)); sb += (char)(0x80 | ((cp >> 6) & 63)); sb += (char)(0x80 | (cp & 63)); }
+                        else { sb += (char)(0xF0 | (cp >> 18)); sb += (char)(0x80 | ((cp >> 12) & 63)); sb += (char)(0x80 | ((cp >> 6) & 63)); sb += (char)(0x80 | (cp & 63)); }
+                        i += 2 + len;
+                        continue;
+                    }
                     case '\\': sb += '\\'; break;
                     case '\'': sb += '\''; break;
                     case '"': sb += '"'; break;
@@ -225,8 +244,8 @@ private:
         expect(":");
         Block out;
         if (peek().t != TT::Newline) {
-            out.push_back(simple());
-            while (accept(";")) { if (peek().t == TT::Newline) break; out.push_back(simple()); }
+            out.push_back(simple()); flushPending(out);
+            while (accept(";")) { if (peek().t == TT::Newline) break; out.push_back(simple()); flushPending(out); }
             if (peek().t == TT::Newline) p++;
             return out;
         }
@@ -260,8 +279,8 @@ private:
             out.push_back(std::move(s));
             return;
         }
-        out.push_back(simple());
-        while (accept(";")) { if (peek().t == TT::Newline) break; out.push_back(simple()); }
+        out.push_back(simple()); flushPending(out);
+        while (accept(";")) { if (peek().t == TT::Newline) break; out.push_back(simple()); flushPending(out); }
         if (peek().t == TT::Newline) p++;
         else if (peek().t != TT::Eof && peek().t != TT::Dedent) throw VxError("Unexpected '" + describe(peek()) + "'", peek().line);
     }
@@ -332,6 +351,9 @@ private:
         return s;
     }
 
+    std::vector<SP> pending;     // extra statements produced by one line (import a, b)
+    void flushPending(Block& out) { for (auto& x : pending) out.push_back(std::move(x)); pending.clear(); }
+
     SP simple() {
         const Tok t = peek();
         if (t.t == TT::Name) {
@@ -364,7 +386,12 @@ private:
                 auto s = std::make_unique<Stmt>(SK::Import, t.line);
                 s->name = dotted();
                 if (accept("as")) s->alias = name();
-                while (accept(",")) { dotted(); if (accept("as")) name(); }
+                while (accept(",")) {      // import a, b as c → separate import statements
+                    auto more = std::make_unique<Stmt>(SK::Import, t.line);
+                    more->name = dotted();
+                    if (accept("as")) more->alias = name();
+                    pending.push_back(std::move(more));
+                }
                 return s;
             }
             if (t.s == "from") {
@@ -375,8 +402,10 @@ private:
                 if (accept("*")) s->names.push_back("*");
                 else {
                     bool paren = accept("(");
-                    s->names.push_back(name()); if (accept("as")) name();
-                    while (accept(",")) { if (at(")")) break; s->names.push_back(name()); if (accept("as")) name(); }
+                    // "x as y" is stored as "x\x01y"
+                    auto one = [&] { std::string n = name(); if (accept("as")) n += "\x01" + name(); s->names.push_back(n); };
+                    one();
+                    while (accept(",")) { if (at(")")) break; one(); }
                     if (paren) expect(")");
                 }
                 return s;

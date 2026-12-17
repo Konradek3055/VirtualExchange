@@ -35,6 +35,8 @@ class AttributeError(Error): pass
 class NotImplementedError(Error): pass
 class AssertionError(Error): pass
 class ImportError(Error): pass
+class OSError(Error): pass
+class FileNotFoundError(OSError): pass
 class NameError(Error): pass
 Exception = Error
 
@@ -659,10 +661,12 @@ void VM::builtins() {
         return vm.vec(c[0], c[1], c[2]);
     });
 
+    installJson();
+
     // ---- część języka napisana w VX: klasy błędów i zdarzenia
     run(LANG_PRELUDE, "vx");
     for (const char* n : {"Error", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError",
-                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError"}) {
+                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError", "OSError", "FileNotFoundError"}) {
         Value c = global(n);
         if (c.isObj() && c.o->type == OT::Class) errClasses[n] = (ObjClass*)c.o;
     }

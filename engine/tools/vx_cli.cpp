@@ -105,6 +105,7 @@ static void configure(VM& vm, const std::vector<std::string>& args) {
     tm->set(vm.strv("time"), Value::obj(vm.alloc<ObjNative>("time", [](VM&, int, Value*, const KwArgs*) {
         return Value::num(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
     })));
+    vm.installStandard(args);   // the vx program is the `standard` profile: fs, os, socket, http
     ObjList* l = vm.list();
     for (auto& s : args) l->v.push_back(vm.strv(s));
     vm.setGlobal("args", Value::obj(l));

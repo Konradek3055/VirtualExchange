@@ -367,6 +367,12 @@ struct VM {
     ObjDict* compilingGlobals = nullptr;      // set while compiling a module: functions get these globals
     std::vector<std::string> importing;       // modules being imported right now (cycle detection)
     Value importModule(ObjStr* name);
+    /** json module (pure; every profile). Called by the VM constructor. */
+    void installJson();
+    /** Standard profile: fs, os, socket, http. Only for trusted hosts like the `vx` program – never for games. */
+    void installStandard(const std::vector<std::string>& args);
+    std::vector<int64_t> openSockets;
+    std::vector<std::function<void()>> onDestroy;      // host/stdlib cleanup (closes sockets)     // sockets opened by this VM (only these may be used or closed)
     /** Rejestruje moduł dostępny przez import (np. math, random, silnik). */
     ObjDict* module(const std::string& name);
     ObjUpval* openUpvals = nullptr;

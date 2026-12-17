@@ -57,6 +57,8 @@ static std::vector<Case> cases = {
     {"iterator_blad", "class Zly:\n    def __iter__(s): return s\n    def __next__(s): raise ValueError('zepsuty')\ntry:\n    for x in Zly(): pass\nexcept ValueError as e:\n    print('złapany', e)", "złapany zepsuty\n"},
     {"vec3", "a = Vec3(1, 2, 3)\nb = Vec3((4, 5, 6))\nc = a + b * 2 - Vec3(z=1)\nc.x += 1\nx, y, z = c\nprint(c, a.dot(b), a.cross(b), Vec3(3, 4, 0).length(), (-a).normalized().z < 0, a == Vec3(1, 2, 3), isinstance(a, Vec3), y, c[2], lerp(a, b, 0.5), 2 * a, a / 2)", "Vec3(10.00, 12.00, 14.00) 32 Vec3(-3.00, 6.00, -3.00) 5 True True True 12 14 Vec3(2.50, 3.50, 4.50) Vec3(2.00, 4.00, 6.00) Vec3(0.50, 1.00, 1.50)\n"},
     {"int_float", "import math\nprint(26, 26.0, 2/1, 7//2, 7.0//2, 7.5 % 2, 2**-1, -3.0, 1e3, 3*1.0, isinstance(1.0, int), isinstance(1, int))\nx = 0\nfor i in range(3): x += 0.5\nprint(float(3), int(3.9), round(2.5), round(7, 1), abs(-2.0), sum([1, 2.0]), math.sqrt(16), math.floor(2.7), x, [1.0, 2], f'{2.0}', 10 / 5, 1 == 1.0)", "26 26.0 2.0 3 3.0 1.5 0.5 -3.0 1000.0 3.0 False True\n3.0 3 2 7 2.0 3.0 4.0 2 1.5 [1.0, 2] 2.0 2.0 True\n"},
+    {"json", "import json\nd = {'a': [1, 2.5, None, True], 'b': 'x\"y', 'c': {}}\ns = json.dumps(d)\nprint(s)\nprint(json.loads(s) == d, json.loads('{\"u\": \"\\\\u00f3\", \"n\": -1e2}'))\ntry:\n    json.loads('[1,')\nexcept ValueError:\n    print('bad json')", "{\"a\": [1, 2.5, null, true], \"b\": \"x\\\"y\", \"c\": {}}\nTrue {'u': 'ó', 'n': -100.0}\nbad json\n"},
+    {"importy_wiele", "import math, random as r\nfrom math import sqrt as pierwiastek, floor\nprint(pierwiastek(9), floor(2.5), r.randint(1, 1), math.pi > 3)", "3.0 2 1 True\n"},
     {"del", "a=[1,2,3]\ndel a[0]\nd={'k':1}\ndel d['k']\nprint(a,d)", "[2, 3] {}\n"},
 };
 
@@ -107,6 +109,9 @@ int main() {
     expectError("vec3_zle", "v = Vec3(1, 2, 3)\nv.w = 1", "only the fields x, y, z");
     expectError("vec3_dzielenie", "print(Vec3(1, 1, 1) / 0)", "division by zero");
     expectError("iter_bez_next", "class A:\n    def __iter__(s): return s\nfor x in A(): pass", "without __next__");
+    expectError("sandbox_fs", "import fs", "Unknown module 'fs'");
+    expectError("sandbox_socket", "import socket", "Unknown module 'socket'");
+    expectError("sandbox_http", "import http", "Unknown module 'http'");
     expectError("nieobsluzony", "class Brak(Error): pass\nraise Brak('nie ma')", "Brak: nie ma");
     expectError("zly_kwarg", "def f(a): pass\nf(1, b=2)", "unexpected keyword argument 'b'");
     expectError("krok_zero", "print([1][::0])", "cannot be zero");
