@@ -28,6 +28,11 @@ function Do-Action($a, [string[]]$extra = @()) {
             Start-Process -FilePath cmd -ArgumentList "/c `"`"$bat`" $(Quote $extra)`"" -NoNewWindow -Wait
             return $true
         }
+        "silnik" {
+            $bat = Join-Path $Root "engine\build_pc.bat"
+            Start-Process -FilePath cmd -ArgumentList "/c `"`"$bat`" $(Quote $extra)`"" -NoNewWindow -Wait
+            return $true
+        }
         "aktualizuj" {
             Push-Location $Root
             try {
@@ -40,7 +45,7 @@ function Do-Action($a, [string[]]$extra = @()) {
 }
 
 if ($Action) {
-    if (-not (Do-Action $Action.ToLower() $Rest)) { Write-Host "Nieznana akcja: $Action (start, tunel, status, kopia, pomiar, aktualizuj)" -ForegroundColor Red; exit 1 }
+    if (-not (Do-Action $Action.ToLower() $Rest)) { Write-Host "Nieznana akcja: $Action (start, tunel, status, kopia, pomiar, aktualizuj, silnik)" -ForegroundColor Red; exit 1 }
     exit 0
 }
 
@@ -55,11 +60,12 @@ while ($true) {
     Write-Host "   4. Przywróć kopię zapasową bazy"
     Write-Host "   5. Pomiar wydajności"
     Write-Host "   6. Aktualizuj (git pull)"
+    Write-Host "   7. Zbuduj silnik gier (Vexa: edytor i język VX)"
     Write-Host "   0. Wyjście"
     Write-Host ""
     $c = Read-Host "  Wybór [1]"
     if (-not $c) { $c = "1" }
-    $map = @{ "1" = "start"; "2" = "tunel"; "3" = "status"; "4" = "kopia"; "5" = "pomiar"; "6" = "aktualizuj" }
+    $map = @{ "1" = "start"; "2" = "tunel"; "3" = "status"; "4" = "kopia"; "5" = "pomiar"; "6" = "aktualizuj"; "7" = "silnik" }
     if ($c -eq "0") { break }
     if (-not $map.ContainsKey($c)) { continue }
     try { [void](Do-Action $map[$c]) } catch { Write-Host $_.Exception.Message -ForegroundColor Red }

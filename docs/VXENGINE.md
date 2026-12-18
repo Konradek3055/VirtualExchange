@@ -1,5 +1,9 @@
 # VX Engine
 
+> Silnik i język rozwijają się teraz w osobnym repo **[Vexa](https://github.com/Konradek3055/vexa)**. Folder `engine/` to jego kopia
+> (wersja w `engine/VEXA_VERSION`, aktualizacja: `python tools/vexa_sync.py`). Budowanie na PC: `build_engine.bat`
+> albo `VirtualExchange.bat` → 7.
+
 Własny silnik gier 2D/3D: rdzeń w C++ (VM języka VX, scena, fizyka, renderer OpenGL), jeden format projektu
 i jedna aplikacja na PC (edytor + gra + testy + API). Na Androidzie ten sam rdzeń działa w VirtualExchange Studio.
 
