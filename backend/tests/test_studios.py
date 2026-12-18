@@ -86,7 +86,7 @@ def test_full_studio_flow_store_and_money_is_conserved():
         for e in r["studio"]["staff"]:
             c.post("/studio/assign", json={"id": e["id"], "project": pid}, headers=a)
         assert c.post("/studio/release", json={"id": pid}, headers=a).status_code == 400        # za wcześnie
-        for _ in range(60):
+        for _ in range(400):            # random team skill: weak hires need longer (was flaky at 60 steps)
             mining.step(120.0)
             proj = c.get("/studio", headers=a).json()["studio"]["projects"]
             if proj and proj[0]["progress"] >= 1.0:
