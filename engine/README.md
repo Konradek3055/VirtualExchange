@@ -15,7 +15,7 @@ The engine powers the game studio in [VirtualExchange](https://github.com/Konrad
 
 ## Build on Windows
 
-Requirements: Visual Studio 2022 (or Build Tools) with *Desktop development with C++* (includes CMake), Git,
+Requirements: Visual Studio 2022 or 2026 (or Build Tools) with *Desktop development with C++* (includes CMake), Git,
 internet on the first build (downloads GLFW, Dear ImGui and the code editor).
 
 Double-click **`build.bat`** (or run `build.bat Debug`). Result in `out\VXEngine\`:

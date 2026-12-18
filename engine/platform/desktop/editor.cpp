@@ -23,6 +23,9 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#ifdef APIENTRY
+#undef APIENTRY        // defined by glfw3.h; windows.h defines it again (warning C4005)
+#endif
 #include <windows.h>
 #include <commdlg.h>
 #endif

@@ -1,7 +1,7 @@
 @echo off
-rem Vexa (język VX + VX Engine) – budowanie na Windows jednym kliknięciem.
-rem Wynik: out\VXEngine\vxengine.exe (edytor, gra, API dla AI) i out\VXEngine\vx.exe (sam język).
-rem   build.bat           – Release, potem uruchamia edytor
-rem   build.bat Debug     – wersja do debugowania
-rem   build.bat Release nostart – bez uruchamiania
+rem Vexa (VX language + VX Engine) - one-click build on Windows.
+rem Output: out\VXEngine\vxengine.exe (editor, games, AI API) and out\VXEngine\vx.exe (language only).
+rem   build.bat                 - Release, then opens the editor
+rem   build.bat Debug           - debug build
+rem   build.bat Release nostart - do not open the editor
 call "%~dp0build_pc.bat" %*
