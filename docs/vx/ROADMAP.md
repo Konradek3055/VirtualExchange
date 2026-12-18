@@ -248,7 +248,8 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | `hashlib` (sha256, sha1, md5 with update/digest/hexdigest; every profile, loaded on first import) | done, identical to CPython |
 | `collections` (Counter, defaultdict, deque, namedtuple) and `statistics` (mean, median, mode, multimode, variance, stdev, …) written in VX (`modules_vx.cpp`), loaded on first import | done, identical to CPython on the test script |
 | Special methods `__call__`, `__bool__`, `__delitem__` | done |
-| `complex`, `cmath`, `datetime`, `re`, `zlib`, `sqlite`, threading | todo (stage 3 continued) |
+| `re` (own backtracking engine in `regex.cpp`: groups, named groups, backreferences, lazy quantifiers, lookahead, `\b \A \Z`, flags I/M/S and inline `(?ims)`, Unicode code-point positions; match/search/fullmatch/findall/finditer/sub/subn/split/escape; every step charged to the instruction budget, so catastrophic patterns stop instead of hanging; available in every profile) and raw strings `r"…"`, `rb`, `rf` | done — identical to CPython on the test script |
+| `complex`, `cmath`, `datetime`, `zlib`, `sqlite`, threading, lookbehind in `re` | todo (stage 3 continued) |
 | Quickening (adaptive specialisation), hidden classes, generational GC | todo (4.8) |
 | Old Polish docs (`docs/VX_JEZYK.md`, `docs/VX_vs_PYTHON.md`) contradict this roadmap | this file is the source of truth; old docs to be rewritten in English |
 

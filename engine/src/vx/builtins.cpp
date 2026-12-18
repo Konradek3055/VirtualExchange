@@ -754,7 +754,8 @@ void VM::builtins() {
     def("hash", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num((double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 53) - 1))); });
     // id: unique while the object lives (address; 48-bit on all supported 64-bit platforms)
     def("id", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num(a[0].isObj() ? (double)((uintptr_t)a[0].o & ((1ULL << 53) - 1)) : (double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 53) - 1))); });
-    def("callable", [](VM&, int, Value* a, const KwArgs*) {
+    def("callable", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (a[0].isObj() && a[0].o->type == OT::Inst) return Value::boolean(((ObjInst*)a[0].o)->cls->lookup(vm.str("__call__")) != nullptr);
         return Value::boolean(a[0].isObj() && (a[0].o->type == OT::Closure || a[0].o->type == OT::Native || a[0].o->type == OT::Bound || a[0].o->type == OT::Class));
     });
     def("clamp", [](VM& vm, int, Value* a, const KwArgs*) {

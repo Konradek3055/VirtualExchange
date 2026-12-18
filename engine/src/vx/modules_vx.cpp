@@ -203,8 +203,199 @@ def stdev(data, xbar=None):
     return math.sqrt(variance(data, xbar))
 )VX";
 
+const char* RE = R"VX(
+I = IGNORECASE = 2
+M = MULTILINE = 8
+S = DOTALL = 16
+
+class error(Error): pass
+
+PatternError = error
+
+class Match:
+    def __init__(self, pattern, string, spans, pos, endpos):
+        self.re = pattern
+        self.string = string
+        self._spans = spans
+        self.pos = pos
+        self.endpos = endpos
+        last = None
+        for g in range(1, len(spans) // 2):
+            if spans[2 * g] >= 0:
+                last = g
+        self.lastindex = last
+    def _idx(self, g):
+        if isinstance(g, str):
+            if g not in self.re.groupindex:
+                raise IndexError("no such group")
+            return self.re.groupindex[g]
+        if g < 0 or g > self.re.groups:
+            raise IndexError("no such group")
+        return g
+    def group(self, *gs):
+        if not gs:
+            gs = (0,)
+        out = []
+        for g in gs:
+            i = self._idx(g)
+            s, e = self._spans[2 * i], self._spans[2 * i + 1]
+            out.append(None if s < 0 or e < 0 else self.string[s:e])
+        return out[0] if len(out) == 1 else tuple(out)
+    def __getitem__(self, g):
+        return self.group(g)
+    def groups(self, default=None):
+        return tuple([self.group(i) if self._spans[2 * i] >= 0 else default for i in range(1, self.re.groups + 1)])
+    def groupdict(self, default=None):
+        return {k: (self.group(v) if self._spans[2 * v] >= 0 else default) for k, v in self.re.groupindex.items()}
+    def start(self, g=0):
+        return self._spans[2 * self._idx(g)]
+    def end(self, g=0):
+        return self._spans[2 * self._idx(g) + 1]
+    def span(self, g=0):
+        return (self.start(g), self.end(g))
+    def expand(self, template):
+        return _expand(self, template)
+    def __bool__(self):
+        return True
+    def __str__(self):
+        return "<re.Match object; span=" + str(self.span()) + ", match=" + repr(self.group()) + ">"
+
+class Pattern:
+    def __init__(self, pattern, flags=0):
+        self.pattern = pattern
+        self.flags = flags
+        try:
+            info = __re_info(pattern, flags)
+        except ValueError as e:
+            raise error(str(e))
+        self.groups = info[0]
+        self.groupindex = info[1]
+    def _run(self, string, pos, endpos, mode):
+        spans = __re_exec(self.pattern, self.flags, string, pos, endpos, mode)
+        if spans is None:
+            return None
+        return Match(self, string, spans, pos, len(string) if endpos is None else endpos)
+    def match(self, string, pos=0, endpos=None):
+        return self._run(string, pos, endpos, 0)
+    def search(self, string, pos=0, endpos=None):
+        return self._run(string, pos, endpos, 1)
+    def fullmatch(self, string, pos=0, endpos=None):
+        return self._run(string, pos, endpos, 2)
+    def finditer(self, string, pos=0, endpos=None):
+        n = len(string)
+        while pos <= n:
+            m = self._run(string, pos, endpos, 1)
+            if m is None:
+                return
+            yield m
+            pos = m.end() + 1 if m.end() == m.start() else m.end()
+    def findall(self, string, pos=0, endpos=None):
+        out = []
+        for m in self.finditer(string, pos, endpos):
+            if self.groups == 0:
+                out.append(m.group())
+            elif self.groups == 1:
+                g = m.group(1)
+                out.append("" if g is None else g)
+            else:
+                out.append(tuple(["" if g is None else g for g in m.groups()]))
+        return out
+    def sub(self, repl, string, count=0):
+        return self.subn(repl, string, count)[0]
+    def subn(self, repl, string, count=0):
+        out = []
+        last = 0
+        n = 0
+        for m in self.finditer(string):
+            if count and n >= count:
+                break
+            out.append(string[last:m.start()])
+            out.append(repl(m) if callable(repl) else _expand(m, repl))
+            last = m.end()
+            n += 1
+        out.append(string[last:])
+        return ("".join(out), n)
+    def split(self, string, maxsplit=0):
+        out = []
+        last = 0
+        n = 0
+        for m in self.finditer(string):
+            if maxsplit and n >= maxsplit:
+                break
+            out.append(string[last:m.start()])
+            for g in range(1, self.groups + 1):
+                out.append(m.group(g))
+            last = m.end()
+            n += 1
+        out.append(string[last:])
+        return out
+    def __str__(self):
+        return "re.compile(" + repr(self.pattern) + ")"
+
+def _expand(m, template):
+    out = []
+    i = 0
+    n = len(template)
+    while i < n:
+        c = template[i]
+        if c == "\\" and i + 1 < n:
+            d = template[i + 1]
+            if d.isdigit():
+                j = i + 1
+                while j < n and template[j].isdigit() and j < i + 3:
+                    j += 1
+                g = m.group(int(template[i + 1:j]))
+                out.append("" if g is None else g)
+                i = j
+                continue
+            if d == "g" and i + 2 < n and template[i + 2] == "<":
+                j = template.find(">", i)
+                name = template[i + 3:j]
+                g = m.group(int(name) if name.isdigit() else name)
+                out.append("" if g is None else g)
+                i = j + 1
+                continue
+            esc = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\"}
+            out.append(esc.get(d, "\\" + d))
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+def compile(pattern, flags=0):
+    if isinstance(pattern, Pattern):
+        return pattern
+    return Pattern(pattern, flags)
+
+def match(pattern, string, flags=0):
+    return compile(pattern, flags).match(string)
+def search(pattern, string, flags=0):
+    return compile(pattern, flags).search(string)
+def fullmatch(pattern, string, flags=0):
+    return compile(pattern, flags).fullmatch(string)
+def findall(pattern, string, flags=0):
+    return compile(pattern, flags).findall(string)
+def finditer(pattern, string, flags=0):
+    return compile(pattern, flags).finditer(string)
+def sub(pattern, repl, string, count=0, flags=0):
+    return compile(pattern, flags).sub(repl, string, count)
+def subn(pattern, repl, string, count=0, flags=0):
+    return compile(pattern, flags).subn(repl, string, count)
+def split(pattern, string, maxsplit=0, flags=0):
+    return compile(pattern, flags).split(string, maxsplit)
+def escape(s):
+    out = []
+    for c in s:
+        if c.isalnum() or c == "_":
+            out.append(c)
+        else:
+            out.append("\\" + c)
+    return "".join(out)
+)VX";
+
 struct Src { const char* name; const char* src; };
-const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}};
+const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}, {"re", RE}};
 
 }  // namespace
 
@@ -212,6 +403,7 @@ const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}}
 bool VM::installVxModule(const std::string& name) {
     for (auto& m : MODULES) {
         if (name != m.name) continue;
+        if (name == "re") installRegexNatives();
         ObjDict* mod = module(name);
         ObjDict* saved = compilingGlobals;
         compilingGlobals = mod;

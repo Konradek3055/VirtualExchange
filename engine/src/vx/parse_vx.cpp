@@ -58,8 +58,12 @@ public:
                 size_t st = i;
                 while (i < src.size() && isId((unsigned char)src[i])) i++;
                 std::string w = src.substr(st, i - st);
-                if ((w == "f" || w == "F") && i < src.size() && (src[i] == '"' || src[i] == '\'')) str(true);
-                else if ((w == "b" || w == "B") && i < src.size() && (src[i] == '"' || src[i] == '\'')) str(false, true);
+                std::string lw;
+                for (char ch : w) lw += (char)std::tolower((unsigned char)ch);
+                bool quote = i < src.size() && (src[i] == '"' || src[i] == '\'');
+                if (quote && (lw == "f" || lw == "rf" || lw == "fr")) str(true, false, lw.size() == 2);
+                else if (quote && (lw == "b" || lw == "rb" || lw == "br")) str(false, true, lw.size() == 2);
+                else if (quote && lw == "r") str(false, false, true);
                 else out.push_back({TT::Name, w, line});
             } else if (c == '"' || c == '\'') {
                 str(false);
@@ -110,7 +114,7 @@ private:
         try { out.push_back({TT::Num, t, line, std::stod(t), t.find_first_of(".eE") != std::string::npos}); } catch (...) { throw VxError("Invalid number: " + t, line); }
     }
 
-    void str(bool f, bool isBytes = false) {
+    void str(bool f, bool isBytes = false, bool raw = false) {
         char q = src[i];
         bool triple = src.compare(i, 3, std::string(3, q)) == 0;
         i += triple ? 3 : 1;
@@ -123,6 +127,13 @@ private:
             if (!triple && c == q) { i++; break; }
             if (!triple && c == '\n') throw VxError("Unterminated string", startLine);
             if (c == '\n') line++;
+            if (raw && c == '\\' && i + 1 < src.size()) {      // raw string: backslash kept, escapes the next char only for termination
+                sb += c;
+                sb += src[i + 1];
+                if (src[i + 1] == '\n') line++;
+                i += 2;
+                continue;
+            }
             if (c == '\\' && i + 1 < src.size()) {
                 char n = src[i + 1];
                 switch (n) {

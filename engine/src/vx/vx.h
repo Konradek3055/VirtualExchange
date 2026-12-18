@@ -473,6 +473,8 @@ struct VM {
     void installJson();
     void installHashlib();
     bool installVxModule(const std::string& name);
+    void installRegexNatives();
+    std::unordered_map<std::string, std::shared_ptr<void>> reCache;     // compiled regular expressions
     /** Standard profile: fs, os, socket, http. Only for trusted hosts like the `vx` program – never for games. */
     void installStandard(const std::vector<std::string>& args);
     std::vector<int64_t> openSockets;
