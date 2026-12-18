@@ -188,10 +188,10 @@ def follow_cam(dt):
     camera(car.x - math.sin(a) * 9, 4.5, car.z + math.cos(a) * 9, car.x + math.sin(a) * 4, 0.8, car.z - math.cos(a) * 4, fov=62)
 
 def draw():
-    hud(f"Okrążenie {min(lap, LAPS)}/{LAPS}   Miejsce {place}/{RIVALS + 1}   Czas {race_t:.1f}s")
+    hud(tr("Okrążenie {}/{}   Miejsce {}/{}   Czas {}s", min(lap, LAPS), LAPS, place, RIVALS + 1, f"{race_t:.1f}"))
     if state == "play" and countdown > 0:
         big_text(str(int(countdown + 0.999)), height() * 0.4, 72, ACCENT)
     if state == "title":
-        title_screen("Skręt: drążek / lewa-prawa połowa ekranu")
+        title_screen(tr("Skręt: drążek / lewa-prawa połowa ekranu"))
     elif state in ("over", "win"):
-        end_screen(state == "win", f"Miejsce {place} · czas {race_t:.1f}s")
+        end_screen(state == "win", tr("Miejsce {} · czas {}s", place, f"{race_t:.1f}"))

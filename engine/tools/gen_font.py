@@ -8,8 +8,11 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 SIZE = 26
-CHARS = "".join(chr(c) for c in range(32, 127)) + "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ°•→←↑↓★♥…–—„”·×÷€"
-W, H = 512, 256
+# ASCII, Latin-1 (niemiecki, hiszpański, francuski, portugalski…), Latin Extended-A (polski, czeski, węgierski…)
+CHARS = "".join(chr(c) for c in range(32, 127)) + "".join(chr(c) for c in range(0xA1, 0x180) if c != 0xAD)
+CHARS += "°•→←↑↓★♥♪✓■…–—„”“‘’·×÷€"
+CHARS = "".join(dict.fromkeys(CHARS))
+W, H = 512, 512
 font = ImageFont.truetype(FONT, SIZE)
 img = Image.new("L", (W, H), 0)
 d = ImageDraw.Draw(img)

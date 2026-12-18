@@ -607,7 +607,8 @@ class OfflineStudio {
                     val p = projects.firstOrNull { it.getLong("id") == id } ?: throw ApiError("Nie ma takiego projektu", 404)
                     if (StudioCore.progress(p) < 0.6) throw ApiError("Wydać można od 60% postępu (niedokończone obniża ocenę)", 400)
                     if (p.optString("script").isBlank())
-                        throw ApiError("Najpierw zrób " + (if (p.getString("kind") == "game") "grę" else "film") + " w silniku (AI studia albo edytor)", 400)
+                        throw ApiError(if (p.getString("kind") == "game") "Najpierw zrób grę w silniku (AI studia albo edytor)"
+                            else "Najpierw zrób film w silniku (AI studia albo edytor)", 400)
                     p.optJSONObject("ai")?.optJSONObject("design")?.let { design ->
                         // gra z AI: przy wydaniu dostaje aktualną jakość działów i błędy z projektu
                         @Suppress("UNCHECKED_CAST")
@@ -647,13 +648,14 @@ class OfflineStudio {
                     val prompt = StudioAi.cleanText(body.optString("prompt"), StudioAi.MAX_PROMPT)
                     if (prompt.length < 3) throw ApiError("Opisz grę albo film (kilka słów)", 400)
                     val kind = p.getString("kind")
-                    val design = StudioAi.heuristicDesign(kind, p.getString("genre"), prompt, p.getString("title"), p.getLong("seed"))
+                    val design = StudioAi.heuristicDesign(kind, p.getString("genre"), prompt, p.getString("title"), p.getLong("seed"),
+                        StudioAi.langOf(body.optString("lang")))
                     val tpl = StudioAi.templateFor(kind, p.getString("genre"))
                     p.put("script", StudioAi.assemble(tpl, design, qualityExtra(p, st.getString("name"))))
                     val builds = (p.optJSONObject("ai")?.optInt("builds") ?: 0) + 1
                     p.put("ai", JSONObject().put("status", "done").put("source", "auto").put("prompt", prompt).put("template", tpl)
                         .put("design", JSONObject(StudioAi.pyDumps(design))).put("builds", builds))
-                    msg = (if (kind == "game") "Gra gotowa" else "Film gotowy") + " – zagraj w test albo dopracuj opis"
+                    msg = if (kind == "game") "Gra gotowa – zagraj w test albo dopracuj opis" else "Film gotowy – obejrzyj test albo dopracuj opis"
                 }
                 "set_script" -> {
                     val id = num(body, "id", 0, 1_000_000_000)

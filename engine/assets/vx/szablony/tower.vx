@@ -208,8 +208,8 @@ def draw():
         circle(x, y, rad, ENEMY)
         rect(x - rad, y - rad - 8, rad * 2 * max(0, f["hp"]) / f["max"], 4, ACCENT)
     rect(ox + cursor[1] * s, oy + cursor[0] * s + s - 3, s, 3, (1, 1, 1, 0.5))
-    hud(f"Fala {wave}/{WAVES}   Złoto {gold}   Życia {max(0, lives)}   Wieża 50, ulepszenie 60+")
+    hud(tr("Fala {}/{}   Złoto {}   Życia {}", wave, WAVES, gold, max(0, lives)))
     if state == "title":
-        title_screen("Dotknij pola: wieża (50) · dotknij wieży: ulepsz")
+        title_screen(tr("Dotknij pola: wieża (50) · dotknij wieży: ulepsz"))
     elif state in ("over", "win"):
-        end_screen(state == "win", f"Fale: {wave}/{WAVES}")
+        end_screen(state == "win", tr("Fale: {}/{}", wave, WAVES))

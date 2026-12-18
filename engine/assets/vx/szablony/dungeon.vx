@@ -91,7 +91,7 @@ def step(dx, dy):
             if m["hp"] <= 0:
                 mobs.remove(m)
                 gold += 5
-                say("Pokonany!")
+                say(tr("Pokonany!"))
                 sfx("boom")
             monsters_turn()
             return
@@ -105,15 +105,15 @@ def step(dx, dy):
             items.remove(it)
             if it["k"] == "potion":
                 hero["hp"] = min(hero["max"], hero["hp"] + 4)
-                say("Mikstura: +4 życia")
+                say(tr("Mikstura: +4 życia"))
                 sfx("power")
             elif it["k"] == "gold":
                 gold += 10
-                say("Złoto +10")
+                say(tr("Złoto +10"))
                 sfx("coin")
             else:
                 has_key = True
-                say("Masz klucz – szukaj schodów")
+                say(tr("Masz klucz – szukaj schodów"))
                 sfx("coin")
             break
     if tiles[ny][nx] == 2:
@@ -127,11 +127,11 @@ def step(dx, dy):
             depth += 1
             hero["max"] += 1
             hero["atk"] += 1 if depth % 2 == 0 else 0
-            say(f"Piętro {depth}")
+            say(tr("Piętro {}", depth))
             sfx("level")
             make_floor()
             return
-        say("Schody zamknięte – potrzebny klucz")
+        say(tr("Schody zamknięte – potrzebny klucz"))
     monsters_turn()
 
 def monsters_turn():
@@ -238,10 +238,10 @@ def draw():
     hy = oy + (hero["y"] + 0.5) * s
     circle(hx, hy, s * 0.38, MAIN)
     circle(hx, hy - s * 0.05, s * 0.18, "white")
-    hud(f"Piętro {depth}/{FLOORS}   Życie {max(0, hero['hp'])}/{hero['max']}   Złoto {gold}   {'· klucz' if has_key else ''}")
+    hud(tr("Piętro {}/{}   Życie {}/{}   Złoto {}   {}", depth, FLOORS, max(0, hero["hp"]), hero["max"], gold, tr("· klucz") if has_key else ""))
     if msg_t > 0:
         text(msg, width() / 2, height() - 34, 17, "white", "center")
     if state == "title":
-        title_screen("Ruch: drążek / dotknij obok bohatera · wejdź na potwora, by walczyć")
+        title_screen(tr("Ruch: drążek / dotknij obok bohatera · wejdź na potwora, by walczyć"))
     elif state in ("over", "win"):
-        end_screen(state == "win", f"Piętro {depth} · złoto {gold}")
+        end_screen(state == "win", tr("Piętro {} · złoto {}", depth, gold))

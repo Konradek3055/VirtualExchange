@@ -267,7 +267,8 @@ def apply(st: dict | None, op: str, body: dict, now: float, cash_cents: int) -> 
         if core.progress(p) < 0.6:
             raise HTTPException(400, "Wydać można od 60% postępu (niedokończone obniża ocenę)")
         if not p.get("script", "").strip():
-            raise HTTPException(400, "Najpierw zrób " + ("grę" if p["kind"] == "game" else "film") + " w silniku (AI studia albo edytor)")
+            raise HTTPException(400, "Najpierw zrób grę w silniku (AI studia albo edytor)" if p["kind"] == "game"
+                                else "Najpierw zrób film w silniku (AI studia albo edytor)")
         if (p.get("ai") or {}).get("design"):
             # gra z AI: przy wydaniu dostaje aktualną jakość działów i błędy z projektu
             p["script"] = studio_ai.assemble(p["ai"]["template"], p["ai"]["design"], studio_ai.quality_extra(core.spec_of(p), st["name"]))
@@ -305,9 +306,11 @@ def apply(st: dict | None, op: str, body: dict, now: float, cash_cents: int) -> 
         prompt = studio_ai._clean_text(body.get("prompt"), studio_ai.MAX_PROMPT)
         if len(prompt) < 3:
             raise HTTPException(400, "Opisz grę albo film (kilka słów)")
-        design, source = studio_ai.build(p["kind"], p["genre"], prompt, p["title"], p["seed"], use_llm=False)
+        design, source = studio_ai.build(p["kind"], p["genre"], prompt, p["title"], p["seed"], use_llm=False,
+                                         lang=studio_ai.lang_of(body.get("lang")))
         _set_ai(st, p, prompt, design, source)
-        return st, 0, 0, ("Gra gotowa" if p["kind"] == "game" else "Film gotowy") + " – zagraj w test albo dopracuj opis"
+        return st, 0, 0, ("Gra gotowa – zagraj w test albo dopracuj opis" if p["kind"] == "game"
+                          else "Film gotowy – obejrzyj test albo dopracuj opis")
     if op == "set_script":
         pid = _int(body, "id", 0, 10**9)
         p = next((p for p in st["projects"] if p["id"] == pid), None)
@@ -344,7 +347,7 @@ def _set_ai(st: dict, p: dict, prompt: str, design: dict, source: str) -> None:
                "builds": (p.get("ai") or {}).get("builds", 0) + 1}
 
 
-def _ai_job(account_id: int, pid: int, prompt: str) -> None:
+def _ai_job(account_id: int, pid: int, prompt: str, lang: str = "en") -> None:
     """Zadanie w tle: model językowy projektuje, potem zapis do projektu (stan wczytany na nowo)."""
     with connect() as db:
         st = _load(db, account_id)
@@ -352,7 +355,7 @@ def _ai_job(account_id: int, pid: int, prompt: str) -> None:
     if p is None:
         return
     try:
-        design, source = studio_ai.build(p["kind"], p["genre"], prompt, p["title"], p["seed"], use_llm=True)
+        design, source = studio_ai.build(p["kind"], p["genre"], prompt, p["title"], p["seed"], use_llm=True, lang=lang)
         err = ""
     except Exception as e:                       # noqa: BLE001 – zadanie w tle nie może zabić serwera
         design, source, err = None, "", str(e)[:200]
@@ -365,7 +368,7 @@ def _ai_job(account_id: int, pid: int, prompt: str) -> None:
             if design is None:
                 raise RuntimeError(err or "AI nie odpowiedziało")
             _set_ai(st, p, prompt, design, source)
-            core.event(st, "", f"AI skończyło {'grę' if p['kind'] == 'game' else 'film'} „{p['title']}”.", "good")
+            core.event(st, "", f"AI skończyło grę „{p['title']}”." if p["kind"] == "game" else f"AI skończyło film „{p['title']}”.", "good")
         except Exception as e:                   # noqa: BLE001
             p["ai"] = {**(p.get("ai") or {}), "status": "error", "error": str(e)[:200]}
         _save(db, account_id, st)
@@ -394,7 +397,8 @@ def action(account_id: int, op: str, body: dict, role: str = "player") -> dict:
                        "status": "working", "prompt": prompt}
             _save(db, account_id, st)
             out = view_state(st)
-        studio_ai.start_job(account_id, lambda: _ai_job(account_id, pid, prompt))
+        lang = studio_ai.lang_of(body.get("lang"))
+        studio_ai.start_job(account_id, lambda: _ai_job(account_id, pid, prompt, lang))
         out["message"] = f"AI ({studio_ai.llm_info()['model']}) projektuje – to może potrwać do minuty"
         return out
     now = _now()

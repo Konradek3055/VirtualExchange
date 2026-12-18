@@ -22,14 +22,19 @@ class StudioAiTest {
     }
 
     @Test fun designAndScriptMatchServer() {
+        val dir = templates()
+        StudioAi.readTemplate = { n -> File(dir, n).takeIf { it.isFile }?.readText() }
         val cases = expected.getJSONArray("cases")
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
-            val d = StudioAi.heuristicDesign(c.getString("kind"), c.getString("genre"), c.getString("prompt"), c.getString("title"), c.getLong("seed"))
+            val d = StudioAi.heuristicDesign(c.getString("kind"), c.getString("genre"), c.getString("prompt"), c.getString("title"), c.getLong("seed"), c.getString("lang"))
             assertEquals(c.getString("template"), StudioAi.templateFor(c.getString("kind"), c.getString("genre")))
             assertEquals("przypadek $i", c.getString("config_line"), StudioAi.configLine(d, extra))
         }
         assertEquals(listOf("Mruczek", "Robo", "Ala"), StudioAi.namesFrom("Kot Mruczek leci w kosmos z Robo. Potem Ala"))
+        assertEquals(listOf("Felix"), StudioAi.namesFrom("Der Fuchs Felix fliegt zu den Sternen"))
+        val s = StudioAi.withUiLang(StudioAi.HEADER + "\"{}\")\nrest", "en")
+        assertEquals(StudioAi.HEADER + "\"{}\")\nCONFIG[\"ui\"] = \"en\"\nrest", s)
     }
 
     @Test fun offlineBuildAndReleaseNeedGame() {

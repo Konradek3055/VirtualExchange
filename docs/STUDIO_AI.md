@@ -27,11 +27,20 @@ projektu nie da się wydać. Wydana produkcja trafia do listy wydanych i można 
 | Rytmiczna | `rhythm` | dotknij toru, gdy nuta jest na linii |
 | Animacja | `film` (3D) | sam się odtwarza, dotknięcie – następne ujęcie |
 
+## Języki
+
+* Teksty gry (menu, HUD, komunikaty) są w 5 językach: polski, angielski, niemiecki, hiszpański, francuski (`wspolne.vx`,
+  słownik `_TR`). Aplikacja przy uruchomieniu dopisuje `CONFIG["ui"]` = język gracza, więc każdy widzi menu po swojemu.
+* Dialogi filmu, wstęp i nazwy wrogów powstają w języku autora (aplikacja wysyła `lang`); model dostaje polecenie
+  po angielsku, a teksty pisze w tym języku.
+* Słowa kluczowe analizatora opisu, imiona i historia bez modelu – `szablony/ai_dane.json` (wspólne dla serwera i telefonu).
+* Czcionka silnika ma pełną łacinkę (Latin-1 i Latin Extended-A): ä ö ü ß é è ç ñ á ą ł ż itd.
+
 ## Model na serwerze (komputer z serwerem)
 
 1. Zainstaluj Ollama: https://ollama.com
-2. Na początek mały model: `ollama pull qwen2.5:3b` (ok. 2 GB). Później większy, np. `ollama pull qwen2.5:14b`
-   (mieści się w 12 GB VRAM) i `setx VE_AI_MODEL qwen2.5:14b`.
+2. Model: `qwen2.5` (3b/7b/14b) albo `qwen2.5-coder` – serwer sam wybiera pierwszy zainstalowany `qwen2.5*`.
+   Konkretny model: `setx VE_AI_MODEL qwen2.5:14b` (14b mieści się w 12 GB VRAM).
 3. Uruchom serwer jak zwykle – `start_server.ps1` sam wykryje Ollamę na `127.0.0.1:11434` i pokaże model
    w nagłówku („AI studia: …”). Inny adres: `setx VE_AI_URL http://adres:11434`.
 

@@ -159,8 +159,8 @@ def update(dt):
         camera(player.x + 3, player.y + 4, 17, player.x + 3, player.y + 1.5, 0, fov=55)
 
 def draw():
-    hud(f"Poziom {level}/{LEVELS}   Monety {coins}   Życia {max(0, lives)}")
+    hud(tr("Poziom {}/{}   Monety {}   Życia {}", level, LEVELS, coins, max(0, lives)))
     if state == "title":
-        title_screen("Ruch: strzałki / drążek · skok: spacja / dotknięcie")
+        title_screen(tr("Ruch: strzałki / drążek · skok: spacja / dotknięcie"))
     elif state in ("over", "win"):
-        end_screen(state == "win", f"Monety: {coins}")
+        end_screen(state == "win", tr("Monety: {}", coins))

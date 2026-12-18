@@ -1,0 +1,617 @@
+{
+ "palette_keys": [
+  "bg",
+  "sky",
+  "sky2",
+  "main",
+  "accent",
+  "enemy",
+  "ground"
+ ],
+ "themes": [
+  {
+   "words": [
+    "kosm",
+    "gwiazd",
+    "planet",
+    "rakiet",
+    "galakt",
+    "ufo",
+    "space",
+    "star",
+    "rocket",
+    "galax",
+    "weltraum",
+    "sterne",
+    "espacio",
+    "estrella",
+    "cohete",
+    "espace",
+    "étoile",
+    "fusée"
+   ],
+   "place": "space",
+   "palette": [
+    "#070b1a",
+    "#0b1230",
+    "#36406b",
+    "#4fc3f7",
+    "#ffd54f",
+    "#ef5350",
+    "#4b4f63"
+   ]
+  },
+  {
+   "words": [
+    "las",
+    "drzew",
+    "lis",
+    "grzyb",
+    "przyrod",
+    "forest",
+    "tree",
+    "fox",
+    "jungle",
+    "wald",
+    "baum",
+    "fuchs",
+    "bosque",
+    "árbol",
+    "zorro",
+    "selva",
+    "forêt",
+    "arbre",
+    "renard"
+   ],
+   "place": "forest",
+   "palette": [
+    "#13241a",
+    "#5aa0e6",
+    "#d8ecd0",
+    "#ff7043",
+    "#ffd54f",
+    "#8e24aa",
+    "#6d9f58"
+   ]
+  },
+  {
+   "words": [
+    "miast",
+    "ulic",
+    "neon",
+    "cyber",
+    "city",
+    "street",
+    "stadt",
+    "straße",
+    "ciudad",
+    "calle",
+    "ville",
+    "rue"
+   ],
+   "place": "city",
+   "palette": [
+    "#14121f",
+    "#7fa7d6",
+    "#e9eef5",
+    "#00e5ff",
+    "#ff4081",
+    "#ffab00",
+    "#8c8f96"
+   ]
+  },
+  {
+   "words": [
+    "plaż",
+    "morz",
+    "ocean",
+    "wysp",
+    "pirat",
+    "beach",
+    "sea",
+    "island",
+    "strand",
+    "meer",
+    "insel",
+    "playa",
+    "isla",
+    "plage",
+    "mer",
+    "île"
+   ],
+   "place": "beach",
+   "palette": [
+    "#062a3a",
+    "#4fb3ff",
+    "#fff3d6",
+    "#ff8a65",
+    "#ffee58",
+    "#26a69a",
+    "#e8d39b"
+   ]
+  },
+  {
+   "words": [
+    "zim",
+    "śnieg",
+    "snieg",
+    "lód",
+    "mróz",
+    "snow",
+    "ice",
+    "winter",
+    "frost",
+    "schnee",
+    "eis",
+    "nieve",
+    "hielo",
+    "invierno",
+    "neige",
+    "glace",
+    "hiver"
+   ],
+   "place": "snow",
+   "palette": [
+    "#0d1b2a",
+    "#9cc3e6",
+    "#f5fbff",
+    "#1e88e5",
+    "#e1f5fe",
+    "#d81b60",
+    "#f2f6fa"
+   ]
+  },
+  {
+   "words": [
+    "zamek",
+    "zamk",
+    "rycer",
+    "smok",
+    "król",
+    "krol",
+    "magi",
+    "czarodz",
+    "castle",
+    "knight",
+    "dragon",
+    "king",
+    "wizard",
+    "burg",
+    "ritter",
+    "drache",
+    "castillo",
+    "caballero",
+    "dragón",
+    "château",
+    "chevalier",
+    "dragon"
+   ],
+   "place": "castle",
+   "palette": [
+    "#1a1330",
+    "#6d6fb0",
+    "#e2d6f0",
+    "#ffca28",
+    "#ce93d8",
+    "#e53935",
+    "#7d7f86"
+   ]
+  },
+  {
+   "words": [
+    "noc",
+    "ciemn",
+    "horror",
+    "duch",
+    "straszn",
+    "zombi",
+    "night",
+    "dark",
+    "ghost",
+    "scary",
+    "nacht",
+    "dunkel",
+    "geist",
+    "noche",
+    "oscur",
+    "fantasma",
+    "nuit",
+    "sombre",
+    "fantôme"
+   ],
+   "place": "night",
+   "palette": [
+    "#05070d",
+    "#0b1230",
+    "#36406b",
+    "#b2ff59",
+    "#ffab40",
+    "#ff1744",
+    "#2f4a3a"
+   ]
+  },
+  {
+   "words": [
+    "dom",
+    "kuchn",
+    "pokój",
+    "pokoj",
+    "szkoł",
+    "szkol",
+    "home",
+    "house",
+    "school",
+    "room",
+    "haus",
+    "schule",
+    "casa",
+    "escuela",
+    "maison",
+    "école"
+   ],
+   "place": "home",
+   "palette": [
+    "#2a1d14",
+    "#c9a27e",
+    "#f3e3cf",
+    "#42a5f5",
+    "#ffd54f",
+    "#ef5350",
+    "#a47552"
+   ]
+  },
+  {
+   "words": [
+    "lawa",
+    "ogień",
+    "ogien",
+    "wulkan",
+    "piekł",
+    "fire",
+    "lava",
+    "volcano",
+    "hell",
+    "feuer",
+    "vulkan",
+    "fuego",
+    "volcán",
+    "feu",
+    "volcan"
+   ],
+   "place": "night",
+   "palette": [
+    "#1a0800",
+    "#5d1a0b",
+    "#ff8a50",
+    "#ffd54f",
+    "#ff6d00",
+    "#b71c1c",
+    "#4e342e"
+   ]
+  },
+  {
+   "words": [
+    "cukier",
+    "słodk",
+    "slodk",
+    "tęcz",
+    "tecz",
+    "jednoroż",
+    "candy",
+    "sweet",
+    "rainbow",
+    "unicorn",
+    "süß",
+    "regenbogen",
+    "dulce",
+    "arcoíris",
+    "bonbon",
+    "arc-en-ciel",
+    "licorne"
+   ],
+   "place": "home",
+   "palette": [
+    "#2b1030",
+    "#f48fb1",
+    "#fff0f6",
+    "#ec407a",
+    "#80deea",
+    "#7e57c2",
+    "#f8bbd0"
+   ]
+  }
+ ],
+ "default_theme": 1,
+ "difficulty": [
+  [
+   5,
+   [
+    "bardzo trudn",
+    "hardcore",
+    "ekstremaln",
+    "very hard",
+    "extreme",
+    "sehr schwer",
+    "muy difícil",
+    "très difficile"
+   ]
+  ],
+  [
+   4,
+   [
+    "trudn",
+    "wyzwan",
+    "hard",
+    "difficult",
+    "challeng",
+    "schwer",
+    "difícil",
+    "difficile"
+   ]
+  ],
+  [
+   2,
+   [
+    "łatw",
+    "latw",
+    "prost",
+    "dla dzieci",
+    "spokojn",
+    "easy",
+    "simple",
+    "for kids",
+    "relax",
+    "leicht",
+    "einfach",
+    "fácil",
+    "facile",
+    "para niños",
+    "pour enfants",
+    "für kinder"
+   ]
+  ]
+ ],
+ "speed": [
+  [
+   5,
+   [
+    "bardzo szybk",
+    "turbo",
+    "błyskawic",
+    "very fast",
+    "super fast",
+    "sehr schnell",
+    "muy rápid",
+    "très rapide"
+   ]
+  ],
+  [
+   4,
+   [
+    "szybk",
+    "dynamiczn",
+    "fast",
+    "quick",
+    "speed",
+    "schnell",
+    "rápid",
+    "rapide"
+   ]
+  ],
+  [
+   2,
+   [
+    "woln",
+    "spokojn",
+    "relaks",
+    "slow",
+    "calm",
+    "langsam",
+    "ruhig",
+    "lent",
+    "tranquil",
+    "calme"
+   ]
+  ]
+ ],
+ "length": [
+  [
+   5,
+   [
+    "dług",
+    "dlug",
+    "dużo poziom",
+    "duzo poziom",
+    "epick",
+    "long",
+    "epic",
+    "many levels",
+    "lang",
+    "episch",
+    "largo",
+    "épique"
+   ]
+  ],
+  [
+   2,
+   [
+    "krótk",
+    "krotk",
+    "mini",
+    "szybka partia",
+    "short",
+    "quick game",
+    "kurz",
+    "corto",
+    "court"
+   ]
+  ]
+ ],
+ "kinds": [
+  [
+   "robot",
+   [
+    "robot",
+    "android",
+    "maszyn",
+    "machine",
+    "maschine",
+    "máquina"
+   ]
+  ],
+  [
+   "animal",
+   [
+    "lis",
+    "kot",
+    "pies",
+    "zając",
+    "zajac",
+    "miś",
+    "mis",
+    "smok",
+    "ptak",
+    "żab",
+    "zab",
+    "mysz",
+    "wilk",
+    "fox",
+    "cat",
+    "dog",
+    "rabbit",
+    "bear",
+    "dragon",
+    "bird",
+    "frog",
+    "mouse",
+    "wolf",
+    "fuchs",
+    "katze",
+    "hund",
+    "hase",
+    "gato",
+    "perro",
+    "conejo",
+    "renard",
+    "chat",
+    "chien",
+    "lapin"
+   ]
+  ]
+ ],
+ "names": {
+  "pl": {
+   "kid": "Ala",
+   "animal": "Futrzak",
+   "robot": "Robo",
+   "friend": "Bzyk",
+   "friend_robot": "Iskra",
+   "goal": "wielka przygoda"
+  },
+  "en": {
+   "kid": "Lily",
+   "animal": "Fluffy",
+   "robot": "Robo",
+   "friend": "Buzz",
+   "friend_robot": "Spark",
+   "goal": "a great adventure"
+  },
+  "de": {
+   "kid": "Lena",
+   "animal": "Flausch",
+   "robot": "Robo",
+   "friend": "Summi",
+   "friend_robot": "Funke",
+   "goal": "ein großes Abenteuer"
+  },
+  "es": {
+   "kid": "Lucía",
+   "animal": "Peludo",
+   "robot": "Robo",
+   "friend": "Zumbi",
+   "friend_robot": "Chispa",
+   "goal": "una gran aventura"
+  },
+  "fr": {
+   "kid": "Léa",
+   "animal": "Touffu",
+   "robot": "Robo",
+   "friend": "Bzz",
+   "friend_robot": "Étincelle",
+   "goal": "une grande aventure"
+  }
+ },
+ "story": {
+  "pl": [
+   "Cześć, jestem {hero}! Dziś zaczyna się coś niezwykłego.",
+   "{hero}, słyszałeś? {goal}!",
+   "To brzmi jak zadanie dla nas. Ruszamy!",
+   "Uważaj, tu jest dziwnie… i trochę strasznie.",
+   "Nie ma się czego bać, jesteśmy razem.",
+   "Udało się! Wiedziałem, że damy radę.",
+   "Wracamy do domu – ale to dopiero początek."
+  ],
+  "en": [
+   "Hi, I'm {hero}! Something amazing starts today.",
+   "{hero}, did you hear? {goal}!",
+   "Sounds like a job for us. Let's go!",
+   "Careful, it's strange here… and a bit scary.",
+   "Nothing to fear, we're together.",
+   "We did it! I knew we could.",
+   "Let's head home – but this is only the beginning."
+  ],
+  "de": [
+   "Hallo, ich bin {hero}! Heute beginnt etwas Besonderes.",
+   "{hero}, hast du gehört? {goal}!",
+   "Klingt nach einer Aufgabe für uns. Los geht's!",
+   "Vorsicht, hier ist es seltsam… und ein bisschen unheimlich.",
+   "Keine Angst, wir sind zusammen.",
+   "Geschafft! Ich wusste, dass wir es können.",
+   "Ab nach Hause – aber das ist erst der Anfang."
+  ],
+  "es": [
+   "¡Hola, soy {hero}! Hoy empieza algo increíble.",
+   "{hero}, ¿has oído? ¡{goal}!",
+   "Parece una misión para nosotros. ¡Vamos!",
+   "Cuidado, aquí todo es raro… y un poco aterrador.",
+   "No hay nada que temer, estamos juntos.",
+   "¡Lo logramos! Sabía que podíamos.",
+   "Volvemos a casa, pero esto es solo el principio."
+  ],
+  "fr": [
+   "Salut, je suis {hero} ! Aujourd'hui commence quelque chose d'incroyable.",
+   "{hero}, tu as entendu ? {goal} !",
+   "Ça ressemble à une mission pour nous. En route !",
+   "Attention, c'est étrange ici… et un peu effrayant.",
+   "Rien à craindre, nous sommes ensemble.",
+   "On a réussi ! Je savais qu'on y arriverait.",
+   "On rentre à la maison, mais ce n'est que le début."
+  ]
+ },
+ "articles": [
+  "the",
+  "a",
+  "an",
+  "der",
+  "die",
+  "das",
+  "den",
+  "dem",
+  "des",
+  "ein",
+  "eine",
+  "einen",
+  "einem",
+  "el",
+  "la",
+  "los",
+  "las",
+  "un",
+  "una",
+  "le",
+  "les",
+  "une",
+  "du",
+  "de"
+ ]
+}

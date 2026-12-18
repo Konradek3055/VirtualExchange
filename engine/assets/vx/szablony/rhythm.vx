@@ -66,7 +66,7 @@ def press(lane):
     bestn["hit"] = True
     d = abs(bestn["t"] - song_t)
     pts = 300 if d < 0.05 else 100 if d < 0.11 else 50
-    judge = "Idealnie!" if pts == 300 else "Dobrze" if pts == 100 else "OK"
+    judge = tr("Idealnie!") if pts == 300 else tr("Dobrze") if pts == 100 else "OK"
     judge_t = 0.5
     streak += 1
     best_streak = max(best_streak, streak)
@@ -149,9 +149,9 @@ def draw():
     if judge_t > 0:
         big_text(judge, hit_y() - 120, 28, ACCENT)
     if streak >= 5:
-        text(f"Seria {streak}", width() / 2, hit_y() + 40, 20, "white", "center")
-    hud(f"Utwór {song}/{SONGS}   Punkty {score}   Trafienia {hits}   Pudła {misses}")
+        text(tr("Seria {}", streak), width() / 2, hit_y() + 40, 20, "white", "center")
+    hud(tr("Utwór {}/{}   Punkty {}   Trafienia {}   Pudła {}", song, SONGS, score, hits, misses))
     if state == "title":
-        title_screen("Dotknij toru, gdy nuta dotrze do linii")
+        title_screen(tr("Dotknij toru, gdy nuta dotrze do linii"))
     elif state in ("over", "win"):
-        end_screen(state == "win", f"Punkty {score} · najdłuższa seria {best_streak}")
+        end_screen(state == "win", tr("Punkty {} · najdłuższa seria {}", score, best_streak))

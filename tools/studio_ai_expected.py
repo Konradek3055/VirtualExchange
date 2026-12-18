@@ -12,32 +12,33 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app import studio_ai  # noqa: E402
 
 CASES = [
-    ("game", "platformer", "Lis skacze po lesie, trudna i szybka", "Lis", 11),
-    ("game", "shooter", "Kosmiczna strzelanka z UFO, bardzo trudna", "Gwiazdy", 22),
-    ("game", "racing", "Wyścigi w neonowym mieście, turbo", "Neon", 33),
-    ("game", "puzzle", "Spokojna łamigłówka z cukierkami dla dzieci", "Słodycze", 44),
-    ("game", "tower", "Obrona zamku przed smokiem, długa kampania", "Twierdza", 55),
-    ("game", "dungeon", "Ciemne lochy pełne duchów i zombie", "Lochy", 66),
-    ("game", "rhythm", "Muzyka na plaży, krótka i łatwa", "Fale", 77),
-    ("anim", "comedy", "Kot Mruczek leci w kosmos. Pomaga mu Robo", "Mruczek", 88),
-    ("anim", "fairy", "robot szuka przyjaciela w zimowym lesie", "Zima", 99),
-    ("anim", "mystery", "x", "Tajemnica", 7),
+    ("game", "platformer", "Lis skacze po lesie, trudna i szybka", "Lis", 11, "pl"),
+    ("game", "shooter", "Space shooter with UFOs, very hard", "Stars", 22, "en"),
+    ("game", "racing", "Rennen in einer Neon-Stadt, turbo", "Neon", 33, "de"),
+    ("game", "puzzle", "Rompecabezas tranquilo con dulces para niños", "Dulces", 44, "es"),
+    ("game", "tower", "Défendre le château contre un dragon, longue campagne", "Forteresse", 55, "fr"),
+    ("game", "dungeon", "Ciemne lochy pełne duchów i zombie", "Lochy", 66, "pl"),
+    ("game", "rhythm", "Music on the beach, short and easy", "Waves", 77, "en"),
+    ("anim", "comedy", "Kot Mruczek leci w kosmos. Pomaga mu Robo", "Mruczek", 88, "pl"),
+    ("anim", "fairy", "a robot looks for a friend in the winter forest", "Winter", 99, "en"),
+    ("anim", "mystery", "x", "Mystère", 7, "fr"),
+    ("anim", "scifi", "Der Fuchs Felix fliegt zu den Sternen", "Felix", 15, "de"),
 ]
 EXTRA = {"q": {"design": 61.5, "code": 70.0}, "bugs": 2.5, "progress": 1.0, "studio": "Wzorzec"}
 
 out = []
-for kind, genre, prompt, title, seed in CASES:
-    d = studio_ai.heuristic_design(kind, genre, prompt, title, seed)
+for kind, genre, prompt, title, seed, lang in CASES:
+    d = studio_ai.heuristic_design(kind, genre, prompt, title, seed, lang)
     tpl = studio_ai.template_for(kind, genre)
     header = studio_ai.assemble(tpl, d, EXTRA).split("\n")[1]
-    out.append({"kind": kind, "genre": genre, "prompt": prompt, "title": title, "seed": seed,
+    out.append({"kind": kind, "genre": genre, "prompt": prompt, "title": title, "seed": seed, "lang": lang,
                 "design": d, "template": tpl, "config_line": header})
 
 if len(sys.argv) > 2 and sys.argv[1] == "--scripts":
     dst = Path(sys.argv[2])
     dst.mkdir(parents=True, exist_ok=True)
     for c in out:
-        (dst / f"{c['template']}_{c['seed']}.vx").write_text(studio_ai.assemble(c["template"], c["design"], EXTRA), encoding="utf-8")
+        (dst / f"{c['template']}_{c['seed']}_{c['lang']}.vx").write_text(studio_ai.assemble(c["template"], c["design"], EXTRA), encoding="utf-8")
     print(f"{len(out)} skryptów w {dst}")
 else:
     target = ROOT / "android/app/src/test/resources/studio_ai_expected.json"

@@ -33,31 +33,19 @@ KINDS = ["kid", "animal", "robot"]
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 TEXT_BAD = re.compile(r"[\x00-\x1f\x7f<>{}\[\]\\`$]")
 
-# Motywy (słowa w opisie → kolory i miejsce)
-THEMES = [
-    (("kosm", "gwiazd", "planet", "space", "rakiet", "galakt", "ufo"), "space",
-     {"bg": "#070b1a", "sky": "#0b1230", "sky2": "#36406b", "main": "#4fc3f7", "accent": "#ffd54f", "enemy": "#ef5350", "ground": "#4b4f63"}),
-    (("las", "drzew", "forest", "lis", "grzyb", "przyrod"), "forest",
-     {"bg": "#13241a", "sky": "#5aa0e6", "sky2": "#d8ecd0", "main": "#ff7043", "accent": "#ffd54f", "enemy": "#8e24aa", "ground": "#6d9f58"}),
-    (("miast", "ulic", "city", "neon", "cyber"), "city",
-     {"bg": "#14121f", "sky": "#7fa7d6", "sky2": "#e9eef5", "main": "#00e5ff", "accent": "#ff4081", "enemy": "#ffab00", "ground": "#8c8f96"}),
-    (("plaż", "morz", "ocean", "wysp", "beach", "pirat", "wod"), "beach",
-     {"bg": "#062a3a", "sky": "#4fb3ff", "sky2": "#fff3d6", "main": "#ff8a65", "accent": "#ffee58", "enemy": "#26a69a", "ground": "#e8d39b"}),
-    (("zim", "śnieg", "snieg", "lód", "lod", "snow", "ice", "mróz"), "snow",
-     {"bg": "#0d1b2a", "sky": "#9cc3e6", "sky2": "#f5fbff", "main": "#1e88e5", "accent": "#e1f5fe", "enemy": "#d81b60", "ground": "#f2f6fa"}),
-    (("zamek", "zamk", "rycer", "smok", "castle", "król", "krol", "magi", "czarodz"), "castle",
-     {"bg": "#1a1330", "sky": "#6d6fb0", "sky2": "#e2d6f0", "main": "#ffca28", "accent": "#ce93d8", "enemy": "#e53935", "ground": "#7d7f86"}),
-    (("noc", "ciemn", "horror", "duch", "straszn", "night", "zombi"), "night",
-     {"bg": "#05070d", "sky": "#0b1230", "sky2": "#36406b", "main": "#b2ff59", "accent": "#ffab40", "enemy": "#ff1744", "ground": "#2f4a3a"}),
-    (("dom", "kuchn", "pokój", "pokoj", "szkoł", "szkol", "home"), "home",
-     {"bg": "#2a1d14", "sky": "#c9a27e", "sky2": "#f3e3cf", "main": "#42a5f5", "accent": "#ffd54f", "enemy": "#ef5350", "ground": "#a47552"}),
-    (("lawa", "ogień", "ogien", "wulkan", "piekł", "fire", "lava"), "night",
-     {"bg": "#1a0800", "sky": "#5d1a0b", "sky2": "#ff8a50", "main": "#ffd54f", "accent": "#ff6d00", "enemy": "#b71c1c", "ground": "#4e342e"}),
-    (("cukier", "słodk", "slodk", "candy", "tęcz", "tecz", "jednoroż"), "home",
-     {"bg": "#2b1030", "sky": "#f48fb1", "sky2": "#fff0f6", "main": "#ec407a", "accent": "#80deea", "enemy": "#7e57c2", "ground": "#f8bbd0"}),
-]
-DEFAULT_THEME = ("forest", THEMES[1][2])
-NAMES_KIND = [(("robot", "android", "maszyn"), "robot"), (("lis", "kot", "pies", "zając", "zajac", "miś", "mis", "smok", "ptak", "żab", "zab", "mysz", "wilk"), "animal")]
+LANGS = ("pl", "en", "de", "es", "fr")
+LANG_NAMES = {"pl": "Polish", "en": "English", "de": "German", "es": "Spanish", "fr": "French"}
+UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZĄĆĘŁŃÓŚŹŻÄÖÜÁÉÍÓÚÑÀÂÇÈÊËÎÏÔÙÛŒ"
+WORD_RE = re.compile(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźżÄÖÜäöüßÁÉÍÓÚÑáéíóúñÀÂÇÈÊËÎÏÔÙÛŒàâçèêëîïôùûœ]+|[.!?]")
+_data: dict | None = None
+
+
+def data() -> dict:
+    """Słowa kluczowe, motywy, imiona i historia w kilku językach – wspólne z telefonem (ai_dane.json)."""
+    global _data
+    if _data is None:
+        _data = json.loads((TEMPLATE_DIR / "ai_dane.json").read_text(encoding="utf-8"))
+    return _data
 
 
 def _lc(s: str) -> str:
@@ -81,94 +69,83 @@ def _color(v, default: str) -> str:
     return v if isinstance(v, str) and HEX.match(v) else default
 
 
+def lang_of(v) -> str:
+    return v if v in LANGS else "en"
+
+
 def theme_of(prompt: str):
     p = _lc(prompt)
-    for words, place, pal in THEMES:
+    d = data()
+    keys = d["palette_keys"]
+    for t in d["themes"]:
+        if any(w in p for w in t["words"]):
+            return t["place"], dict(zip(keys, t["palette"]))
+    t = d["themes"][d["default_theme"]]
+    return t["place"], dict(zip(keys, t["palette"]))
+
+
+def _graded(p: str, table: list, default: int) -> int:
+    for value, words in table:
         if any(w in p for w in words):
-            return place, pal
-    return DEFAULT_THEME
-
-
-def _level_from(p: str, base: int) -> int:
-    if any(w in p for w in ("bardzo trudn", "hardcore", "ekstremaln", "piekielnie trudn")):
-        return 5
-    if any(w in p for w in ("trudn", "wyzwan", "hard")):
-        return 4
-    if any(w in p for w in ("łatw", "latw", "prost", "dla dzieci", "spokojn", "easy")):
-        return 2
-    return base
-
-
-def _speed_from(p: str) -> int:
-    if any(w in p for w in ("bardzo szybk", "turbo", "błyskawic")):
-        return 5
-    if any(w in p for w in ("szybk", "dynamiczn", "fast")):
-        return 4
-    if any(w in p for w in ("woln", "spokojn", "relaks", "slow")):
-        return 2
-    return 3
-
-
-UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZĄĆĘŁŃÓŚŹŻ"
-WORD_RE = re.compile(r"[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż]+|[.!?]")
+            return value
+    return default
 
 
 def _names_from(prompt: str) -> list[str]:
     """Imiona z opisu: słowa z wielkiej litery, które nie zaczynają zdania (bez wyrażeń \\b – tak samo w Kotlinie)."""
     out = []
     start = True
+    prev = ""
+    articles = set(data()["articles"])
     for tok in WORD_RE.findall(prompt):
         if tok in ".!?":
             start = True
             continue
-        if not start and 3 <= len(tok) <= 15 and tok[0] in UPPER and tok[1:] == tok[1:].lower() and tok not in out:
-            out.append(tok)
+        if not start and prev not in articles and 3 <= len(tok) <= 15 and tok[0] in UPPER and tok[1:] == tok[1:].lower() and tok not in out:
+            out.append(tok)                     # po rodzajniku to rzeczownik (niemiecki pisze je wielką literą), nie imię
         start = False
+        prev = tok.lower()
     return out[:3]
 
 
-def heuristic_design(kind: str, genre: str, prompt: str, title: str, seed: int) -> dict:
+def heuristic_design(kind: str, genre: str, prompt: str, title: str, seed: int, lang: str = "en") -> dict:
     """Projekt bez modelu: motyw, trudność, tempo, długość z opisu. Ten sam algorytm jest w telefonie (StudioAi.kt)."""
+    lang = lang_of(lang)
     p = _lc(prompt)
     place, pal = theme_of(prompt)
-    d = {"title": title, "intro": _clean_text(prompt, 90), "palette": dict(pal), "difficulty": _level_from(p, 3),
-         "speed": _speed_from(p), "seed": seed, "place": place}
-    if any(w in p for w in ("dług", "dlug", "dużo poziom", "duzo poziom", "epick")):
-        d["levels"] = 5
-    elif any(w in p for w in ("krótk", "krotk", "mini", "szybka partia")):
-        d["levels"] = 2
-    else:
-        d["levels"] = 3
+    d = data()
+    out = {"title": title, "intro": _clean_text(prompt, 90), "palette": pal, "difficulty": _graded(p, d["difficulty"], 3),
+           "speed": _graded(p, d["speed"], 3), "seed": seed, "place": place, "lang": lang,
+           "levels": _graded(p, d["length"], 3)}
     if kind == "anim":
-        d["cast"], d["shots"] = _story(prompt, place, seed)
-    return d
+        out["cast"], out["shots"] = _story(prompt, place, seed, lang)
+    return out
 
 
-def _story(prompt: str, place: str, seed: int):
+def _story(prompt: str, place: str, seed: int, lang: str):
+    d = data()
     names = _names_from(prompt)
     p = _lc(prompt)
     kind0 = "kid"
-    for words, k in NAMES_KIND:
+    for k, words in d["kinds"]:
         if any(w in p for w in words):
             kind0 = k
             break
-    hero = names[0] if names else {"robot": "Robo", "animal": "Futrzak", "kid": "Ala"}[kind0]
-    friend = names[1] if len(names) > 1 else ("Bzyk" if kind0 != "robot" else "Iskra")
+    nm = d["names"][lang]
+    hero = names[0] if names else nm[kind0]
+    friend = names[1] if len(names) > 1 else (nm["friend"] if kind0 != "robot" else nm["friend_robot"])
     cast = [{"name": hero, "color": "#ff7043" if kind0 == "animal" else "#42a5f5", "kind": kind0},
             {"name": friend, "color": "#90a4ae" if kind0 == "robot" else "#ffd54f", "kind": "robot" if kind0 == "robot" else "animal"}]
-    goal = _clean_text(prompt, 60) or "wielka przygoda"
-    other = PLACES[(seed // 7) % len(PLACES)]
+    goal = _clean_text(prompt, 60) or nm["goal"]
+    goal = goal[:1].upper() + goal[1:]
+    places = d["places"] if "places" in d else PLACES
+    other = places[(seed // 7) % len(places)]
     if other == place:
-        other = PLACES[(PLACES.index(place) + 3) % len(PLACES)]
-    shots = [
-        {"place": place, "who": 0, "line": f"Cześć, jestem {hero}! Dziś zaczyna się coś niezwykłego.", "action": "wave", "camera": "wide"},
-        {"place": place, "who": 1, "line": f"{hero}, słyszałeś? {goal[:1].upper() + goal[1:]}!", "action": "jump", "camera": "close"},
-        {"place": place, "who": 0, "line": "To brzmi jak zadanie dla nas. Ruszamy!", "action": "walk", "camera": "low"},
-        {"place": other, "who": 1, "line": "Uważaj, tu jest dziwnie… i trochę strasznie.", "action": "surprise", "camera": "orbit"},
-        {"place": other, "who": 0, "line": "Nie ma się czego bać, jesteśmy razem.", "action": "talk", "camera": "close"},
-        {"place": other, "who": 1, "line": "Udało się! Wiedziałem, że damy radę.", "action": "dance", "camera": "wide"},
-        {"place": place, "who": 0, "line": "Wracamy do domu – ale to dopiero początek.", "action": "walk", "camera": "wide"},
-    ]
+        other = places[(places.index(place) + 3) % len(places)]
+    lines = [ln.replace("{hero}", hero).replace("{goal}", goal) for ln in d["story"][lang]]
+    plan = [(place, 0, "wave", "wide"), (place, 1, "jump", "close"), (place, 0, "walk", "low"), (other, 1, "surprise", "orbit"),
+            (other, 0, "talk", "close"), (other, 1, "dance", "wide"), (place, 0, "walk", "wide")]
+    shots = [{"place": pl, "who": who, "line": lines[i], "action": act, "camera": cam} for i, (pl, who, act, cam) in enumerate(plan)]
     return cast, shots
 
 
@@ -197,24 +174,26 @@ def _schema(kind: str) -> dict:
     return {"type": "object", "properties": props, "required": req}
 
 
-def _prompt(kind: str, genre: str, prompt: str, title: str) -> str:
-    what = "krótkiego filmu animowanego 3D" if kind == "anim" else f"gry ({genre})"
-    extra = ("Wymyśl 2–3 postacie (cast: name, kind: kid/animal/robot, color #rrggbb) i 6–10 ujęć (shots): każde ma "
-             "place, who (numer postaci od 0), line (kwestia po polsku, max 120 znaków), action, camera. "
-             "Historia ma mieć początek, problem i szczęśliwe zakończenie.") if kind == "anim" else \
-        "Dobierz trudność (difficulty 1–5), tempo (speed 1–5), liczbę poziomów (levels 1–5) i nazwy wrogów (enemy_names)."
-    return (f"Projektujesz {what} na podstawie opisu gracza. Tytuł: „{title}”. Opis: „{prompt}”.\n"
-            f"Odpowiedz wyłącznie JSON. Podaj: title, intro (1 zdanie po polsku, max 80 znaków), place (jedno z: {', '.join(PLACES)}), "
-            f"palette (bg, sky, main, accent, enemy, ground jako #rrggbb pasujące do klimatu). {extra}")
+def _prompt(kind: str, genre: str, prompt: str, title: str, lang: str) -> str:
+    language = LANG_NAMES[lang_of(lang)]
+    what = "a short 3D animated film" if kind == "anim" else f"a {genre} video game"
+    extra = ("Invent 2-3 characters (cast: name, kind: kid/animal/robot, color #rrggbb) and 6-10 shots: each has place, "
+             "who (character index from 0), line (dialogue, max 120 characters), action, camera. "
+             "The story needs a beginning, a problem and a happy ending.") if kind == "anim" else \
+        "Choose difficulty (1-5), speed (1-5), levels (1-5) and enemy_names (up to 3)."
+    return (f"You design {what} from the player's description. Title: \"{title}\". Description: \"{prompt}\".\n"
+            f"Answer with JSON only. Give: title, intro (one sentence, max 80 characters), place (one of: {', '.join(PLACES)}), "
+            f"palette (bg, sky, main, accent, enemy, ground as #rrggbb matching the mood). {extra}\n"
+            f"Write every text for players (intro, names, dialogue lines, enemy names) in {language}.")
 
 
-def llm_design(kind: str, genre: str, prompt: str, title: str, timeout: float = 120) -> dict | None:
+def llm_design(kind: str, genre: str, prompt: str, title: str, lang: str = "en", timeout: float = 120) -> dict | None:
     info = llm_info()
     url = os.environ.get("VE_AI_URL") or os.environ.get("VE_OLLAMA_URL")
     if not url:
         return None
     body = {"model": info["model"], "stream": False, "format": _schema(kind),
-            "messages": [{"role": "user", "content": _prompt(kind, genre, prompt, title)}],
+            "messages": [{"role": "user", "content": _prompt(kind, genre, prompt, title, lang)}],
             "options": {"temperature": 0.8, "num_predict": 1400}}
     try:
         req = urllib.request.Request(url.rstrip("/") + "/api/chat", method="POST", data=json.dumps(body).encode(),
@@ -297,11 +276,11 @@ def quality_extra(spec: dict, studio_name: str) -> dict:
     return {"q": spec.get("q", {}), "bugs": spec.get("bugs", 0), "progress": spec.get("progress", 1), "studio": studio_name}
 
 
-def build(kind: str, genre: str, prompt: str, title: str, seed: int, use_llm: bool = True) -> tuple[dict, str]:
+def build(kind: str, genre: str, prompt: str, title: str, seed: int, use_llm: bool = True, lang: str = "en") -> tuple[dict, str]:
     """Zwraca (design, źródło: "ai" albo "auto")."""
-    base = heuristic_design(kind, genre, prompt, title, seed)
+    base = heuristic_design(kind, genre, prompt, title, seed, lang)
     if use_llm:
-        d = llm_design(kind, genre, prompt, title)
+        d = llm_design(kind, genre, prompt, title, lang)
         if d:
             return sanitize(kind, genre, d, base), "ai"
     return base, "auto"

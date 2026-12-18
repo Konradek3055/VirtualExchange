@@ -204,22 +204,22 @@ def draw():
         rect(0, 0, width(), height(), (0, 0, 0, 0.35))
         big_text(TITLE, height() * 0.38, 36, ACCENT)
         if STUDIO:
-            text(f"Studio {STUDIO} przedstawia", width() / 2, height() * 0.38 - 36, 16, "white", "center")
+            text(tr("Studio {} przedstawia", STUDIO), width() / 2, height() * 0.38 - 36, 16, "white", "center")
         intro = C.get("intro", "")
         if intro:
             text(intro, width() / 2, height() * 0.38 + 56, 16, "white", "center")
         return
     if state == "win":
         rect(0, 0, width(), height(), (0, 0, 0, 0.6))
-        big_text("Koniec", height() * 0.36, 42, ACCENT)
+        big_text(tr("Koniec"), height() * 0.36, 42, ACCENT)
         y = height() * 0.36 + 70
         for a in CAST[:3]:
             text(a.get("name", ""), width() / 2, y, 16, "white", "center")
             y += 24
         if STUDIO:
-            text(f"Studio {STUDIO}", width() / 2, y + 16, 15, (1, 1, 1, 0.7), "center")
+            text(tr("Studio {}", STUDIO), width() / 2, y + 16, 15, (1, 1, 1, 0.7), "center")
         if state_t > 2:
-            text("Dotknij, aby obejrzeć jeszcze raz", width() / 2, height() * 0.75, 15, (1, 1, 1, 0.8), "center")
+            text(tr("Dotknij, aby obejrzeć jeszcze raz"), width() / 2, height() * 0.75, 15, (1, 1, 1, 0.8), "center")
         return
     rect(0, 0, width(), 46, (0, 0, 0, 1))
     rect(0, height() - 150, width(), 150, (0, 0, 0, 1))

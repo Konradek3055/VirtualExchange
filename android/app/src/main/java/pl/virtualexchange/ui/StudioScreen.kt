@@ -101,7 +101,7 @@ fun StudioScreen(store: Store) {
     }
 
     playing?.let { p ->
-        if (p.script.isNotBlank()) pl.virtualexchange.vxengine.VxPlayer(p.script, p.title) { playing = null }
+        if (p.script.isNotBlank()) pl.virtualexchange.vxengine.VxPlayer(pl.virtualexchange.local.StudioAi.withUiLang(p.script, I18n.lang), p.title) { playing = null }
         else StudioPlayer(p.title, p.studio, p.spec) { playing = null }
         return
     }
@@ -322,12 +322,13 @@ private fun EngineSection(p: JSONObject, cat: JSONObject, busy: Boolean, act: (S
             textStyle = TextStyle(color = Color.White, fontSize = 13.sp), minLines = 2, maxLines = 5,
             placeholder = { Text(if (game) "np. Lis skacze po zimowym lesie, szybka i trudna" else "np. Kot Mruczek leci w kosmos z robotem Iskrą",
                 color = Tv.Muted, fontSize = 12.sp) })
-        if (info != null && !info.optBoolean("llm")) Text("Na tym serwerze AI działa bez modelu językowego (projekt z opisu). " +
-            "Administrator może podłączyć lokalny model (Ollama).", color = Tv.Muted, fontSize = 10.sp)
+        if (info != null && !info.optBoolean("llm"))
+            Text("Na tym serwerze AI działa bez modelu językowego (projekt z opisu). Administrator może podłączyć lokalny model (Ollama).",
+                color = Tv.Muted, fontSize = 10.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StudioButton(if (hasGame) "Zrób od nowa z AI" else if (game) "Stwórz grę z AI" else "Stwórz film z AI", Tv.Gold,
                 enabled = !busy && !working && prompt.trim().length >= 3) {
-                act("ai_build", JSONObject().put("id", p.optLong("id")).put("prompt", prompt.trim()))
+                act("ai_build", JSONObject().put("id", p.optLong("id")).put("prompt", prompt.trim()).put("lang", I18n.lang))
             }
             if (hasGame) StudioButton(if (game) "Zagraj (test)" else "Obejrzyj (test)", Tv.Blue, filled = false) { onTest(p) }
         }

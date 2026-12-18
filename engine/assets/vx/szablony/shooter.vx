@@ -186,8 +186,8 @@ def draw():
         tri(ship.x, ship.y - 22, ship.x - 18, ship.y + 16, ship.x + 18, ship.y + 16, MAIN)
         if ART > 0.4:
             circle(ship.x, ship.y + 20, 5 + math.sin(time() * 40) * 2, ACCENT)
-    hud(f"Fala {wave}/{WAVES}   Punkty {score}   Osłona {max(0, hp)}   Moc {power}")
+    hud(tr("Fala {}/{}   Punkty {}   Osłona {}   Moc {}", wave, WAVES, score, max(0, hp), power))
     if state == "title":
-        title_screen("Ruch: drążek / palec · strzały same")
+        title_screen(tr("Ruch: drążek / palec · strzały same"))
     elif state in ("over", "win"):
-        end_screen(state == "win", f"Punkty: {score}")
+        end_screen(state == "win", tr("Punkty: {}", score))
