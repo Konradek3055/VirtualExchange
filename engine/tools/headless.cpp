@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
         return true;
     });
     bool edit = argc > 7 && std::string(argv[7]) == "edit";
+    bool fuzz = argc > 7 && std::string(argv[7]) == "fuzz";
     std::string err;
     if (!src.empty() && src[0] == '{') {
         try { err = eng.loadProject(vxe::Json::parse(src), edit); } catch (std::exception& e) { err = e.what(); }
@@ -57,10 +58,21 @@ int main(int argc, char** argv) {
     std::vector<unsigned char> px(W * H * 4);
     for (int i = 1; i <= frames; i++) {
         vxe::Input in;
-        // Symulowany gracz: trzyma „w prawo”, co sekundę skacze, czasem dotyka ekranu
-        in.keysDown.push_back("right");
-        if (i % 60 < 8) in.keysDown.push_back("space");
-        if (i % 90 == 45) in.touches.push_back({1, W * 0.5f, H * 0.4f, true});
+        if (fuzz) {
+            // „Tester”: zmienia kierunki co ~1,5 s, skacze/strzela i dotyka różnych miejsc ekranu (szablony gier ze studia)
+            static const char* dirs[] = {"right", "right", "left", "up", "down", "right"};
+            in.keysDown.push_back(dirs[(i / 90) % 6]);
+            if (i % 40 < 6) in.keysDown.push_back("space");
+            if (i % 23 == 0) {
+                float fx = (float)((i * 37) % 100) / 100.0f, fy = (float)((i * 61) % 100) / 100.0f;
+                in.touches.push_back({1, W * (0.1f + 0.8f * fx), H * (0.15f + 0.8f * fy), true});
+            }
+        } else {
+            // Symulowany gracz: trzyma „w prawo”, co sekundę skacze, czasem dotyka ekranu
+            in.keysDown.push_back("right");
+            if (i % 60 < 8) in.keysDown.push_back("space");
+            if (i % 90 == 45) in.touches.push_back({1, W * 0.5f, H * 0.4f, true});
+        }
         eng.frame(1.0f / 60, W, H, in);
         r.draw(eng.frameData(), eng.meshes(), eng.textures());
         if (i % every == 0 || i == frames) {

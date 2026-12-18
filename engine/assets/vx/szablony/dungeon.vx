@@ -1,0 +1,247 @@
+# Roguelike 2D: lochy z ziarna, potwory, mikstury, klucz i schody w dół. Ruch drążkiem / strzałkami, atak – dotknij / A.
+FLOORS = max(2, min(8, C.get("levels", 4)))
+W = 15
+H = 21
+tiles = []
+hero = {}
+mobs = []
+items = []
+depth = 1
+msg = ""
+msg_t = 0
+move_t = 0
+has_key = False
+gold = 0
+
+def make_floor():
+    global tiles, mobs, items, has_key
+    tiles = [[1] * W for _ in range(H)]
+    rooms = []
+    for k in range(30):
+        rw = randint(3, 6)
+        rh = randint(3, 6)
+        x = randint(1, W - rw - 1)
+        y = randint(1, H - rh - 1)
+        if any(x < r[0] + r[2] + 1 and r[0] < x + rw + 1 and y < r[1] + r[3] + 1 and r[1] < y + rh + 1 for r in rooms):
+            continue
+        rooms.append((x, y, rw, rh))
+        for j in range(y, y + rh):
+            for i in range(x, x + rw):
+                tiles[j][i] = 0
+        if len(rooms) >= 6 + depth // 2:
+            break
+    for a, b in zip(rooms, rooms[1:]):
+        ax, ay = a[0] + a[2] // 2, a[1] + a[3] // 2
+        bx, by = b[0] + b[2] // 2, b[1] + b[3] // 2
+        while ax != bx:
+            tiles[ay][ax] = 0
+            ax += 1 if bx > ax else -1
+        while ay != by:
+            tiles[ay][ax] = 0
+            ay += 1 if by > ay else -1
+    first = rooms[0]
+    hero["x"] = first[0] + 1
+    hero["y"] = first[1] + 1
+    last = rooms[-1]
+    tiles[last[1] + last[3] - 1][last[0] + last[2] - 1] = 2       # schody
+    mobs = []
+    items = []
+    has_key = False
+    for r in rooms[1:]:
+        for k in range(randint(0, 1 + DIFF // 2 + depth // 3)):
+            mx = randint(r[0], r[0] + r[2] - 1)
+            my = randint(r[1], r[1] + r[3] - 1)
+            strong = rnd() < 0.15 * depth
+            mobs.append({"x": mx, "y": my, "hp": (3 if strong else 1) + depth // 2, "strong": strong, "t": rnd()})
+        if rnd() < 0.5:
+            items.append({"x": randint(r[0], r[0] + r[2] - 1), "y": randint(r[1], r[1] + r[3] - 1), "k": "potion" if rnd() < 0.5 else "gold"})
+    kr = rooms[len(rooms) // 2] if len(rooms) > 2 else rooms[-1]
+    items.append({"x": kr[0] + kr[2] // 2, "y": kr[1] + kr[3] // 2, "k": "key"})
+
+def reset():
+    global depth, gold
+    depth = 1
+    gold = 0
+    hero["hp"] = 10 - DIFF + 2
+    hero["max"] = hero["hp"]
+    hero["atk"] = 1
+    make_floor()
+
+def start():
+    use_pad(True, buttons=1)
+    reset()
+    start_music()
+
+def say(s):
+    global msg, msg_t
+    msg = s
+    msg_t = 2.5
+
+def free(x, y):
+    return 0 <= x < W and 0 <= y < H and tiles[y][x] != 1
+
+def step(dx, dy):
+    global has_key, gold, depth, state, state_t, best
+    nx = hero["x"] + dx
+    ny = hero["y"] + dy
+    for m in mobs:
+        if m["x"] == nx and m["y"] == ny:
+            m["hp"] -= hero["atk"]
+            sfx("hit2")
+            if m["hp"] <= 0:
+                mobs.remove(m)
+                gold += 5
+                say("Pokonany!")
+                sfx("boom")
+            monsters_turn()
+            return
+    if not free(nx, ny):
+        sfx("bump")
+        return
+    hero["x"] = nx
+    hero["y"] = ny
+    for it in items:
+        if it["x"] == nx and it["y"] == ny:
+            items.remove(it)
+            if it["k"] == "potion":
+                hero["hp"] = min(hero["max"], hero["hp"] + 4)
+                say("Mikstura: +4 życia")
+                sfx("power")
+            elif it["k"] == "gold":
+                gold += 10
+                say("Złoto +10")
+                sfx("coin")
+            else:
+                has_key = True
+                say("Masz klucz – szukaj schodów")
+                sfx("coin")
+            break
+    if tiles[ny][nx] == 2:
+        if has_key:
+            if depth >= FLOORS:
+                state = "win"
+                state_t = 0
+                best = max(best, gold)
+                sfx("win")
+                return
+            depth += 1
+            hero["max"] += 1
+            hero["atk"] += 1 if depth % 2 == 0 else 0
+            say(f"Piętro {depth}")
+            sfx("level")
+            make_floor()
+            return
+        say("Schody zamknięte – potrzebny klucz")
+    monsters_turn()
+
+def monsters_turn():
+    global state, state_t
+    for m in mobs:
+        dx = hero["x"] - m["x"]
+        dy = hero["y"] - m["y"]
+        if abs(dx) + abs(dy) == 1:
+            if rnd() < 0.55 + DIFF * 0.06:
+                hero["hp"] -= 2 if m["strong"] else 1
+                sfx("hit")
+        elif abs(dx) + abs(dy) < 7:
+            sx = 1 if dx > 0 else (-1 if dx < 0 else 0)
+            sy = 1 if dy > 0 else (-1 if dy < 0 else 0)
+            if abs(dx) > abs(dy) and free(m["x"] + sx, m["y"]) and not mob_at(m["x"] + sx, m["y"]):
+                m["x"] += sx
+            elif free(m["x"], m["y"] + sy) and not mob_at(m["x"], m["y"] + sy):
+                m["y"] += sy
+        if glitch(5):
+            m["x"] = max(0, min(W - 1, m["x"] + randint(-1, 1)))
+    if hero["hp"] <= 0:
+        state = "over"
+        state_t = 0
+        sfx("lose")
+
+def mob_at(x, y):
+    for m in mobs:
+        if m["x"] == x and m["y"] == y:
+            return True
+    return hero["x"] == x and hero["y"] == y
+
+def update(dt):
+    global state, state_t, move_t, msg_t
+    state_t += dt
+    msg_t -= dt
+    if state == "title":
+        if pressed_once():
+            state = "play"
+            state_t = 0
+        return
+    if state != "play":
+        if state_t > 1 and pressed_once():
+            reset()
+            state = "play"
+            state_t = 0
+        return
+    move_t -= dt
+    p = pad()
+    dx = (1 if key("right") or p["x"] > 0.5 else 0) - (1 if key("left") or p["x"] < -0.5 else 0)
+    dy = (1 if key("down") or p["y"] > 0.5 else 0) - (1 if key("up") or p["y"] < -0.5 else 0)
+    s, ox, oy = view()
+    for t in taps():
+        tx = (t[0] - ox) / s - hero["x"] - 0.5
+        ty = (t[1] - oy) / s - hero["y"] - 0.5
+        if abs(tx) > abs(ty):
+            dx = 1 if tx > 0 else -1
+            dy = 0
+        else:
+            dy = 1 if ty > 0 else -1
+            dx = 0
+        move_t = 0
+    if (dx or dy) and move_t <= 0:
+        if dx and dy:
+            dy = 0
+        step(dx, dy)
+        move_t = 0.16 - SPEED * 0.015
+
+def view():
+    s = min(width() / W, (height() - 120) / H)
+    return s, (width() - W * s) / 2, 80
+
+def draw():
+    background(BG)
+    s, ox, oy = view()
+    for y in range(H):
+        for x in range(W):
+            t = tiles[y][x]
+            d = abs(x - hero["x"]) + abs(y - hero["y"])
+            light = max(0.25, 1 - d * 0.07) if ART > 0.3 else 1
+            if t == 1:
+                rect(ox + x * s, oy + y * s, s, s, (0.12 * light, 0.1 * light, 0.14 * light))
+            else:
+                rect(ox + x * s, oy + y * s, s - 1, s - 1, (0.3 * light, 0.27 * light, 0.24 * light))
+            if t == 2:
+                rect(ox + x * s + 3, oy + y * s + 3, s - 6, s - 6, ACCENT if has_key else (0.5, 0.5, 0.5))
+                text(">", ox + x * s + s / 2, oy + y * s + s * 0.15, s * 0.6, BG, "center")
+    for it in items:
+        cx = ox + (it["x"] + 0.5) * s
+        cy = oy + (it["y"] + 0.5) * s
+        if it["k"] == "potion":
+            circle(cx, cy, s * 0.25, "#e91e63")
+        elif it["k"] == "gold":
+            circle(cx, cy, s * 0.2, ACCENT)
+        else:
+            rect(cx - s * 0.3, cy - s * 0.06, s * 0.6, s * 0.12, ACCENT)
+            circle(cx - s * 0.3, cy, s * 0.14, ACCENT)
+    for m in mobs:
+        cx = ox + (m["x"] + 0.5) * s
+        cy = oy + (m["y"] + 0.5) * s + math.sin(time() * 5 + m["t"] * 6) * 1.5
+        circle(cx, cy, s * (0.42 if m["strong"] else 0.32), ENEMY)
+        circle(cx - s * 0.1, cy - s * 0.06, s * 0.07, "white")
+        circle(cx + s * 0.1, cy - s * 0.06, s * 0.07, "white")
+    hx = ox + (hero["x"] + 0.5) * s
+    hy = oy + (hero["y"] + 0.5) * s
+    circle(hx, hy, s * 0.38, MAIN)
+    circle(hx, hy - s * 0.05, s * 0.18, "white")
+    hud(f"Piętro {depth}/{FLOORS}   Życie {max(0, hero['hp'])}/{hero['max']}   Złoto {gold}   {'· klucz' if has_key else ''}")
+    if msg_t > 0:
+        text(msg, width() / 2, height() - 34, 17, "white", "center")
+    if state == "title":
+        title_screen("Ruch: drążek / dotknij obok bohatera · wejdź na potwora, by walczyć")
+    elif state in ("over", "win"):
+        end_screen(state == "win", f"Piętro {depth} · złoto {gold}")

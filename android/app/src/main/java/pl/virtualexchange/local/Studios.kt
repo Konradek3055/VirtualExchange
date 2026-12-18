@@ -456,7 +456,7 @@ class OfflineStudio {
             }))
             .put("platforms", JSONObject().put("game", JSONObject().put("id", "glitch").put("name", "Wydanie własne"))
                 .put("anim", JSONObject().put("id", "zanimation").put("name", "Wydanie własne")))
-            .put("ai_texts", false)
+            .put("ai_texts", false).put("ai", JSONObject().put("llm", false).put("model", ""))
     }
 
     private fun levelJson(l: StudioCore.Level) = JSONObject().put("name", l.name).put("staff", l.staff)
@@ -505,6 +505,9 @@ class OfflineStudio {
             .put("team", JSONArray(staff.filter { it.getLong("project") == pid }.map { it.getLong("id") }))
             .put("bugs", Math.round(p.getDouble("bugs") * 10) / 10.0)
             .put("script", p.optString("script"))
+            .put("ai", JSONObject().also { o ->
+                p.optJSONObject("ai")?.let { a -> for (k in listOf("status", "source", "prompt", "error", "template")) if (a.has(k)) o.put(k, a.get(k)) }
+            })
             .put("areas", JSONArray(StudioCore.AREAS.getValue(p.getString("kind")).map { a ->
                 JSONObject().put("id", a.id).put("role", a.role).put("need", p.getJSONObject("need").getLong(a.id))
                     .put("done", Math.round(p.getJSONObject("done").getDouble(a.id) * 10) / 10.0)
@@ -522,6 +525,12 @@ class OfflineStudio {
         } ?: throw ApiError("Brak liczby: $key", 400)
         if (n < lo || n > hi) throw ApiError("Wartość $key poza zakresem $lo–$hi", 400)
         return n
+    }
+
+    private fun qualityExtra(p: JSONObject, studio: String): Map<String, Any> {
+        val spec = StudioCore.specOf(p)
+        return linkedMapOf("q" to (StudioAi.toPlain(spec.getJSONObject("q")) ?: emptyMap<String, Any>()),
+            "bugs" to spec.get("bugs"), "progress" to spec.get("progress"), "studio" to studio)
     }
 
     fun action(bank: StudioBank, op: String, body: JSONObject, nowMin: Double): JSONObject {
@@ -597,6 +606,14 @@ class OfflineStudio {
                     val id = num(body, "id", 0, 1_000_000_000)
                     val p = projects.firstOrNull { it.getLong("id") == id } ?: throw ApiError("Nie ma takiego projektu", 404)
                     if (StudioCore.progress(p) < 0.6) throw ApiError("Wydać można od 60% postępu (niedokończone obniża ocenę)", 400)
+                    if (p.optString("script").isBlank())
+                        throw ApiError("Najpierw zrób " + (if (p.getString("kind") == "game") "grę" else "film") + " w silniku (AI studia albo edytor)", 400)
+                    p.optJSONObject("ai")?.optJSONObject("design")?.let { design ->
+                        // gra z AI: przy wydaniu dostaje aktualną jakość działów i błędy z projektu
+                        @Suppress("UNCHECKED_CAST")
+                        p.put("script", StudioAi.assemble(p.getJSONObject("ai").getString("template"),
+                            StudioAi.toPlain(design) as Map<String, Any>, qualityExtra(p, st.getString("name"))))
+                    }
                     val platform = StudioCore.PLATFORMS.getValue(p.getString("kind")).first
                     val how = body.optString("how").ifBlank { platform }
                     val allowed = listOf(platform) + StudioCore.publisherOffers(p).map { it.getString("id") }
@@ -623,6 +640,20 @@ class OfflineStudio {
                     StudioCore.addMerch(st, gid, kind, qty)
                     pay = cost
                     msg = "Zamówiono $qty szt. (${m.name.lowercase()})"
+                }
+                "ai_build" -> {
+                    val id = num(body, "id", 0, 1_000_000_000)
+                    val p = projects.firstOrNull { it.getLong("id") == id } ?: throw ApiError("Nie ma takiego projektu", 404)
+                    val prompt = StudioAi.cleanText(body.optString("prompt"), StudioAi.MAX_PROMPT)
+                    if (prompt.length < 3) throw ApiError("Opisz grę albo film (kilka słów)", 400)
+                    val kind = p.getString("kind")
+                    val design = StudioAi.heuristicDesign(kind, p.getString("genre"), prompt, p.getString("title"), p.getLong("seed"))
+                    val tpl = StudioAi.templateFor(kind, p.getString("genre"))
+                    p.put("script", StudioAi.assemble(tpl, design, qualityExtra(p, st.getString("name"))))
+                    val builds = (p.optJSONObject("ai")?.optInt("builds") ?: 0) + 1
+                    p.put("ai", JSONObject().put("status", "done").put("source", "auto").put("prompt", prompt).put("template", tpl)
+                        .put("design", JSONObject(StudioAi.pyDumps(design))).put("builds", builds))
+                    msg = (if (kind == "game") "Gra gotowa" else "Film gotowy") + " – zagraj w test albo dopracuj opis"
                 }
                 "set_script" -> {
                     val id = num(body, "id", 0, 1_000_000_000)

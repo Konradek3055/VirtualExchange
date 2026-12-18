@@ -92,6 +92,12 @@ def test_full_studio_flow_store_and_money_is_conserved():
             if proj and proj[0]["progress"] >= 1.0:
                 break
         assert proj[0]["progress"] >= 1.0
+        no_game = c.post("/studio/release", json={"id": pid, "how": "glitch", "price_cents": 999}, headers=a)
+        assert no_game.status_code == 400 and "silniku" in no_game.json()["detail"]          # bez gry w silniku nie ma wydania
+        assert c.post("/studio/set_script", json={"id": pid, "code": "print(1)"}, headers=a).status_code == 403   # kod tylko admin
+        built = c.post("/studio/ai_build", json={"id": pid, "prompt": "Lis skacze po lesie, trudna i szybka"}, headers=a).json()
+        p0 = built["studio"]["projects"][0]
+        assert p0["ai"]["status"] == "done" and p0["ai"]["template"] == "platformer" and p0["script"].startswith("import json\nCONFIG")
         rel = c.post("/studio/release", json={"id": pid, "how": "glitch", "price_cents": 999}, headers=a).json()
         assert rel["studio"]["released"][0]["score"] >= 1 and not rel["studio"]["projects"]
         shop = c.get("/studio/store/game", headers=b).json()
@@ -103,6 +109,9 @@ def test_full_studio_flow_store_and_money_is_conserved():
         assert c.post(f"/studio/store/{mine['id']}/buy", json={}, headers=b).status_code == 400
         spec = c.post(f"/studio/store/{mine['id']}/play", json={}, headers=b).json()["spec"]
         assert spec["genre"] == "platformer"
+        cfg = json.loads(json.loads(spec["script"].split("\n")[1][len("CONFIG = json.loads("):-1]))
+        assert cfg["palette"]["sky"] == "#5aa0e6" and cfg["difficulty"] == 4 and cfg["speed"] == 4
+        assert cfg["q"] and cfg["studio"] == "script"           # przy wydaniu dostaje jakość z projektu
         assert c.post(f"/studio/store/{mine['id']}/rate", json={"stars": 4}, headers=b).status_code == 200
         assert c.post(f"/studio/store/{mine['id']}/rate", json={"stars": 9}, headers=b).status_code == 400
         assert c.post(f"/studio/store/{mine['id']}/rate", json={"stars": 5}, headers=a).status_code == 400
@@ -162,3 +171,39 @@ def test_studios_kotlin_parity_data_is_current(tmp_path):
     if after != before:
         path.write_text(before)
     assert json.loads(after) == json.loads(before), "uruchom: python tools/studios_expected.py"
+
+
+def test_ai_design_is_sanitized_and_only_data():
+    from app import studio_ai
+    base = studio_ai.heuristic_design("anim", "comedy", "Kot Mruczek leci w kosmos", "Film", 5)
+    assert base["place"] == "space" and base["cast"][0]["name"] == "Mruczek" and len(base["shots"]) >= 5
+    evil = {"title": "x", "intro": "\"); import os #", "difficulty": 99, "speed": -4, "palette": {"bg": "red; x", "main": "#123456"},
+            "place": "mars", "cast": [{"name": "A`$", "kind": "alien"}], "shots": [{"line": "hej", "who": 7, "action": "fly"}] * 20}
+    d = studio_ai.sanitize("anim", "comedy", evil, base)
+    assert d["difficulty"] == 5 and d["speed"] == 1 and d["palette"]["bg"] == base["palette"]["bg"] and d["palette"]["main"] == "#123456"
+    assert d["place"] == "space" and d["cast"] == [{"name": "A", "color": "#42a5f5", "kind": "kid"}]
+    assert len(d["shots"]) == 12 and all(sh["who"] == 0 and sh["action"] == "talk" for sh in d["shots"])
+    assert studio_ai.sanitize("anim", "comedy", {"shots": [{"line": "a"}]}, base)["shots"] == base["shots"]   # za mało → historia z opisu
+    script = studio_ai.assemble("film", d)
+    line = script.split("\n")[1]
+    assert line.startswith("CONFIG = json.loads(") and json.loads(json.loads(line[len("CONFIG = json.loads("):-1]))["intro"] == d["intro"]
+    assert "import os" not in script.split("\n", 2)[2]
+
+
+def test_ai_build_with_model_runs_in_background(monkeypatch):
+    from app import studio_ai
+    monkeypatch.setattr(studio_ai, "llm_info", lambda: {"llm": True, "model": "test"})
+    monkeypatch.setattr(studio_ai, "llm_design", lambda *a, **k: {"intro": "Szybka jazda", "difficulty": 2, "speed": 5, "levels": 4,
+                                                               "palette": {"main": "#00ff00"}, "place": "city", "enemy_names": ["Bot"]})
+    monkeypatch.setattr(studio_ai, "start_job", lambda acc, fn: fn() or True)
+    with TestClient(app) as c:
+        a = _player(c, "studio_ai")
+        c.post("/studio/found", json={"name": "Neuro"}, headers=a)
+        r = c.post("/studio/new_project", json={"kind": "game", "genre": "racing", "scope": "small", "title": "Wyścig"}, headers=a).json()
+        pid = r["studio"]["projects"][0]["id"]
+        assert c.post("/studio/ai_build", json={"id": pid, "prompt": "x"}, headers=a).status_code == 400
+        c.post("/studio/ai_build", json={"id": pid, "prompt": "wyścigi w neonowym mieście"}, headers=a)
+        p0 = c.get("/studio", headers=a).json()["studio"]["projects"][0]
+        assert p0["ai"]["status"] == "done" and p0["ai"]["source"] == "ai" and p0["ai"]["template"] == "racing"
+        cfg = json.loads(json.loads(p0["script"].split("\n")[1][len("CONFIG = json.loads("):-1]))
+        assert cfg["speed"] == 5 and cfg["palette"]["main"] == "#00ff00" and cfg["enemy_names"] == ["Bot"]

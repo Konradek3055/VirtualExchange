@@ -80,6 +80,12 @@ jobs:
             n=$(basename "$f"); n=${n%.*}
             EGL_PLATFORM=surfaceless ./vx_headless "$f" "engine-shots/$n" 240 720 1280 120
           done
+          # gry i filmy z AI studia (każdy szablon z przykładowym opisem): muszą działać 600 klatek z „testerem” bez błędu
+          python3 tools/studio_ai_expected.py --scripts ai-games
+          for f in ai-games/*.vx; do
+            n=$(basename "$f" .vx)
+            EGL_PLATFORM=surfaceless ./vx_headless "$f" "engine-shots/ai_$n" 600 720 1280 300 fuzz || { echo "Szablon AI $n: błąd"; exit 1; }
+          done
           python3 -c "
           import glob
           from PIL import Image

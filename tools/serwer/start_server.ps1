@@ -27,6 +27,24 @@ $env:VE_ECONOMY_AUTOTICK_SECONDS = "15"
 #   setx VE_BACKUP_DIR "D:\Kopie\VirtualExchange"   (potem nowe okno PowerShell)
 if (-not $env:VE_BACKUP_DIR) { $env:VE_BACKUP_DIR = Join-Path $Root "backups" }
 
+# AI studia gier: lokalny model przez Ollama (https://ollama.com). Na start wystarczy mały model:
+#   ollama pull qwen2.5:3b          (ok. 2 GB; potem większy, np. qwen2.5:14b mieści się w 12 GB VRAM)
+#   setx VE_AI_MODEL qwen2.5:14b    (zmiana modelu, nowe okno PowerShell)
+# Gdy Ollama działa na tym komputerze, serwer podłącza ją sam. Bez niej AI studia składa gry z samego opisu.
+if (-not $env:VE_AI_URL) {
+    try {
+        $tags = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -TimeoutSec 2
+        $env:VE_AI_URL = "http://127.0.0.1:11434"
+        if (-not $env:VE_AI_MODEL) {
+            $names = @($tags.models | ForEach-Object { $_.name })
+            $pick = $names | Where-Object { $_ -like "qwen2.5*" } | Select-Object -First 1
+            if (-not $pick) { $pick = $names | Select-Object -First 1 }
+            if ($pick) { $env:VE_AI_MODEL = $pick }
+        }
+    } catch { }
+}
+if (-not $env:VE_OLLAMA_URL -and $env:VE_AI_URL) { $env:VE_OLLAMA_URL = $env:VE_AI_URL; $env:VE_OLLAMA_MODEL = $env:VE_AI_MODEL }
+
 # Wybór prawdziwego adresu IPv4 w sieci lokalnej (pomija vEthernet, WSL, Tailscale i link-local)
 $lanIp = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
     $_.InterfaceAlias -notlike "*vEthernet*" -and
@@ -57,6 +75,11 @@ Write-Host "  API Docs         : http://127.0.0.1:8000/docs" -ForegroundColor Cy
 Write-Host "  Panel admina     : http://localhost:8000/admin/panel" -ForegroundColor Cyan
 Write-Host "  Role na serwerze : .venv\Scripts\python.exe -m app.manage list" -ForegroundColor Gray
 Write-Host "  Kopie bazy       : $env:VE_BACKUP_DIR (co 6 h; przywracanie: VirtualExchange.bat → 4)" -ForegroundColor Gray
+if ($env:VE_AI_URL -and $env:VE_AI_MODEL) {
+    Write-Host "  AI studia        : $env:VE_AI_MODEL (Ollama)" -ForegroundColor Cyan
+} else {
+    Write-Host "  AI studia        : bez modelu (projekt z opisu); model: ollama pull qwen2.5:3b" -ForegroundColor Gray
+}
 Write-Host "====================================================" -ForegroundColor Green
 Write-Host ""
 

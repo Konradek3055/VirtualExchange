@@ -73,6 +73,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(applicationContext)
+        val appAssets = applicationContext.assets
+        pl.virtualexchange.local.StudioAi.readTemplate = { n ->
+            try { appAssets.open("vx/szablony/$n").bufferedReader(Charsets.UTF_8).use { it.readText() } } catch (_: Exception) { null }
+        }
         pl.virtualexchange.ui.I18n.init(applicationContext)
         val firstLaunch = !IntroPrefs.seen(applicationContext)
         setContent {

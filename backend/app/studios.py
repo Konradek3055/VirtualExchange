@@ -16,6 +16,7 @@ import urllib.request
 
 from fastapi import HTTPException
 
+from . import studio_ai
 from . import studio_core as core
 from .db import connect, transaction
 from .engine import get_balance
@@ -116,6 +117,7 @@ def _project_view(st: dict, p: dict) -> dict:
             "progress": round(core.progress(p), 4), "score": core.score_of(p), "team": team,
             "bugs": round(p["bugs"], 1),
             "script": p.get("script", ""),
+            "ai": {k: v for k, v in (p.get("ai") or {}).items() if k in ("status", "source", "prompt", "error", "template")},
             "areas": [{"id": a, "role": r, "need": p["need"][a], "done": round(p["done"][a], 1), "q": round(q[a], 1)}
                       for a, r, _ in core.AREAS[p["kind"]]],
             "offers": core.publisher_offers(p) if core.progress(p) >= 0.6 else []}
@@ -140,7 +142,7 @@ def catalog() -> dict:
                         "work": core.SCOPES[i]["work"]} for i in core.SCOPE_IDS],
             "levels": core.LEVELS, "found_cost": core.FOUND_COST,
             "merch": [{"id": m[0], "name": m[1], "cost": m[2], "price": m[3]} for m in core.MERCH],
-            "platforms": core.PLATFORMS, "ai_texts": bool(os.environ.get("VE_OLLAMA_URL"))}
+            "platforms": core.PLATFORMS, "ai_texts": bool(os.environ.get("VE_OLLAMA_URL")), "ai": studio_ai.llm_info()}
 
 
 def view_state(st: dict | None) -> dict:
@@ -264,6 +266,11 @@ def apply(st: dict | None, op: str, body: dict, now: float, cash_cents: int) -> 
             raise HTTPException(404, "Nie ma takiego projektu")
         if core.progress(p) < 0.6:
             raise HTTPException(400, "Wydać można od 60% postępu (niedokończone obniża ocenę)")
+        if not p.get("script", "").strip():
+            raise HTTPException(400, "Najpierw zrób " + ("grę" if p["kind"] == "game" else "film") + " w silniku (AI studia albo edytor)")
+        if (p.get("ai") or {}).get("design"):
+            # gra z AI: przy wydaniu dostaje aktualną jakość działów i błędy z projektu
+            p["script"] = studio_ai.assemble(p["ai"]["template"], p["ai"]["design"], studio_ai.quality_extra(core.spec_of(p), st["name"]))
         how = str(body.get("how") or core.PLATFORMS[p["kind"]]["id"])
         allowed = [core.PLATFORMS[p["kind"]]["id"]] + [o["id"] for o in core.publisher_offers(p)]
         if how not in allowed:
@@ -290,6 +297,17 @@ def apply(st: dict | None, op: str, body: dict, now: float, cash_cents: int) -> 
             raise HTTPException(400, f"Magazyn mieści {core.MERCH_MAX} szt. jednego rodzaju")
         core.add_merch(st, gid, kind, qty)
         return st, cost, 0, f"Zamówiono {qty} szt. ({m[1].lower()})"
+    if op == "ai_build":
+        pid = _int(body, "id", 0, 10**9)
+        p = next((p for p in st["projects"] if p["id"] == pid), None)
+        if p is None:
+            raise HTTPException(404, "Nie ma takiego projektu")
+        prompt = studio_ai._clean_text(body.get("prompt"), studio_ai.MAX_PROMPT)
+        if len(prompt) < 3:
+            raise HTTPException(400, "Opisz grę albo film (kilka słów)")
+        design, source = studio_ai.build(p["kind"], p["genre"], prompt, p["title"], p["seed"], use_llm=False)
+        _set_ai(st, p, prompt, design, source)
+        return st, 0, 0, ("Gra gotowa" if p["kind"] == "game" else "Film gotowy") + " – zagraj w test albo dopracuj opis"
     if op == "set_script":
         pid = _int(body, "id", 0, 10**9)
         p = next((p for p in st["projects"] if p["id"] == pid), None)
@@ -319,9 +337,66 @@ def apply(st: dict | None, op: str, body: dict, now: float, cash_cents: int) -> 
     raise HTTPException(404, "Nieznana operacja studia")
 
 
-def action(account_id: int, op: str, body: dict) -> dict:
+def _set_ai(st: dict, p: dict, prompt: str, design: dict, source: str) -> None:
+    tpl = studio_ai.template_for(p["kind"], p["genre"])
+    p["script"] = studio_ai.assemble(tpl, design, studio_ai.quality_extra(core.spec_of(p), st["name"]))
+    p["ai"] = {"status": "done", "source": source, "prompt": prompt, "template": tpl, "design": design,
+               "builds": (p.get("ai") or {}).get("builds", 0) + 1}
+
+
+def _ai_job(account_id: int, pid: int, prompt: str) -> None:
+    """Zadanie w tle: model językowy projektuje, potem zapis do projektu (stan wczytany na nowo)."""
+    with connect() as db:
+        st = _load(db, account_id)
+    p = next((p for p in (st or {}).get("projects", []) if p["id"] == pid), None)
+    if p is None:
+        return
+    try:
+        design, source = studio_ai.build(p["kind"], p["genre"], prompt, p["title"], p["seed"], use_llm=True)
+        err = ""
+    except Exception as e:                       # noqa: BLE001 – zadanie w tle nie może zabić serwera
+        design, source, err = None, "", str(e)[:200]
+    with transaction() as db:
+        st = _load(db, account_id)
+        p = next((p for p in (st or {}).get("projects", []) if p["id"] == pid), None)
+        if p is None:
+            return
+        try:
+            if design is None:
+                raise RuntimeError(err or "AI nie odpowiedziało")
+            _set_ai(st, p, prompt, design, source)
+            core.event(st, "", f"AI skończyło {'grę' if p['kind'] == 'game' else 'film'} „{p['title']}”.", "good")
+        except Exception as e:                   # noqa: BLE001
+            p["ai"] = {**(p.get("ai") or {}), "status": "error", "error": str(e)[:200]}
+        _save(db, account_id, st)
+
+
+def action(account_id: int, op: str, body: dict, role: str = "player") -> dict:
     if op == "suggest":
         return {"title": suggest_title(body.get("kind"), body.get("genre"))}
+    if op == "set_script" and role not in ("owner", "admin", "developer"):
+        raise HTTPException(403, "Kod gry w edytorze może zmieniać tylko administrator lub deweloper")
+    if op == "ai_build" and studio_ai.llm_info()["llm"]:
+        # z modelem: w tle (może trwać kilkadziesiąt sekund), postęp widać w projekcie
+        pid = _int(body, "id", 0, 10**9)
+        prompt = studio_ai._clean_text(body.get("prompt"), studio_ai.MAX_PROMPT)
+        if len(prompt) < 3:
+            raise HTTPException(400, "Opisz grę albo film (kilka słów)")
+        with transaction() as db:
+            init_tables(db)
+            st = _load(db, account_id)
+            p = next((p for p in (st or {}).get("projects", []) if p["id"] == pid), None)
+            if p is None:
+                raise HTTPException(404, "Nie ma takiego projektu")
+            if studio_ai.busy(account_id):
+                raise HTTPException(429, "AI pracuje już nad Twoim projektem – poczekaj chwilę")
+            p["ai"] = {**{k: v for k, v in (p.get("ai") or {}).items() if k in ("design", "template", "builds", "source")},
+                       "status": "working", "prompt": prompt}
+            _save(db, account_id, st)
+            out = view_state(st)
+        studio_ai.start_job(account_id, lambda: _ai_job(account_id, pid, prompt))
+        out["message"] = f"AI ({studio_ai.llm_info()['model']}) projektuje – to może potrwać do minuty"
+        return out
     now = _now()
     with transaction() as db:
         init_tables(db)

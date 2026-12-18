@@ -722,7 +722,7 @@ def studio_store_action(store_id:int, op:str, body:dict, x_api_key:str|None=Head
 @app.post("/studio/{op}")
 def studio_action(op:str, body:dict, x_api_key:str|None=Header(default=None)):
     account = account_from_key(x_api_key)
-    return studios.action(account["id"], op, body or {})
+    return studios.action(account["id"], op, body or {}, role=account.get("role") or "player")
 
 @app.get("/leaderboard")
 def leaderboard(limit:int=20):

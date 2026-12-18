@@ -1,0 +1,192 @@
+# Gra logiczna: łącz po 3 (dotknij klejnot, potem sąsiedni, by je zamienić). Cel punktowy w limicie ruchów.
+COLS = 7
+ROWS = 8
+KINDS = max(4, min(6, 3 + DIFF))
+GOALS = max(1, min(5, C.get("levels", 3)))
+COLORS = [MAIN, ACCENT, ENEMY, PAL.get("c4", "#66bb6a"), PAL.get("c5", "#ab47bc"), PAL.get("c6", "#26c6da")]
+grid = []
+sel = None
+score = 0
+level = 1
+moves = 0
+target = 0
+falling = []        # animacja: (kolumna, wiersz, przesunięcie)
+pop_t = 0
+combo = 0
+cursor = [3, 4]
+key_was = {}
+
+def cell():
+    return min(width() / (COLS + 1), (height() - 220) / (ROWS + 0.5))
+
+def origin():
+    s = cell()
+    return (width() - COLS * s) / 2, 150
+
+def new_grid():
+    global grid
+    grid = [[randint(0, KINDS - 1) for c in range(COLS)] for r in range(ROWS)]
+    while find_matches():
+        for r, c in find_matches():
+            grid[r][c] = randint(0, KINDS - 1)
+
+def start_level():
+    global moves, target, score, sel
+    new_grid()
+    moves = 22 - DIFF * 2 + level
+    target = 600 + level * 400 + DIFF * 150
+    score = 0
+    sel = None
+
+def find_matches():
+    out = set()
+    for r in range(ROWS):
+        for c in range(COLS - 2):
+            k = grid[r][c]
+            if k >= 0 and grid[r][c + 1] == k and grid[r][c + 2] == k:
+                out.add((r, c))
+                out.add((r, c + 1))
+                out.add((r, c + 2))
+    for c in range(COLS):
+        for r in range(ROWS - 2):
+            k = grid[r][c]
+            if k >= 0 and grid[r + 1][c] == k and grid[r + 2][c] == k:
+                out.add((r, c))
+                out.add((r + 1, c))
+                out.add((r + 2, c))
+    return out
+
+def collapse():
+    for c in range(COLS):
+        col = [grid[r][c] for r in range(ROWS) if grid[r][c] >= 0]
+        missing = ROWS - len(col)
+        col = [randint(0, KINDS - 1) for i in range(missing)] + col
+        for r in range(ROWS):
+            grid[r][c] = col[r]
+
+def resolve():
+    global score, combo
+    combo = 0
+    while True:
+        m = find_matches()
+        if not m:
+            break
+        combo += 1
+        score += len(m) * 20 * combo
+        ox, oy = origin()
+        for r, c in m:
+            grid[r][c] = -1
+        sfx("match" if combo == 1 else "combo")
+        collapse()
+
+def try_swap(a, b):
+    global moves, sel
+    (r1, c1), (r2, c2) = a, b
+    if abs(r1 - r2) + abs(c1 - c2) != 1:
+        sel = b
+        return
+    grid[r1][c1], grid[r2][c2] = grid[r2][c2], grid[r1][c1]
+    if not find_matches() and not glitch(20):
+        grid[r1][c1], grid[r2][c2] = grid[r2][c2], grid[r1][c1]
+        sfx("nope")
+    else:
+        moves -= 1
+        resolve()
+    sel = None
+
+def start():
+    use_pad(True, buttons=1)
+    start_level()
+    start_music()
+
+def edge(name, now):
+    was = key_was.get(name, False)
+    key_was[name] = now
+    return now and not was
+
+def update(dt):
+    global state, state_t, sel, level, best
+    state_t += dt
+    if state == "title":
+        if pressed_once():
+            state = "play"
+            state_t = 0
+        return
+    if state != "play":
+        if state_t > 1 and pressed_once():
+            level = 1
+            start_level()
+            state = "play"
+            state_t = 0
+        return
+    ox, oy = origin()
+    s = cell()
+    for t in taps():
+        c = int((t[0] - ox) // s)
+        r = int((t[1] - oy) // s)
+        if 0 <= c < COLS and 0 <= r < ROWS:
+            if sel is None:
+                sel = (r, c)
+            else:
+                try_swap(sel, (r, c))
+    p = pad()
+    for name, dr, dc in (("left", 0, -1), ("right", 0, 1), ("up", -1, 0), ("down", 1, 0)):
+        if edge(name, key(name) or p[name]):
+            cursor[0] = max(0, min(ROWS - 1, cursor[0] + dr))
+            cursor[1] = max(0, min(COLS - 1, cursor[1] + dc))
+    if edge("a", p["a"] or key("space")):
+        if sel is None:
+            sel = (cursor[0], cursor[1])
+        else:
+            try_swap(sel, (cursor[0], cursor[1]))
+    if score >= target:
+        sfx("level")
+        if level >= GOALS:
+            state = "win"
+            state_t = 0
+            best = max(best, score)
+            sfx("win")
+        else:
+            level += 1
+            start_level()
+    elif moves <= 0:
+        state = "over"
+        state_t = 0
+        sfx("lose")
+
+def gem(x, y, s, k):
+    col = COLORS[k % len(COLORS)]
+    shape = k % 3
+    if shape == 0:
+        circle(x + s / 2, y + s / 2, s * 0.38, col)
+    elif shape == 1:
+        rect(x + s * 0.16, y + s * 0.16, s * 0.68, s * 0.68, col)
+    else:
+        tri(x + s / 2, y + s * 0.1, x + s * 0.12, y + s * 0.86, x + s * 0.88, y + s * 0.86, col)
+    if ART > 0.45:
+        circle(x + s * 0.38, y + s * 0.36, s * 0.08, (1, 1, 1, 0.7))
+
+def draw():
+    background(BG)
+    ox, oy = origin()
+    s = cell()
+    rect(ox - 6, oy - 6, COLS * s + 12, ROWS * s + 12, (1, 1, 1, 0.08))
+    for r in range(ROWS):
+        for c in range(COLS):
+            x = ox + c * s
+            y = oy + r * s
+            if (r + c) % 2 == 0:
+                rect(x, y, s, s, (1, 1, 1, 0.04))
+            if grid[r][c] >= 0:
+                gem(x, y, s, grid[r][c])
+    if sel is not None:
+        rect(ox + sel[1] * s, oy + sel[0] * s, s, 3, "white")
+        rect(ox + sel[1] * s, oy + sel[0] * s + s - 3, s, 3, "white")
+    rect(ox + cursor[1] * s, oy + cursor[0] * s + s - 2, s, 2, (1, 1, 1, 0.4))
+    hud(f"Poziom {level}/{GOALS}   Punkty {score}/{target}   Ruchy {moves}")
+    if combo > 1 and state == "play":
+        text(f"Kombo ×{combo}!", width() / 2, oy + ROWS * s + 16, 20, ACCENT, "center")
+    if state == "title":
+        title_screen("Dotknij klejnot, potem sąsiedni – ułóż 3 w rzędzie")
+    elif state in ("over", "win"):
+        end_screen(state == "win", f"Punkty: {score}")

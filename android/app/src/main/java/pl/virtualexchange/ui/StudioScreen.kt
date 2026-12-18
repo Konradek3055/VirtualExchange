@@ -143,7 +143,10 @@ fun StudioScreen(store: Store) {
         if (message.isNotBlank()) Text(message, color = Tv.Gold, fontSize = 12.sp)
         when (tab) {
             0 -> OverviewTab(st, busy, ::act)
-            1 -> ProjectsTab(st, cat, busy, ::act, if (store.isAdmin) { p -> editing = p } else null)
+            1 -> ProjectsTab(st, cat, busy, ::act, if (store.isAdmin) { p -> editing = p } else null) { p ->
+                playing = Playing(p.optString("title"), st.optString("name"), GameSpec.parse(JSONObject().put("kind", p.optString("kind"))
+                    .put("genre", p.optString("genre")).put("seed", 1), p.optString("title")), p.optString("script"))
+            }
             2 -> TeamTab(st, busy, ::act)
             else -> ReleasedTab(st, cat, busy, ::act) { r ->
                 val spec = r.getJSONObject("spec")
@@ -209,10 +212,11 @@ private fun Stat(label: String, value: String, color: Color) {
 }
 
 @Composable
-private fun ProjectsTab(st: JSONObject, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onCode: ((JSONObject) -> Unit)?) {
+private fun ProjectsTab(st: JSONObject, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onCode: ((JSONObject) -> Unit)?,
+                        onTest: (JSONObject) -> Unit) {
     val staff = st.optJSONArray("staff").objs()
     val projects = st.optJSONArray("projects").objs()
-    projects.forEach { p -> ProjectCard(p, staff, cat, busy, act, onCode) }
+    projects.forEach { p -> ProjectCard(p, staff, cat, busy, act, onCode, onTest) }
     if (projects.size < st.optInt("max_projects")) NewProject(cat, busy, act)
     else Text("Limit projektów naraz – rozwiń studio, by robić więcej.", color = Tv.Muted, fontSize = 12.sp)
 }
@@ -255,7 +259,8 @@ private fun NewProject(cat: JSONObject, busy: Boolean, act: (String, JSONObject)
 }
 
 @Composable
-private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onCode: ((JSONObject) -> Unit)?) {
+private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit,
+                        onCode: ((JSONObject) -> Unit)?, onTest: (JSONObject) -> Unit) {
     var releasing by remember { mutableStateOf(false) }
     val pid = p.optLong("id")
     val kind = p.optString("kind")
@@ -281,12 +286,51 @@ private fun ProjectCard(p: JSONObject, staff: List<JSONObject>, cat: JSONObject,
         val team = p.optJSONArray("team")?.let { arr -> (0 until arr.length()).map { arr.optLong(it) } } ?: emptyList()
         Text("Zespół: " + (staff.filter { it.optLong("id") in team }.joinToString { it.optString("name") + " (" + it.optString("role_label") + ")" }
             .ifBlank { "nikt – przydziel ludzi w zakładce Zespół" }), color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+        EngineSection(p, cat, busy, act, onTest)
+        val hasGame = p.optString("script").isNotBlank()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            if (p.optDouble("progress") >= 0.6) StudioButton(if (releasing) "Anuluj" else "Wydaj…", Tv.Up, filled = !releasing) { releasing = !releasing }
+            if (p.optDouble("progress") >= 0.6) StudioButton(if (releasing) "Anuluj" else "Wydaj…", Tv.Up, filled = !releasing, enabled = hasGame) { releasing = !releasing }
             if (kind == "game" && onCode != null) StudioButton(if (p.optString("script").isBlank()) "Edytor (admin)" else "Edytor (admin) ✓", Tv.Blue, filled = false) { onCode(p) }
             StudioButton("Porzuć", Tv.Down, filled = false, enabled = !busy) { act("cancel_project", JSONObject().put("id", pid)) }
         }
         if (releasing) ReleaseForm(p, cat, busy) { body -> act("release", body.put("id", pid)); releasing = false }
+    }
+}
+
+/** Gra albo film w silniku VX: opis → AI studia składa projekt (na serwerze model językowy, offline – analizator opisu). */
+@Composable
+private fun EngineSection(p: JSONObject, cat: JSONObject, busy: Boolean, act: (String, JSONObject) -> Unit, onTest: (JSONObject) -> Unit) {
+    val game = p.optString("kind") == "game"
+    val ai = p.optJSONObject("ai") ?: JSONObject()
+    val hasGame = p.optString("script").isNotBlank()
+    val working = ai.optString("status") == "working"
+    var prompt by remember(p.optLong("id")) { mutableStateOf(ai.optString("prompt")) }
+    val info = cat.optJSONObject("ai")
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(10.dp)).background(Color(0x22FFFFFF)).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(if (game) "Gra w silniku VX" else "Film w silniku VX", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(when {
+            working -> "AI pracuje nad projektem…"
+            hasGame && ai.optString("source") == "ai" -> "Gotowe – zaprojektowało AI (${info?.optString("model") ?: "model"}). Jakość działów i błędy z projektu trafią do gry przy wydaniu."
+            hasGame && ai.has("source") -> "Gotowe – złożone z Twojego opisu. Jakość działów i błędy z projektu trafią do gry przy wydaniu."
+            hasGame -> "Gotowe – kod z edytora."
+            else -> if (game) "Opisz grę: świat, bohatera, klimat, trudność. AI złoży ją w silniku – bez gry nie da się wydać."
+                    else "Opisz film: kto występuje, gdzie, co się dzieje (imiona wielką literą). AI zrobi ujęcia i dialogi."
+        }, color = if (working) Tv.Gold else Tv.Muted, fontSize = 11.sp)
+        if (ai.optString("status") == "error") Text("Błąd AI: ${ai.optString("error")}", color = Tv.Down, fontSize = 11.sp)
+        OutlinedTextField(prompt, { prompt = it.take(600) }, modifier = Modifier.fillMaxWidth(), enabled = !working,
+            textStyle = TextStyle(color = Color.White, fontSize = 13.sp), minLines = 2, maxLines = 5,
+            placeholder = { Text(if (game) "np. Lis skacze po zimowym lesie, szybka i trudna" else "np. Kot Mruczek leci w kosmos z robotem Iskrą",
+                color = Tv.Muted, fontSize = 12.sp) })
+        if (info != null && !info.optBoolean("llm")) Text("Na tym serwerze AI działa bez modelu językowego (projekt z opisu). " +
+            "Administrator może podłączyć lokalny model (Ollama).", color = Tv.Muted, fontSize = 10.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StudioButton(if (hasGame) "Zrób od nowa z AI" else if (game) "Stwórz grę z AI" else "Stwórz film z AI", Tv.Gold,
+                enabled = !busy && !working && prompt.trim().length >= 3) {
+                act("ai_build", JSONObject().put("id", p.optLong("id")).put("prompt", prompt.trim()))
+            }
+            if (hasGame) StudioButton(if (game) "Zagraj (test)" else "Obejrzyj (test)", Tv.Blue, filled = false) { onTest(p) }
+        }
     }
 }
 

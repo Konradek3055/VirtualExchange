@@ -1,0 +1,472 @@
+{
+ "extra": {
+  "q": {
+   "design": 61.5,
+   "code": 70.0
+  },
+  "bugs": 2.5,
+  "progress": 1.0,
+  "studio": "Wzorzec"
+ },
+ "cases": [
+  {
+   "kind": "game",
+   "genre": "platformer",
+   "prompt": "Lis skacze po lesie, trudna i szybka",
+   "title": "Lis",
+   "seed": 11,
+   "design": {
+    "title": "Lis",
+    "intro": "Lis skacze po lesie, trudna i szybka",
+    "palette": {
+     "bg": "#13241a",
+     "sky": "#5aa0e6",
+     "sky2": "#d8ecd0",
+     "main": "#ff7043",
+     "accent": "#ffd54f",
+     "enemy": "#8e24aa",
+     "ground": "#6d9f58"
+    },
+    "difficulty": 4,
+    "speed": 4,
+    "seed": 11,
+    "place": "forest",
+    "levels": 3
+   },
+   "template": "platformer",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Lis\\\", \\\"intro\\\": \\\"Lis skacze po lesie, trudna i szybka\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#13241a\\\", \\\"sky\\\": \\\"#5aa0e6\\\", \\\"sky2\\\": \\\"#d8ecd0\\\", \\\"main\\\": \\\"#ff7043\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#8e24aa\\\", \\\"ground\\\": \\\"#6d9f58\\\"}, \\\"difficulty\\\": 4, \\\"speed\\\": 4, \\\"seed\\\": 11, \\\"place\\\": \\\"forest\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "shooter",
+   "prompt": "Kosmiczna strzelanka z UFO, bardzo trudna",
+   "title": "Gwiazdy",
+   "seed": 22,
+   "design": {
+    "title": "Gwiazdy",
+    "intro": "Kosmiczna strzelanka z UFO, bardzo trudna",
+    "palette": {
+     "bg": "#070b1a",
+     "sky": "#0b1230",
+     "sky2": "#36406b",
+     "main": "#4fc3f7",
+     "accent": "#ffd54f",
+     "enemy": "#ef5350",
+     "ground": "#4b4f63"
+    },
+    "difficulty": 5,
+    "speed": 3,
+    "seed": 22,
+    "place": "space",
+    "levels": 3
+   },
+   "template": "shooter",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Gwiazdy\\\", \\\"intro\\\": \\\"Kosmiczna strzelanka z UFO, bardzo trudna\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#070b1a\\\", \\\"sky\\\": \\\"#0b1230\\\", \\\"sky2\\\": \\\"#36406b\\\", \\\"main\\\": \\\"#4fc3f7\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#ef5350\\\", \\\"ground\\\": \\\"#4b4f63\\\"}, \\\"difficulty\\\": 5, \\\"speed\\\": 3, \\\"seed\\\": 22, \\\"place\\\": \\\"space\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "racing",
+   "prompt": "Wyścigi w neonowym mieście, turbo",
+   "title": "Neon",
+   "seed": 33,
+   "design": {
+    "title": "Neon",
+    "intro": "Wyścigi w neonowym mieście, turbo",
+    "palette": {
+     "bg": "#14121f",
+     "sky": "#7fa7d6",
+     "sky2": "#e9eef5",
+     "main": "#00e5ff",
+     "accent": "#ff4081",
+     "enemy": "#ffab00",
+     "ground": "#8c8f96"
+    },
+    "difficulty": 3,
+    "speed": 5,
+    "seed": 33,
+    "place": "city",
+    "levels": 3
+   },
+   "template": "racing",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Neon\\\", \\\"intro\\\": \\\"Wy\\\\u015bcigi w neonowym mie\\\\u015bcie, turbo\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#14121f\\\", \\\"sky\\\": \\\"#7fa7d6\\\", \\\"sky2\\\": \\\"#e9eef5\\\", \\\"main\\\": \\\"#00e5ff\\\", \\\"accent\\\": \\\"#ff4081\\\", \\\"enemy\\\": \\\"#ffab00\\\", \\\"ground\\\": \\\"#8c8f96\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 5, \\\"seed\\\": 33, \\\"place\\\": \\\"city\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "puzzle",
+   "prompt": "Spokojna łamigłówka z cukierkami dla dzieci",
+   "title": "Słodycze",
+   "seed": 44,
+   "design": {
+    "title": "Słodycze",
+    "intro": "Spokojna łamigłówka z cukierkami dla dzieci",
+    "palette": {
+     "bg": "#2a1d14",
+     "sky": "#c9a27e",
+     "sky2": "#f3e3cf",
+     "main": "#42a5f5",
+     "accent": "#ffd54f",
+     "enemy": "#ef5350",
+     "ground": "#a47552"
+    },
+    "difficulty": 2,
+    "speed": 2,
+    "seed": 44,
+    "place": "home",
+    "levels": 3
+   },
+   "template": "puzzle",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"S\\\\u0142odycze\\\", \\\"intro\\\": \\\"Spokojna \\\\u0142amig\\\\u0142\\\\u00f3wka z cukierkami dla dzieci\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#2a1d14\\\", \\\"sky\\\": \\\"#c9a27e\\\", \\\"sky2\\\": \\\"#f3e3cf\\\", \\\"main\\\": \\\"#42a5f5\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#ef5350\\\", \\\"ground\\\": \\\"#a47552\\\"}, \\\"difficulty\\\": 2, \\\"speed\\\": 2, \\\"seed\\\": 44, \\\"place\\\": \\\"home\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "tower",
+   "prompt": "Obrona zamku przed smokiem, długa kampania",
+   "title": "Twierdza",
+   "seed": 55,
+   "design": {
+    "title": "Twierdza",
+    "intro": "Obrona zamku przed smokiem, długa kampania",
+    "palette": {
+     "bg": "#1a1330",
+     "sky": "#6d6fb0",
+     "sky2": "#e2d6f0",
+     "main": "#ffca28",
+     "accent": "#ce93d8",
+     "enemy": "#e53935",
+     "ground": "#7d7f86"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 55,
+    "place": "castle",
+    "levels": 5
+   },
+   "template": "tower",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Twierdza\\\", \\\"intro\\\": \\\"Obrona zamku przed smokiem, d\\\\u0142uga kampania\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#1a1330\\\", \\\"sky\\\": \\\"#6d6fb0\\\", \\\"sky2\\\": \\\"#e2d6f0\\\", \\\"main\\\": \\\"#ffca28\\\", \\\"accent\\\": \\\"#ce93d8\\\", \\\"enemy\\\": \\\"#e53935\\\", \\\"ground\\\": \\\"#7d7f86\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 55, \\\"place\\\": \\\"castle\\\", \\\"levels\\\": 5, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "dungeon",
+   "prompt": "Ciemne lochy pełne duchów i zombie",
+   "title": "Lochy",
+   "seed": 66,
+   "design": {
+    "title": "Lochy",
+    "intro": "Ciemne lochy pełne duchów i zombie",
+    "palette": {
+     "bg": "#05070d",
+     "sky": "#0b1230",
+     "sky2": "#36406b",
+     "main": "#b2ff59",
+     "accent": "#ffab40",
+     "enemy": "#ff1744",
+     "ground": "#2f4a3a"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 66,
+    "place": "night",
+    "levels": 3
+   },
+   "template": "dungeon",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Lochy\\\", \\\"intro\\\": \\\"Ciemne lochy pe\\\\u0142ne duch\\\\u00f3w i zombie\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#05070d\\\", \\\"sky\\\": \\\"#0b1230\\\", \\\"sky2\\\": \\\"#36406b\\\", \\\"main\\\": \\\"#b2ff59\\\", \\\"accent\\\": \\\"#ffab40\\\", \\\"enemy\\\": \\\"#ff1744\\\", \\\"ground\\\": \\\"#2f4a3a\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 66, \\\"place\\\": \\\"night\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "rhythm",
+   "prompt": "Muzyka na plaży, krótka i łatwa",
+   "title": "Fale",
+   "seed": 77,
+   "design": {
+    "title": "Fale",
+    "intro": "Muzyka na plaży, krótka i łatwa",
+    "palette": {
+     "bg": "#062a3a",
+     "sky": "#4fb3ff",
+     "sky2": "#fff3d6",
+     "main": "#ff8a65",
+     "accent": "#ffee58",
+     "enemy": "#26a69a",
+     "ground": "#e8d39b"
+    },
+    "difficulty": 2,
+    "speed": 3,
+    "seed": 77,
+    "place": "beach",
+    "levels": 2
+   },
+   "template": "rhythm",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Fale\\\", \\\"intro\\\": \\\"Muzyka na pla\\\\u017cy, kr\\\\u00f3tka i \\\\u0142atwa\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#062a3a\\\", \\\"sky\\\": \\\"#4fb3ff\\\", \\\"sky2\\\": \\\"#fff3d6\\\", \\\"main\\\": \\\"#ff8a65\\\", \\\"accent\\\": \\\"#ffee58\\\", \\\"enemy\\\": \\\"#26a69a\\\", \\\"ground\\\": \\\"#e8d39b\\\"}, \\\"difficulty\\\": 2, \\\"speed\\\": 3, \\\"seed\\\": 77, \\\"place\\\": \\\"beach\\\", \\\"levels\\\": 2, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "anim",
+   "genre": "comedy",
+   "prompt": "Kot Mruczek leci w kosmos. Pomaga mu Robo",
+   "title": "Mruczek",
+   "seed": 88,
+   "design": {
+    "title": "Mruczek",
+    "intro": "Kot Mruczek leci w kosmos. Pomaga mu Robo",
+    "palette": {
+     "bg": "#070b1a",
+     "sky": "#0b1230",
+     "sky2": "#36406b",
+     "main": "#4fc3f7",
+     "accent": "#ffd54f",
+     "enemy": "#ef5350",
+     "ground": "#4b4f63"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 88,
+    "place": "space",
+    "levels": 3,
+    "cast": [
+     {
+      "name": "Mruczek",
+      "color": "#ff7043",
+      "kind": "animal"
+     },
+     {
+      "name": "Robo",
+      "color": "#ffd54f",
+      "kind": "animal"
+     }
+    ],
+    "shots": [
+     {
+      "place": "space",
+      "who": 0,
+      "line": "Cześć, jestem Mruczek! Dziś zaczyna się coś niezwykłego.",
+      "action": "wave",
+      "camera": "wide"
+     },
+     {
+      "place": "space",
+      "who": 1,
+      "line": "Mruczek, słyszałeś? Kot Mruczek leci w kosmos. Pomaga mu Robo!",
+      "action": "jump",
+      "camera": "close"
+     },
+     {
+      "place": "space",
+      "who": 0,
+      "line": "To brzmi jak zadanie dla nas. Ruszamy!",
+      "action": "walk",
+      "camera": "low"
+     },
+     {
+      "place": "home",
+      "who": 1,
+      "line": "Uważaj, tu jest dziwnie… i trochę strasznie.",
+      "action": "surprise",
+      "camera": "orbit"
+     },
+     {
+      "place": "home",
+      "who": 0,
+      "line": "Nie ma się czego bać, jesteśmy razem.",
+      "action": "talk",
+      "camera": "close"
+     },
+     {
+      "place": "home",
+      "who": 1,
+      "line": "Udało się! Wiedziałem, że damy radę.",
+      "action": "dance",
+      "camera": "wide"
+     },
+     {
+      "place": "space",
+      "who": 0,
+      "line": "Wracamy do domu – ale to dopiero początek.",
+      "action": "walk",
+      "camera": "wide"
+     }
+    ]
+   },
+   "template": "film",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Mruczek\\\", \\\"intro\\\": \\\"Kot Mruczek leci w kosmos. Pomaga mu Robo\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#070b1a\\\", \\\"sky\\\": \\\"#0b1230\\\", \\\"sky2\\\": \\\"#36406b\\\", \\\"main\\\": \\\"#4fc3f7\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#ef5350\\\", \\\"ground\\\": \\\"#4b4f63\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 88, \\\"place\\\": \\\"space\\\", \\\"levels\\\": 3, \\\"cast\\\": [{\\\"name\\\": \\\"Mruczek\\\", \\\"color\\\": \\\"#ff7043\\\", \\\"kind\\\": \\\"animal\\\"}, {\\\"name\\\": \\\"Robo\\\", \\\"color\\\": \\\"#ffd54f\\\", \\\"kind\\\": \\\"animal\\\"}], \\\"shots\\\": [{\\\"place\\\": \\\"space\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Cze\\\\u015b\\\\u0107, jestem Mruczek! Dzi\\\\u015b zaczyna si\\\\u0119 co\\\\u015b niezwyk\\\\u0142ego.\\\", \\\"action\\\": \\\"wave\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"space\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Mruczek, s\\\\u0142ysza\\\\u0142e\\\\u015b? Kot Mruczek leci w kosmos. Pomaga mu Robo!\\\", \\\"action\\\": \\\"jump\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"space\\\", \\\"who\\\": 0, \\\"line\\\": \\\"To brzmi jak zadanie dla nas. Ruszamy!\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"low\\\"}, {\\\"place\\\": \\\"home\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Uwa\\\\u017caj, tu jest dziwnie\\\\u2026 i troch\\\\u0119 strasznie.\\\", \\\"action\\\": \\\"surprise\\\", \\\"camera\\\": \\\"orbit\\\"}, {\\\"place\\\": \\\"home\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Nie ma si\\\\u0119 czego ba\\\\u0107, jeste\\\\u015bmy razem.\\\", \\\"action\\\": \\\"talk\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"home\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Uda\\\\u0142o si\\\\u0119! Wiedzia\\\\u0142em, \\\\u017ce damy rad\\\\u0119.\\\", \\\"action\\\": \\\"dance\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"space\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Wracamy do domu \\\\u2013 ale to dopiero pocz\\\\u0105tek.\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"wide\\\"}], \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "anim",
+   "genre": "fairy",
+   "prompt": "robot szuka przyjaciela w zimowym lesie",
+   "title": "Zima",
+   "seed": 99,
+   "design": {
+    "title": "Zima",
+    "intro": "robot szuka przyjaciela w zimowym lesie",
+    "palette": {
+     "bg": "#0d1b2a",
+     "sky": "#9cc3e6",
+     "sky2": "#f5fbff",
+     "main": "#1e88e5",
+     "accent": "#e1f5fe",
+     "enemy": "#d81b60",
+     "ground": "#f2f6fa"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 99,
+    "place": "snow",
+    "levels": 3,
+    "cast": [
+     {
+      "name": "Robo",
+      "color": "#42a5f5",
+      "kind": "robot"
+     },
+     {
+      "name": "Iskra",
+      "color": "#90a4ae",
+      "kind": "robot"
+     }
+    ],
+    "shots": [
+     {
+      "place": "snow",
+      "who": 0,
+      "line": "Cześć, jestem Robo! Dziś zaczyna się coś niezwykłego.",
+      "action": "wave",
+      "camera": "wide"
+     },
+     {
+      "place": "snow",
+      "who": 1,
+      "line": "Robo, słyszałeś? Robot szuka przyjaciela w zimowym lesie!",
+      "action": "jump",
+      "camera": "close"
+     },
+     {
+      "place": "snow",
+      "who": 0,
+      "line": "To brzmi jak zadanie dla nas. Ruszamy!",
+      "action": "walk",
+      "camera": "low"
+     },
+     {
+      "place": "night",
+      "who": 1,
+      "line": "Uważaj, tu jest dziwnie… i trochę strasznie.",
+      "action": "surprise",
+      "camera": "orbit"
+     },
+     {
+      "place": "night",
+      "who": 0,
+      "line": "Nie ma się czego bać, jesteśmy razem.",
+      "action": "talk",
+      "camera": "close"
+     },
+     {
+      "place": "night",
+      "who": 1,
+      "line": "Udało się! Wiedziałem, że damy radę.",
+      "action": "dance",
+      "camera": "wide"
+     },
+     {
+      "place": "snow",
+      "who": 0,
+      "line": "Wracamy do domu – ale to dopiero początek.",
+      "action": "walk",
+      "camera": "wide"
+     }
+    ]
+   },
+   "template": "film",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Zima\\\", \\\"intro\\\": \\\"robot szuka przyjaciela w zimowym lesie\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#0d1b2a\\\", \\\"sky\\\": \\\"#9cc3e6\\\", \\\"sky2\\\": \\\"#f5fbff\\\", \\\"main\\\": \\\"#1e88e5\\\", \\\"accent\\\": \\\"#e1f5fe\\\", \\\"enemy\\\": \\\"#d81b60\\\", \\\"ground\\\": \\\"#f2f6fa\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 99, \\\"place\\\": \\\"snow\\\", \\\"levels\\\": 3, \\\"cast\\\": [{\\\"name\\\": \\\"Robo\\\", \\\"color\\\": \\\"#42a5f5\\\", \\\"kind\\\": \\\"robot\\\"}, {\\\"name\\\": \\\"Iskra\\\", \\\"color\\\": \\\"#90a4ae\\\", \\\"kind\\\": \\\"robot\\\"}], \\\"shots\\\": [{\\\"place\\\": \\\"snow\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Cze\\\\u015b\\\\u0107, jestem Robo! Dzi\\\\u015b zaczyna si\\\\u0119 co\\\\u015b niezwyk\\\\u0142ego.\\\", \\\"action\\\": \\\"wave\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"snow\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Robo, s\\\\u0142ysza\\\\u0142e\\\\u015b? Robot szuka przyjaciela w zimowym lesie!\\\", \\\"action\\\": \\\"jump\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"snow\\\", \\\"who\\\": 0, \\\"line\\\": \\\"To brzmi jak zadanie dla nas. Ruszamy!\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"low\\\"}, {\\\"place\\\": \\\"night\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Uwa\\\\u017caj, tu jest dziwnie\\\\u2026 i troch\\\\u0119 strasznie.\\\", \\\"action\\\": \\\"surprise\\\", \\\"camera\\\": \\\"orbit\\\"}, {\\\"place\\\": \\\"night\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Nie ma si\\\\u0119 czego ba\\\\u0107, jeste\\\\u015bmy razem.\\\", \\\"action\\\": \\\"talk\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"night\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Uda\\\\u0142o si\\\\u0119! Wiedzia\\\\u0142em, \\\\u017ce damy rad\\\\u0119.\\\", \\\"action\\\": \\\"dance\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"snow\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Wracamy do domu \\\\u2013 ale to dopiero pocz\\\\u0105tek.\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"wide\\\"}], \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "anim",
+   "genre": "mystery",
+   "prompt": "x",
+   "title": "Tajemnica",
+   "seed": 7,
+   "design": {
+    "title": "Tajemnica",
+    "intro": "x",
+    "palette": {
+     "bg": "#13241a",
+     "sky": "#5aa0e6",
+     "sky2": "#d8ecd0",
+     "main": "#ff7043",
+     "accent": "#ffd54f",
+     "enemy": "#8e24aa",
+     "ground": "#6d9f58"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 7,
+    "place": "forest",
+    "levels": 3,
+    "cast": [
+     {
+      "name": "Ala",
+      "color": "#42a5f5",
+      "kind": "kid"
+     },
+     {
+      "name": "Bzyk",
+      "color": "#ffd54f",
+      "kind": "animal"
+     }
+    ],
+    "shots": [
+     {
+      "place": "forest",
+      "who": 0,
+      "line": "Cześć, jestem Ala! Dziś zaczyna się coś niezwykłego.",
+      "action": "wave",
+      "camera": "wide"
+     },
+     {
+      "place": "forest",
+      "who": 1,
+      "line": "Ala, słyszałeś? X!",
+      "action": "jump",
+      "camera": "close"
+     },
+     {
+      "place": "forest",
+      "who": 0,
+      "line": "To brzmi jak zadanie dla nas. Ruszamy!",
+      "action": "walk",
+      "camera": "low"
+     },
+     {
+      "place": "city",
+      "who": 1,
+      "line": "Uważaj, tu jest dziwnie… i trochę strasznie.",
+      "action": "surprise",
+      "camera": "orbit"
+     },
+     {
+      "place": "city",
+      "who": 0,
+      "line": "Nie ma się czego bać, jesteśmy razem.",
+      "action": "talk",
+      "camera": "close"
+     },
+     {
+      "place": "city",
+      "who": 1,
+      "line": "Udało się! Wiedziałem, że damy radę.",
+      "action": "dance",
+      "camera": "wide"
+     },
+     {
+      "place": "forest",
+      "who": 0,
+      "line": "Wracamy do domu – ale to dopiero początek.",
+      "action": "walk",
+      "camera": "wide"
+     }
+    ]
+   },
+   "template": "film",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Tajemnica\\\", \\\"intro\\\": \\\"x\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#13241a\\\", \\\"sky\\\": \\\"#5aa0e6\\\", \\\"sky2\\\": \\\"#d8ecd0\\\", \\\"main\\\": \\\"#ff7043\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#8e24aa\\\", \\\"ground\\\": \\\"#6d9f58\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 7, \\\"place\\\": \\\"forest\\\", \\\"levels\\\": 3, \\\"cast\\\": [{\\\"name\\\": \\\"Ala\\\", \\\"color\\\": \\\"#42a5f5\\\", \\\"kind\\\": \\\"kid\\\"}, {\\\"name\\\": \\\"Bzyk\\\", \\\"color\\\": \\\"#ffd54f\\\", \\\"kind\\\": \\\"animal\\\"}], \\\"shots\\\": [{\\\"place\\\": \\\"forest\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Cze\\\\u015b\\\\u0107, jestem Ala! Dzi\\\\u015b zaczyna si\\\\u0119 co\\\\u015b niezwyk\\\\u0142ego.\\\", \\\"action\\\": \\\"wave\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"forest\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Ala, s\\\\u0142ysza\\\\u0142e\\\\u015b? X!\\\", \\\"action\\\": \\\"jump\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"forest\\\", \\\"who\\\": 0, \\\"line\\\": \\\"To brzmi jak zadanie dla nas. Ruszamy!\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"low\\\"}, {\\\"place\\\": \\\"city\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Uwa\\\\u017caj, tu jest dziwnie\\\\u2026 i troch\\\\u0119 strasznie.\\\", \\\"action\\\": \\\"surprise\\\", \\\"camera\\\": \\\"orbit\\\"}, {\\\"place\\\": \\\"city\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Nie ma si\\\\u0119 czego ba\\\\u0107, jeste\\\\u015bmy razem.\\\", \\\"action\\\": \\\"talk\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"city\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Uda\\\\u0142o si\\\\u0119! Wiedzia\\\\u0142em, \\\\u017ce damy rad\\\\u0119.\\\", \\\"action\\\": \\\"dance\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"forest\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Wracamy do domu \\\\u2013 ale to dopiero pocz\\\\u0105tek.\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"wide\\\"}], \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  }
+ ]
+}

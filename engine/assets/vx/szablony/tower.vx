@@ -1,0 +1,215 @@
+# Tower defense 2D: wrogowie idą ścieżką; dotknij wolnego pola, by postawić wieżę (dotknij wieży – ulepsz).
+WAVES = max(3, min(15, C.get("waves", 8)))
+GW = 8
+GH = 12
+path = []
+towers = {}
+foes = []
+bolts = []
+gold = 0
+lives = 0
+wave = 0
+to_spawn = 0
+spawn_t = 0
+pause_t = 0
+cursor = [3, 6]
+key_was = {}
+
+def cell():
+    return min(width() / GW, (height() - 140) / GH)
+
+def origin():
+    s = cell()
+    return (width() - GW * s) / 2, 90
+
+def make_path():
+    pts = []
+    c = randint(1, GW - 2)
+    r = 0
+    pts.append((c, r))
+    while r < GH - 1:
+        step = randint(0, 2)
+        if step == 0 or r % 2 == 1:
+            r += 1
+        else:
+            nc = max(0, min(GW - 1, c + (1 if rnd() < 0.5 else -1) * randint(1, 3)))
+            while c != nc:
+                c += 1 if nc > c else -1
+                pts.append((c, r))
+            r += 1
+        pts.append((c, r))
+    return pts
+
+def reset():
+    global path, towers, foes, bolts, gold, lives, wave, to_spawn, pause_t
+    path = make_path()
+    towers = {}
+    foes = []
+    bolts = []
+    gold = 120 + (5 - DIFF) * 20
+    lives = 20 - DIFF * 2
+    wave = 0
+    to_spawn = 0
+    pause_t = 3
+
+def start():
+    use_pad(True, buttons=1)
+    reset()
+    start_music()
+
+def cell_center(c, r):
+    ox, oy = origin()
+    s = cell()
+    return ox + (c + 0.5) * s, oy + (r + 0.5) * s
+
+def place(c, r):
+    global gold
+    if (c, r) in path:
+        sfx("nope")
+        return
+    t = towers.get((c, r))
+    if t is None:
+        if gold >= 50:
+            gold -= 50
+            towers[(c, r)] = {"lvl": 1, "cool": 0}
+            sfx("coin")
+        else:
+            sfx("nope")
+    elif t["lvl"] < 3 and gold >= 60 * t["lvl"]:
+        gold -= 60 * t["lvl"]
+        t["lvl"] += 1
+        sfx("power")
+    else:
+        sfx("nope")
+
+def edge(name, now):
+    was = key_was.get(name, False)
+    key_was[name] = now
+    return now and not was
+
+def update(dt):
+    global state, state_t, wave, to_spawn, spawn_t, pause_t, lives, gold, best
+    state_t += dt
+    if state == "title":
+        if pressed_once():
+            state = "play"
+            state_t = 0
+        return
+    if state != "play":
+        if state_t > 1 and pressed_once():
+            reset()
+            state = "play"
+            state_t = 0
+        return
+    ox, oy = origin()
+    s = cell()
+    for t in taps():
+        c = int((t[0] - ox) // s)
+        r = int((t[1] - oy) // s)
+        if 0 <= c < GW and 0 <= r < GH:
+            place(c, r)
+    p = pad()
+    for name, dr, dc in (("left", 0, -1), ("right", 0, 1), ("up", -1, 0), ("down", 1, 0)):
+        if edge(name, key(name) or p[name]):
+            cursor[0] = max(0, min(GH - 1, cursor[0] + dr))
+            cursor[1] = max(0, min(GW - 1, cursor[1] + dc))
+    if edge("a", p["a"] or key("space")):
+        place(cursor[1], cursor[0])
+    if to_spawn == 0 and not foes:
+        pause_t -= dt
+        if pause_t <= 0:
+            if wave >= WAVES:
+                state = "win"
+                state_t = 0
+                best = max(best, lives)
+                sfx("win")
+                return
+            wave += 1
+            to_spawn = 6 + wave * 2
+            pause_t = 4
+            sfx("level")
+    spawn_t -= dt
+    if to_spawn > 0 and spawn_t <= 0:
+        to_spawn -= 1
+        boss = to_spawn == 0 and wave % 5 == 0
+        hp = (3 + wave * 2.2) * (1 + DIFF * 0.15) * (6 if boss else 1)
+        foes.append({"d": 0.0, "hp": hp, "max": hp, "boss": boss, "sp": (1.1 + SPEED * 0.15) * (0.6 if boss else 1)})
+        spawn_t = max(0.35, 0.9 - wave * 0.03)
+    for f in foes:
+        f["d"] += f["sp"] * dt
+        if glitch():
+            f["d"] += 0.5
+        if f["d"] >= len(path) - 1:
+            f["hp"] = 0
+            f["escaped"] = True
+            lives -= 3 if f["boss"] else 1
+            sfx("hit")
+    for (c, r), t in towers.items():
+        t["cool"] -= dt
+        if t["cool"] > 0:
+            continue
+        tx, ty = cell_center(c, r)
+        rng = s * (1.8 + t["lvl"] * 0.5)
+        target = None
+        for f in foes:
+            fx, fy = foe_pos(f)
+            if (fx - tx) ** 2 + (fy - ty) ** 2 < rng * rng and f["hp"] > 0:
+                if target is None or f["d"] > target["d"]:
+                    target = f
+        if target is not None:
+            target["hp"] -= 1 + t["lvl"]
+            fx, fy = foe_pos(target)
+            bolts.append([tx, ty, fx, fy, 0.12])
+            t["cool"] = 0.7 - t["lvl"] * 0.12
+            sfx("pew")
+    for f in foes:
+        if f["hp"] <= 0 and not f.get("escaped"):
+            gold += 25 if f["boss"] else 6 + wave
+            sfx("boom")
+    foes[:] = [f for f in foes if f["hp"] > 0]
+    for b in bolts:
+        b[4] -= dt
+    bolts[:] = [b for b in bolts if b[4] > 0]
+    if lives <= 0:
+        state = "over"
+        state_t = 0
+        sfx("lose")
+
+def foe_pos(f):
+    i = int(f["d"])
+    k = f["d"] - i
+    a = path[min(i, len(path) - 1)]
+    b = path[min(i + 1, len(path) - 1)]
+    x0, y0 = cell_center(a[0], a[1])
+    x1, y1 = cell_center(b[0], b[1])
+    return lerp(x0, x1, k), lerp(y0, y1, k)
+
+def draw():
+    background(BG)
+    ox, oy = origin()
+    s = cell()
+    for r in range(GH):
+        for c in range(GW):
+            rect(ox + c * s, oy + r * s, s - 1, s - 1, GROUND)
+            if (r + c) % 2 == 1 and ART >= 0.4:
+                rect(ox + c * s, oy + r * s, s - 1, s - 1, (0, 0, 0, 0.12))
+    for c, r in path:
+        rect(ox + c * s, oy + r * s, s - 1, s - 1, PAL.get("road", "#c2a878"))
+    for (c, r), t in towers.items():
+        x, y = cell_center(c, r)
+        circle(x, y, s * 0.36, MAIN)
+        circle(x, y, s * 0.18 + t["lvl"] * 2, ACCENT)
+        text(str(t["lvl"]), x, y - 8, 14, BG, "center")
+    for b in bolts:
+        line(b[0], b[1], b[2], b[3], ACCENT, 3)
+    for f in foes:
+        x, y = foe_pos(f)
+        rad = s * (0.38 if f["boss"] else 0.24)
+        circle(x, y, rad, ENEMY)
+        rect(x - rad, y - rad - 8, rad * 2 * max(0, f["hp"]) / f["max"], 4, ACCENT)
+    rect(ox + cursor[1] * s, oy + cursor[0] * s + s - 3, s, 3, (1, 1, 1, 0.5))
+    hud(f"Fala {wave}/{WAVES}   Złoto {gold}   Życia {max(0, lives)}   Wieża 50, ulepszenie 60+")
+    if state == "title":
+        title_screen("Dotknij pola: wieża (50) · dotknij wieży: ulepsz")
+    elif state in ("over", "win"):
+        end_screen(state == "win", f"Fale: {wave}/{WAVES}")
