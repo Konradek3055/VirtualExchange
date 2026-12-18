@@ -1,0 +1,157 @@
+# Gra rytmiczna: nuty spadają w 4 torach – dotknij toru (albo strzałki), gdy nuta jest na linii.
+LANES = 4
+SONGS = max(1, min(4, C.get("levels", 2)))
+BPM = 90 + SPEED * 12
+notes = []
+song_t = 0
+song = 1
+score = 0
+streak = 0
+best_streak = 0
+hits = 0
+misses = 0
+flash = [0, 0, 0, 0]
+judge = ""
+judge_t = 0
+SCALE = [0, 2, 4, 7, 9, 12, 14, 16]
+LEN = 40 + DIFF * 8
+key_was = {}
+
+def make_song():
+    global notes
+    notes = []
+    beat = 60 / BPM
+    t = 2.0
+    density = 0.45 + DIFF * 0.1
+    for i in range(int(LEN)):
+        if rnd() < density:
+            lane = randint(0, LANES - 1)
+            notes.append({"t": t, "lane": lane, "pitch": SCALE[(lane * 2 + randint(0, 1)) % len(SCALE)], "hit": False, "gone": False})
+            if rnd() < 0.12 * DIFF:
+                other = (lane + randint(1, 3)) % LANES
+                notes.append({"t": t, "lane": other, "pitch": SCALE[other * 2 % len(SCALE)], "hit": False, "gone": False})
+        t += beat / (2 if rnd() < 0.2 * DIFF else 1)
+
+def reset_song():
+    global song_t, score, streak, hits, misses
+    make_song()
+    song_t = -1
+    streak = 0
+    hits = 0
+    misses = 0
+
+def start():
+    use_pad(False)
+    reset_song()
+
+def lane_x(l):
+    return width() * (0.15 + 0.7 * (l + 0.5) / LANES)
+
+def hit_y():
+    return height() * 0.8
+
+def press(lane):
+    global score, streak, best_streak, hits, judge, judge_t
+    flash[lane] = 0.15
+    bestn = None
+    for n in notes:
+        if n["lane"] == lane and not n["hit"] and not n["gone"]:
+            d = abs(n["t"] - song_t)
+            if d < 0.18 and (bestn is None or d < abs(bestn["t"] - song_t)):
+                bestn = n
+    if bestn is None:
+        streak = 0
+        tone(150, 0.05)
+        return
+    bestn["hit"] = True
+    d = abs(bestn["t"] - song_t)
+    pts = 300 if d < 0.05 else 100 if d < 0.11 else 50
+    judge = tr("Idealnie!") if pts == 300 else tr("Dobrze") if pts == 100 else "OK"
+    judge_t = 0.5
+    streak += 1
+    best_streak = max(best_streak, streak)
+    hits += 1
+    score += pts * (1 + streak // 10)
+    tone(262 * 2 ** (bestn["pitch"] / 12), 0.18)
+
+def edge(name, now):
+    was = key_was.get(name, False)
+    key_was[name] = now
+    return now and not was
+
+def update(dt):
+    global state, state_t, song_t, misses, streak, song, judge_t, best
+    state_t += dt
+    judge_t -= dt
+    for i in range(LANES):
+        flash[i] = max(0, flash[i] - dt)
+    if state == "title":
+        if pressed_once():
+            state = "play"
+            state_t = 0
+        return
+    if state != "play":
+        if state_t > 1 and pressed_once():
+            song = 1
+            reset_song()
+            state = "play"
+            state_t = 0
+        return
+    song_t += dt * (1.0 if not glitch(8) else 1.3)
+    for t in taps():
+        lane = int((t[0] - width() * 0.15) / (width() * 0.7) * LANES)
+        if 0 <= lane < LANES:
+            press(lane)
+    for i, k in enumerate(("left", "down", "up", "right")):
+        if edge(k, key(k)):
+            press(i)
+    for n in notes:
+        if not n["hit"] and not n["gone"] and song_t - n["t"] > 0.2:
+            n["gone"] = True
+            misses += 1
+            streak = 0
+    if song_t > notes[-1]["t"] + 1.5:
+        acc = hits / max(1, hits + misses)
+        if acc < 0.5:
+            state = "over"
+            state_t = 0
+            sfx("lose")
+        elif song >= SONGS:
+            state = "win"
+            state_t = 0
+            best = max(best, score)
+            sfx("win")
+        else:
+            song += 1
+            sfx("level")
+            reset_song()
+
+def draw():
+    background(BG)
+    speed = 260 + SPEED * 40
+    for l in range(LANES):
+        x = lane_x(l)
+        w = width() * 0.7 / LANES
+        rect(x - w / 2 + 2, 70, w - 4, height() - 70, (1, 1, 1, 0.05 + flash[l] * 2))
+    rect(width() * 0.15, hit_y() - 2, width() * 0.7, 4, ACCENT)
+    cols = [MAIN, ACCENT, ENEMY, PAL.get("c4", "#66bb6a")]
+    for n in notes:
+        if n["hit"] or n["gone"]:
+            continue
+        y = hit_y() - (n["t"] - song_t) * speed
+        if -30 < y < height() + 30:
+            x = lane_x(n["lane"])
+            circle(x, y, 20, cols[n["lane"]])
+            if ART > 0.5:
+                circle(x, y, 9, (1, 1, 1, 0.6))
+    for l in range(LANES):
+        circle(lane_x(l), hit_y(), 24, (1, 1, 1, 0.15 + flash[l] * 4))
+    if judge_t > 0:
+        big_text(judge, hit_y() - 120, 28, ACCENT)
+    if streak >= 5:
+        text(tr("Seria {}", streak), width() / 2, hit_y() + 40, 20, "white", "center")
+    hud(tr("Utwór {}/{}   Punkty {}   Trafienia {}   Pudła {}", song, SONGS, score, hits, misses))
+    if state == "title":
+        title_screen(tr("Dotknij toru, gdy nuta dotrze do linii"))
+    elif state in ("over", "win"):
+        end_screen(state == "win", tr("Punkty {} · najdłuższa seria {}", score, best_streak))

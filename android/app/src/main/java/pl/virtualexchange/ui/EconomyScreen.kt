@@ -85,6 +85,7 @@ fun TvEconomyTab(store: Store, scope: CoroutineScope) {
     }
     LaunchedEffect(Unit) {
         while (true) {
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
             delay(10_000)
             reload++
         }

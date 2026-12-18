@@ -45,8 +45,10 @@ class Store {
     var unread by mutableStateOf(0)
     var announcement by mutableStateOf("")
     var latestVersion by mutableStateOf("")
-    val isAdmin get() = (role == "owner" || role == "admin") && !Api.offline
-    val isOwner get() = role == "owner" && !Api.offline
+    /** Nowsza wersja aplikacji z GitHuba (vxgra) albo null. */
+    var update by mutableStateOf<pl.virtualexchange.data.AppRelease?>(null)
+    val isAdmin get() = (role == "owner" || role == "admin" || Api.adminKey != null) && !Api.offline
+    val isOwner get() = (role == "owner" || Api.adminRole == "owner") && !Api.offline
     var candles by mutableStateOf(listOf<Candle>())
     private var selectedState by mutableStateOf("BTC")
     /** Wybrany instrument. Zmiana od razu czyści arkusz, transakcje i świece poprzedniego, zanim przyjdą nowe. */
@@ -100,8 +102,16 @@ class Store {
 
     /** Jedyna pętla odświeżania w tle (uruchamiana raz w MainActivity). */
     suspend fun runRefreshLoop() {
+        var wasAway = false
         while (true) {
-            val plan = planner.plan()
+            if (!Api.inForeground) {
+                // W tle nic nie odpytujemy; po powrocie jedno pełne odświeżenie zamiast nadrabiania kolejki.
+                wasAway = true
+                delay(500)
+                continue
+            }
+            val plan = if (wasAway) planner.planAll() else planner.plan()
+            wasAway = false
             if (plan.parts.isNotEmpty()) execute(plan)
             delay(250)
         }

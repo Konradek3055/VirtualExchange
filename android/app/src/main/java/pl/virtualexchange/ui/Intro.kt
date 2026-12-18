@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -572,24 +573,78 @@ fun QuickSplash(holdForPreview: Boolean = false, onDone: () -> Unit) {
         val jingle = if (preview) null else IntroSound.play(ctx, R.raw.splash_jingle, volume = 0.45f, fadeInMs = 0)
         onDispose { jingle?.stop(400) }
     }
-    val t = if (holdForPreview) 0.9f else rememberSeconds()
-    LaunchedEffect(t >= 1.45f) { if (t >= 1.45f) onDone() }
-    val out = 1f - phase(t, 1.05f, 1.45f)
-    Box(Modifier.fillMaxSize().alpha(out).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
+    // Czas czytany tylko w warstwach rysowania (graphicsLayer/Canvas) – animacja nie przebudowuje ekranu co klatkę.
+    val clock = if (holdForPreview) remember { mutableFloatStateOf(0.9f) } else rememberSecondsState()
+    var skipped by remember { mutableStateOf(false) }
+    // derivedStateOf: ekran przebudowuje się raz, gdy animacja się kończy, a nie w każdej klatce.
+    val finished by remember { androidx.compose.runtime.derivedStateOf { clock.floatValue >= SPLASH_END } }
+    LaunchedEffect(finished || skipped) { if (finished || skipped) onDone() }
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer { alpha = 1f - phase(clock.floatValue, SPLASH_OUT, SPLASH_END) }
+            // Dotknięcie pomija animację.
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { skipped = true },
+    ) {
         Canvas(Modifier.fillMaxSize()) {
+            val t = clock.floatValue
             backdrop(t, phase(t, 0f, 0.5f))
-            candleChart(phase(t, 0f, 1.0f), 0.28f, size.height * 0.58f, size.height * 0.82f)
+            candleChart(easeOut(phase(t, 0f, 1.0f)), 0.28f, size.height * 0.58f, size.height * 0.82f)
         }
-        Column(Modifier.align(Alignment.Center).offset(y = (-30).dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            val a = phase(t, 0f, 0.35f)
-            // Lekkie „uderzenie” logo w takt dźwięku startu (bęben po 0,5 s).
-            val hit = if (t > 0.5f) 0.06f * kotlin.math.exp(-((t - 0.5f) / 0.09f).let { it * it }) else 0f
-            VeLogoMark(72.dp, phase(t, 0.1f, 0.65f), Modifier.scale(0.85f + 0.15f * easeOut(a) + hit).alpha(a))
+        Column(
+            Modifier.align(Alignment.Center).offset(y = (-30).dp).graphicsLayer {
+                // Wyjście: treść lekko się przybliża i znika razem z tłem.
+                val out = easeOut(phase(clock.floatValue, SPLASH_OUT, SPLASH_END))
+                scaleX = 1f + 0.06f * out; scaleY = scaleX
+            },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.graphicsLayer {
+                val t = clock.floatValue
+                val a = phase(t, 0f, 0.35f)
+                // Wejście z lekkim odbiciem i „uderzenie” logo w takt dźwięku startu (bęben po 0,5 s).
+                val hit = if (t > 0.5f) 0.06f * kotlin.math.exp(-((t - 0.5f) / 0.09f).let { it * it }) else 0f
+                val s = 0.8f + 0.2f * backOut(a) + hit
+                scaleX = s; scaleY = s; alpha = a
+            }) { SplashLogo(clock) }
             Spacer(Modifier.height(14.dp))
-            Wordmark(t, 0.25f, 24)
+            Text(
+                androidx.compose.ui.text.buildAnnotatedString {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.White)); append("Virtual"); pop()
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = Tv.Gold)); append("Exchange"); pop()
+                },
+                fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.graphicsLayer {
+                    val a = easeOut(phase(clock.floatValue, 0.2f, 0.6f))
+                    alpha = a; translationY = (10 * (1 - a)).dp.toPx()
+                },
+            )
             Box(Modifier.padding(top = 14.dp).size(120.dp, 3.dp).clip(RoundedCornerShape(2.dp)).background(Tv.Chip)) {
-                Box(Modifier.size((120 * phase(t, 0.1f, 1.0f)).dp, 3.dp).background(Tv.Gold))
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    // Pasek od lewej krawędzi do końca tuż przed wyjściem.
+                    scaleX = easeOut(phase(clock.floatValue, 0.1f, SPLASH_OUT))
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                }.background(Tv.Gold))
             }
         }
     }
+}
+
+/** Logo z rysowaną literą V – osobna funkcja, żeby co klatkę przerysowywało się tylko ono. */
+@Composable
+private fun SplashLogo(clock: androidx.compose.runtime.FloatState) {
+    VeLogoMark(72.dp, phase(clock.floatValue, 0.1f, 0.65f))
+}
+
+private const val SPLASH_OUT = 1.15f
+private const val SPLASH_END = 1.5f
+
+/** Sekundy od pokazania ekranu jako stan – do czytania w warstwach rysowania. */
+@Composable
+private fun rememberSecondsState(): androidx.compose.runtime.MutableFloatState {
+    val t = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { now -> t.floatValue = (now - start) / 1_000_000_000f }
+    }
+    return t
 }

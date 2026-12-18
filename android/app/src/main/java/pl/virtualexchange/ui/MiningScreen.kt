@@ -2,6 +2,7 @@
 
 package pl.virtualexchange.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -141,13 +142,15 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        while (true) { reload(); delay(if (Api.offline) 2500 else 4000) }
+        while (true) {
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
+            reload(); delay(if (Api.offline) 2500 else 4000) }
     }
 
     if (!Api.offline && view == null && error.isNotEmpty()) {
         Column(Modifier.fillMaxSize().background(Tv.Bg).padding(16.dp)) {
             Text("Kopalnia", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            EmptyState("Serwer nie obsługuje jeszcze kopalni", "Zaktualizuj serwer (start_server) – nowa wersja ma wspólne sieci monet dla wszystkich graczy.")
+            EmptyState("Serwer nie obsługuje jeszcze kopalni", "Zaktualizuj serwer – nowa wersja ma wspólne sieci monet dla wszystkich graczy.")
         }
         return
     }
@@ -177,7 +180,7 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
             item { MiningHeader(v, loc, busy, onResetBreaker = { act("reset_breaker", ok = "Bezpiecznik włączony.") }) }
             item {
                 Column {
-                    TvTabs(listOf("Farma", "Sklep", "Serwerownia AI", "Sieci", "Miejsca", "Dziennik"), tab, { tab = it },
+                    TvTabs(listOf("Farma", "Sklep", "Obliczenia", "Serwerownia AI", "Sieci", "Miejsca", "Dziennik"), tab, { tab = it },
                         Modifier.padding(horizontal = 16.dp), big = true)
                     HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
                     if (message.isNotBlank()) {
@@ -193,10 +196,11 @@ fun MiningScreen(store: Store, onTrade: (String) -> Unit) {
                     act("buy", JSONObject().put("model", model).put("import", imported),
                         if (imported) "Zamówiono import – sprzęt przyjedzie za kilka godzin gry." else "Kupiono sprzęt.")
                 }
-                2 -> item { AiLabPanel(store, onFarm = { tab = 0 }) }
-                3 -> networkItems(this, coins, busy, onMode = { coin, mode -> act("pool", JSONObject().put("coin", coin).put("mode", mode)) },
+                2 -> computeItems(this, v, busy, onShop = { tab = 1 }) { op, body, ok -> act(op, body, ok) }
+                3 -> item { AiLabPanel(store, onFarm = { tab = 0 }) }
+                4 -> networkItems(this, coins, busy, onMode = { coin, mode -> act("pool", JSONObject().put("coin", coin).put("mode", mode)) },
                     onTrade = onTrade)
-                4 -> locationItems(this, v, busy,
+                5 -> locationItems(this, v, busy,
                     onLocation = { id -> act("location", JSONObject().put("location", id)) },
                     onCooling = { act("cooling", ok = "Chłodzenie rozbudowane.") })
                 else -> logItems(this, v)
@@ -324,8 +328,11 @@ private fun farmItems(
         }
     }
     items(units, key = { "u" + it.optInt("id") }) { u ->
-        if (u.optString("kind") == "rig") RigCard(u, devices, temp, running, onDevice, onShop)
-        else AsicCard(u, temp, running, onDevice)
+        when (u.optString("kind")) {
+            "rig" -> RigCard(u, devices, temp, running, onDevice, onShop)
+            "cpu" -> CpuCard(u, temp, running, onDevice)
+            else -> AsicCard(u, temp, running, onDevice)
+        }
     }
     // Magazyn: karty poza ramą, ramy/ASIC-i bez gniazda i sprzęt w drodze z importu.
     val spare = devices.filter {
@@ -375,20 +382,38 @@ private fun farmItems(
     }
 }
 
-/** Wentylator: obraca się, gdy sprzęt pracuje (szybciej, gdy jest gorąco). */
+/**
+ * Obrót wentylatora na sekundę zależnie od temperatury: spokojnie do 50°C, najszybciej od 85°C. Wcześniej stałe
+ * 0,4–0,8 s na obrót przy pięciu łopatkach migotało i wyglądało, jakby karty wyły nawet na zimno.
+ */
+private fun fanTurnsPerSecond(temp: Double, asic: Boolean = false): Float {
+    val heat = ((temp - 50.0) / 35.0).coerceIn(0.0, 1.0).toFloat()
+    val (slow, fast) = if (asic) 0.55f to 1.1f else 0.35f to 0.85f
+    return slow + (fast - slow) * heat
+}
+
+/** Wentylator: obraca się, gdy sprzęt pracuje, płynnie szybciej przy wyższej temperaturze. */
 @Composable
-private fun Fan(size: Dp, spinning: Boolean, color: Color, speedMs: Int = 900) {
-    val angle = if (spinning) {
-        val a by rememberInfiniteTransition(label = "fan").animateFloat(0f, 360f,
-            infiniteRepeatable(tween(speedMs, easing = LinearEasing), RepeatMode.Restart), label = "fanAngle")
-        a
-    } else 0f
+private fun Fan(size: Dp, spinning: Boolean, color: Color, turnsPerSecond: Float = 0.4f) {
+    // Kąt liczony z zegara klatek i czytany tylko przy rysowaniu – bez przebudowy ekranu, a zmiana temperatury
+    // zmienia tempo bez skoku (prędkość przechodzi płynnie, kąt się nie resetuje).
+    val angle = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val speed by androidx.compose.animation.core.animateFloatAsState(if (spinning) turnsPerSecond else 0f,
+        tween(1500), label = "fanSpeed")
+    val currentSpeed = androidx.compose.runtime.rememberUpdatedState(speed)
+    LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) androidx.compose.runtime.withFrameNanos { now ->
+            if (last != 0L) angle.floatValue = (angle.floatValue + currentSpeed.value * 360f * (now - last) / 1e9f) % 360f
+            last = now
+        }
+    }
     Canvas(Modifier.size(size)) {
         val r = this.size.minDimension / 2f
         val c = Offset(this.size.width / 2f, this.size.height / 2f)
         drawCircle(Color(0xFF0E1216), r, c)
         drawCircle(color.copy(alpha = 0.5f), r, c, style = Stroke(1.5.dp.toPx()))
-        rotate(angle, c) {
+        rotate(angle.floatValue, c) {
             for (i in 0 until 5) {
                 rotate(i * 72f, c) {
                     drawOval(color.copy(alpha = 0.85f), topLeft = Offset(c.x - r * 0.16f, c.y - r * 0.88f), size = Size(r * 0.32f, r * 0.78f))
@@ -449,8 +474,8 @@ private fun GpuTile(card: JSONObject, temp: Double, running: Boolean, modifier: 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            Fan(26.dp, spin, color, if (temp > 75) 450 else 800)
-            Fan(26.dp, spin, color, if (temp > 75) 470 else 830)
+            Fan(26.dp, spin, color, fanTurnsPerSecond(temp))
+            Fan(26.dp, spin, color, fanTurnsPerSecond(temp) * 0.96f)
         }
         Text(card.optString("name").removePrefix("Nerovia "), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, modifier = Modifier.padding(top = 4.dp))
@@ -495,8 +520,8 @@ private fun AsicCard(a: JSONObject, temp: Double, running: Boolean, onDevice: (I
     ) {
         // Obudowa ASIC: dwa wentylatory na przodzie i z tyłu.
         Row(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF12161C)).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Fan(36.dp, ok, color, if (temp > 75) 380 else 650)
-            Fan(36.dp, ok, color, if (temp > 75) 400 else 680)
+            Fan(36.dp, ok, color, fanTurnsPerSecond(temp, asic = true))
+            Fan(36.dp, ok, color, fanTurnsPerSecond(temp, asic = true) * 0.95f)
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(a.optString("name"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -527,6 +552,82 @@ private fun ProfitBars(hist: List<JSONObject>, modifier: Modifier) {
 
 /* ---------------------------------------------------------------- sklep */
 
+/** Serwer CPU na farmie: rola (obliczenia / hosting), rdzenie, pobór. */
+@Composable
+private fun CpuCard(c: JSONObject, temp: Double, running: Boolean, onDevice: (Int) -> Unit) {
+    val broken = c.optBoolean("broken")
+    val ok = running && !broken
+    val color = if (broken) Tv.Down else if (ok) tempColor(temp) else Tv.Muted
+    val hosting = c.optString("role") == "hosting"
+    Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Tv.Card)
+            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).clickable { onDevice(c.optInt("id")) }.padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Front serwera: rząd diod i jeden wentylator.
+        Row(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF12161C)).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                repeat(3) { i -> Box(Modifier.size(5.dp).clip(CircleShape).background(if (ok && (i == 0 || hosting)) Tv.Up else Tv.Line)) }
+            }
+            Spacer(Modifier.width(6.dp))
+            Fan(30.dp, ok, color, fanTurnsPerSecond(temp))
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(c.optString("name"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("${if (hosting) "Hosting" else "Obliczenia"} · ${modeLabel(c.optString("mode"))} · stan ${c.optDouble("condition").toInt()}%",
+                color = Tv.Muted, fontSize = 11.sp)
+            Text(if (broken) "Uszkodzony" else if (running) "Pracuje" else "Zatrzymany", color = if (ok) Tv.Muted else Tv.Down, fontSize = 11.sp)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("${c.optInt("cores")} rdz.", color = if (ok) Tv.Up else Tv.Muted, fontSize = 14.sp, fontFamily = Mono)
+            Text("${c.optDouble("unit_watts").toInt()} W", color = Tv.Muted, fontSize = 11.sp)
+        }
+    }
+}
+
+/** Łańcuch dostaw sprzętu: kto produkuje, kto ma awarię, ile towaru czeka w hurtowni. */
+@Composable
+private fun SupplyChainCard(info: JSONObject?) {
+    val chain = info?.optJSONArray("chain").objs()
+    if (chain.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    val broken = chain.filter { it.optString("status") != "działa" }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Tv.Card)
+        .clickable { open = !open }.padding(12.dp).animateContentSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Łańcuch dostaw", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (broken.isEmpty()) "wszystko działa" else "problemy: ${broken.size}", color = if (broken.isEmpty()) Tv.Up else Tv.Down, fontSize = 12.sp)
+            Text(if (open) "  ▲" else "  ▼", color = Tv.Muted, fontSize = 12.sp)
+        }
+        Text("Lithova → Formosa → Nerovia (karty) · Coretex (procesory) · Memora (RAM); Sileca – chipy ASIC.",
+            color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        if (open) {
+            chain.forEach { c ->
+                val ok = c.optString("status") == "działa"
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (ok) Tv.Up else Tv.Down))
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(c.optString("name"), color = Tv.Light, fontSize = 13.sp)
+                        Text(c.optString("description"), color = Tv.Muted, fontSize = 10.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(if (ok) "${n1(c.optDouble("per_hour"))}/h" else if (c.optInt("outage_hours") > 0) "awaria ${c.optInt("outage_hours")} h" else c.optString("status"),
+                            color = if (ok) Tv.Light else Tv.Down, fontSize = 12.sp, fontFamily = Mono)
+                        if (!c.isNull("pool") && c.has("pool")) Text("zapas ${n0(c.optDouble("pool"))}", color = Tv.Muted, fontSize = 10.sp)
+                    }
+                }
+            }
+            info?.optDouble("litho_hours", -1.0)?.takeIf { it >= 0 }?.let {
+                Text("Formosie wystarczy maszyn Lithovy na ok. ${n0(it)} h gry bez nowych dostaw.", color = Tv.Muted, fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 8.dp))
+            }
+            info?.optJSONArray("chain_news").objs().forEach { n ->
+                Text("${n.optString("t")} · ${n.optString("text")}", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}
+
 private fun shopItems(
     scope: androidx.compose.foundation.lazy.LazyListScope, v: JSONObject, coins: List<JSONObject>, loc: JSONObject,
     busy: Boolean, segment: String, onSegment: (String) -> Unit, onBuy: (String, Boolean) -> Unit,
@@ -536,7 +637,7 @@ private fun shopItems(
     // Najlepszy dzienny przychód na jednostkę mocy dla algorytmu (po bieżącej cenie i trudności sieci).
     val bestPerAlgo = coins.groupBy { it.optString("algo") }.mapValues { (_, list) -> list.maxOf { it.optDouble("usd_per_unit_day") } }
     val bestCoin = coins.groupBy { it.optString("algo") }.mapValues { (_, list) -> list.maxBy { it.optDouble("usd_per_unit_day") }.optString("symbol") }
-    val nextDelivery = v.optJSONObject("shop_info")?.optDouble("next_delivery_hours")
+    val nextDelivery = v.optJSONObject("shop_info")?.takeIf { it.has("next_delivery_hours") }?.optDouble("next_delivery_hours")
     val hasPro = shop.any { it.optString("segment") == "pro" }
     item {
         var more by remember { mutableStateOf(false) }
@@ -553,6 +654,7 @@ private fun shopItems(
                 color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         }
     }
+    item { SupplyChainCard(v.optJSONObject("shop_info")) }
     if (hasPro) item {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(6.dp)).background(Tv.Chip).padding(2.dp)) {
             listOf("all" to "Wszystko", "consumer" to "Konsumenckie", "pro" to "Profesjonalne").forEach { (id, label) ->
@@ -565,8 +667,8 @@ private fun shopItems(
             else -> "Karty do kopania i małych modeli są konsumenckie; duże modele AI wymagają pamięci kart profesjonalnych."
         }, color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
     }
-    listOf("gpu" to "Karty graficzne", "asic" to "Koparki ASIC", "rig" to "Ramy i zasilacze").forEach { (kind, title) ->
-        val list = shop.filter { it.optString("kind") == kind && (segment == "all" || kind == "asic" || it.optString("segment", "consumer") == segment) }
+    listOf("gpu" to "Karty graficzne", "asic" to "Koparki ASIC", "cpu" to "Serwery CPU (obliczenia i hosting)", "rig" to "Ramy i zasilacze").forEach { (kind, title) ->
+        val list = shop.filter { it.optString("kind") == kind && (segment == "all" || kind == "asic" || kind == "cpu" || it.optString("segment", "consumer") == segment) }
         if (list.isEmpty()) return@forEach
         item { TvSection(title, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
         items(list, key = { "shop-" + it.optString("id") }) { item ->
@@ -598,7 +700,15 @@ private fun shopItems(
                             Text("katalog ${fmtUsd(list)}", color = Tv.Muted, fontSize = 10.sp)
                     }
                 }
-                if (kind == "rig") {
+                if (item.optBoolean("short")) Text("Producent nie dowiózł towaru w ostatniej dostawie", color = Tv.Gold, fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 4.dp))
+                if (kind == "cpu") {
+                    Text("${item.optInt("cores")} rdzeni · ${item.optDouble("watts").toInt()} W", color = Tv.Light, fontSize = 12.sp,
+                        fontFamily = Mono, modifier = Modifier.padding(top = 6.dp))
+                    Text(item.optString("note"), color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                    Text("Zlecenia płacą ok. 0,05–0,09 USD za rdzeniogodzinę; hosting to stały abonament za każde 4 rdzenie.",
+                        color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                } else if (kind == "rig") {
                     Text("${item.optInt("slots")} gniazd · zasilacz ${item.optDouble("psu").toInt()} W" +
                         if (item.optString("fabric") == "nvlink") " · NVLink" else " · risery PCIe x1", color = Tv.Light, fontSize = 12.sp,
                         modifier = Modifier.padding(top = 6.dp))
@@ -651,6 +761,103 @@ private fun shopItems(
                     Text(if (inStock || eta <= 0.0) "Kup za ${fmtUsd(price)} USD"
                         else "Zamów import za ${fmtUsd(price)} USD (${eta.toInt()} h)", fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- obliczenia i hosting */
+
+private fun computeItems(
+    scope: androidx.compose.foundation.lazy.LazyListScope, v: JSONObject, busy: Boolean,
+    onShop: () -> Unit, act: (String, JSONObject, String?) -> Unit,
+) = with(scope) {
+    val c = v.optJSONObject("compute") ?: JSONObject()
+    val cores = c.optJSONObject("cores") ?: JSONObject()
+    val computeCores = cores.optInt("compute"); val hostingCores = cores.optInt("hosting")
+    item {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PowerStat("Obliczenia", "$computeCores rdz.", "ukończone ${c.optInt("done")} · nieudane ${c.optInt("failed")}", Tv.Up, Modifier.weight(1f))
+            PowerStat("Hosting", "$hostingCores rdz.", "zarobione ${fmtUsd(c.optJSONObject("hosting")?.optDouble("earned") ?: 0.0)} USD", Tv.Gold, Modifier.weight(1f))
+        }
+    }
+    if (computeCores + hostingCores == 0) item {
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Brak serwerów CPU", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("Serwer CPU liczy zlecenia firm (render, symulacje, kompilacja) albo wynajmuje moc w hostingu. " +
+                "Procesory robi Coretex, pamięć Memora – kupisz go w sklepie.",
+                color = Tv.Muted, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+            Button(onClick = onShop, shape = RoundedCornerShape(6.dp), modifier = Modifier.padding(top = 12.dp)) { Text("Do sklepu") }
+        }
+    }
+    val active = c.optJSONArray("active").objs()
+    if (active.isNotEmpty()) {
+        item { TvSection("W toku (${active.size}/${c.optInt("max_active", 3)})", Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        items(active, key = { "job-a" + it.optLong("id") }) { j ->
+            val pct = j.optDouble("pct") / 100.0
+            val late = j.optDouble("hours_left") < 3
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Card).padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(j.optString("title"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("dla ${j.optString("client")} · nagroda ${fmtUsd(j.optDouble("reward"))} USD", color = Tv.Muted, fontSize = 11.sp)
+                    }
+                    Text("${n0(j.optDouble("pct"))}%", color = Tv.Up, fontSize = 14.sp, fontFamily = Mono)
+                }
+                LinearProgressIndicator(progress = { pct.toFloat().coerceIn(0f, 1f) }, color = Tv.Up, trackColor = Tv.Chip,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(5.dp).clip(RoundedCornerShape(3.dp)))
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("termin za ${n1(j.optDouble("hours_left"))} h gry", color = if (late) Tv.Down else Tv.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Text("Zerwij (kara ${fmtUsd(j.optDouble("penalty"))})", color = Tv.Down, fontSize = 12.sp,
+                        modifier = Modifier.clickable(enabled = !busy) { act("job_drop", JSONObject().put("id", j.optLong("id")), "Zlecenie zerwane.") }.padding(4.dp))
+                }
+            }
+        }
+    }
+    val offers = c.optJSONArray("offers").objs()
+    item {
+        TvSection("Zlecenia firm · nowe za ${n1(c.optDouble("refresh_hours"))} h gry", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    }
+    items(offers, key = { "job-o" + it.optLong("id") }) { o ->
+        val need = o.optDouble("need_hours", Double.NaN)
+        val fits = !need.isNaN() && need <= o.optDouble("hours")
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Card).padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(o.optString("title"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("dla ${o.optString("client")} · ${n0(o.optDouble("core_hours"))} rdzeniogodzin · termin ${o.optInt("hours")} h",
+                        color = Tv.Muted, fontSize = 11.sp)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("${fmtUsd(o.optDouble("reward"))} USD", color = Tv.Up, fontSize = 14.sp, fontFamily = Mono)
+                    Text("kara ${fmtUsd(o.optDouble("penalty"))}", color = Tv.Muted, fontSize = 10.sp)
+                }
+            }
+            Text(when {
+                need.isNaN() -> "Ustaw serwer CPU na obliczenia, żeby przyjmować zlecenia."
+                fits -> "Twoje serwery skończą w ok. ${n1(need)} h gry – zdążysz."
+                else -> "Na samych obliczeniach potrzebujesz ok. ${n1(need)} h gry – nie zdążysz bez większej mocy."
+            }, color = if (fits) Tv.Up else Tv.Gold, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+            Button(onClick = { act("job_accept", JSONObject().put("id", o.optLong("id")), "Zlecenie przyjęte.") },
+                enabled = !busy && !need.isNaN() && active.size < c.optInt("max_active", 3), shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(38.dp)) { Text("Przyjmij", fontWeight = FontWeight.SemiBold) }
+        }
+    }
+    val h = c.optJSONObject("hosting") ?: JSONObject()
+    item {
+        var price by remember(h.optDouble("plan_price")) { mutableStateOf(fmtNum(h.optDouble("plan_price"), 2, grouping = false)) }
+        Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Card).padding(12.dp)) {
+            Text("Hosting", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("Firmy wynajmują abonamenty po ${h.optInt("plan_cores", 4)} rdzenie. Przy uczciwej cenie i bez awarii przychodzą nowi klienci; " +
+                "po awarii (bezpiecznik, brak prądu, przegrzanie) szybko odchodzą.", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+            TvKv("Abonamenty", "${n1(h.optDouble("occupied"))} / ${h.optInt("plans")} zajęte", modifier = Modifier.padding(top = 8.dp))
+            TvKv("Opinia klientów", "${n0(h.optDouble("reputation"))}/100" + if (h.optBoolean("up")) "" else " · przerwa w działaniu")
+            TvKv("Ostatnia godzina", "${fmtUsd(h.optDouble("last_hour"))} USD")
+            TvKv("Cena rynkowa", "${fmtUsd(h.optDouble("market_price"))} USD / abonament / h")
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TvInput("Twoja cena (USD/h)", price, { price = it }, modifier = Modifier.weight(1f))
+                Button(onClick = { price.replace(',', '.').toDoubleOrNull()?.let { act("hosting_price", JSONObject().put("price", it), "Cena hostingu zmieniona.") } },
+                    enabled = !busy, shape = RoundedCornerShape(6.dp)) { Text("Ustaw") }
             }
         }
     }
@@ -814,12 +1021,29 @@ private fun DeviceSheet(
                 TvKv("Stan techniczny", "${d.optDouble("condition").toInt()}%${if (d.optBoolean("broken")) " · uszkodzony" else ""}", modifier = Modifier.padding(top = 8.dp))
                 TvKv("Przepracowane", "${d.optDouble("hours").toInt()} h gry")
             }
-            TvKv("Moc teraz", n1(d.optDouble("unit_hash")) + if (kind == "asic") " TH/s" else " MH/s")
+            if (kind != "cpu") TvKv("Moc teraz", n1(d.optDouble("unit_hash")) + if (kind == "asic") " TH/s" else " MH/s")
             if (kind == "gpu" && d.optInt("vram") > 0)
                 TvKv("Pamięć · AI", "${d.optInt("vram")} GB · ${n0(d.optDouble("tflops"))} TFLOPS" +
                     if (d.optString("segment") == "pro") " · profesjonalna" else " · konsumencka")
             TvKv("Pobór", "${d.optDouble("unit_watts").toInt()} W")
             if (kind == "rig") TvKv("Zasilacz", "${d.optDouble("psu").toInt()} W · karty: ${devices.count { it.optInt("rig") == d.optInt("id") }}/${d.optInt("slots")}")
+            if (kind == "cpu") {
+                TvKv("Rdzenie", "${d.optInt("cores")}")
+                Text("Rola", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+                Row(Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).background(Tv.Chip).padding(2.dp)) {
+                    listOf("compute" to "Obliczenia", "hosting" to "Hosting").forEach { (r, label) ->
+                        Pill(label, d.optString("role", "compute") == r) { if (!busy) onAction("cpu_role", JSONObject().put("role", r)) }
+                    }
+                }
+                Text("Obliczenia: zlecenia firm z terminem (zakładka Obliczenia). Hosting: stałe abonamenty, klienci odchodzą po awariach.",
+                    color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                Text("Tryb pracy", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+                Row(Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).background(Tv.Chip).padding(2.dp)) {
+                    listOf("eco" to "Eco", "std" to "Standard", "oc" to "OC").forEach { (m, label) ->
+                        Pill(label, d.optString("mode") == m) { if (!busy) onAction("mode", JSONObject().put("mode", m)) }
+                    }
+                }
+            }
             if (kind == "rig" || kind == "asic") {
                 Text("Kopana moneta", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
                 Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

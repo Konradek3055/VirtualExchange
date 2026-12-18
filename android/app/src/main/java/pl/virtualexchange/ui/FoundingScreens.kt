@@ -15,6 +15,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -80,6 +82,49 @@ private fun ChoiceCard(title: String, note: String, selected: Boolean, enabled: 
         if (extra.isNotEmpty()) Text(extra, color = if (enabled) Tv.Gold else Tv.Muted, fontSize = 11.sp,
             modifier = Modifier.padding(top = 3.dp))
         Text(if (enabled) note else "Niedostępne: $note", color = Tv.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
+/** Zwarta lista krajów: szukajka, filtr regionu i jeden wiersz na kraj. */
+@Composable
+private fun CountryPicker(countries: List<JSONObject>, selectedId: String, onSelect: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var region by remember { mutableStateOf("") }
+    val regions = remember(countries) { countries.map { it.optString("region") }.distinct() }
+    val q = query.trim().lowercase()
+    val shown = countries.filter { c ->
+        (region.isEmpty() || c.optString("region") == region) &&
+            (q.isEmpty() || c.optString("label").lowercase().contains(q) || c.optString("id").lowercase() == q ||
+                I18n.tr(c.optString("label")).lowercase().contains(q))
+    }
+    Text("Zmień kraj", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+    TvInput("", query, { query = it }, placeholder = "Szukaj kraju", modifier = Modifier.padding(top = 4.dp))
+    Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Pill("Wszystkie", region.isEmpty()) { region = "" }
+        regions.forEach { r -> Pill(r, region == r) { region = if (region == r) "" else r } }
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).background(Tv.Chip).animateContentSize(),
+    ) {
+        if (shown.isEmpty()) Text("Brak kraju o tej nazwie", color = Tv.Muted, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+        shown.forEachIndexed { i, c ->
+            val id = c.optString("id")
+            val selected = id == selectedId
+            if (i > 0) HorizontalDivider(color = Tv.Line, thickness = 0.5.dp)
+            Row(
+                Modifier.fillMaxWidth().background(if (selected) Color(0xFF2A2410) else Color.Transparent)
+                    .clickable { onSelect(id) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(c.optString("flag"), fontSize = 18.sp, translate = false)
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(c.optString("label"), color = Color.White, fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    Text("płace ×${c.optString("wage")} · klienci ×${c.optString("demand")}", color = Tv.Muted, fontSize = 11.sp)
+                }
+                if (selected) Text("✓", color = Tv.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
@@ -254,16 +299,10 @@ fun FoundingWizard(store: Store, scope: CoroutineScope, options: JSONObject?, li
                 countryId = id
                 showCompare = false
             }
-            countries.groupBy { it.optString("region") }.forEach { (region, list) ->
-                Text(region.uppercase(), color = Tv.Gold, fontSize = 10.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
-                list.forEach { c ->
-                    ChoiceCard("${c.optString("flag")} ${c.optString("label")}", c.optString("note"), countryId == c.optString("id"), true,
-                        "płace ×${c.optString("wage")} · czynsz ×${c.optString("rent")} · klienci ×${c.optString("demand")}") {
-                        countryId = c.optString("id")
-                    }
-                }
-            }
+            // Wybrany kraj z pełnym opisem, pod nim zwarta lista do zmiany (szukajka i regiony zamiast 15 dużych kart).
+            ChoiceCard("${country.optString("flag")} ${country.optString("label")}", country.optString("note"), true, true,
+                "płace ×${country.optString("wage")} · czynsz ×${country.optString("rent")} · klienci ×${country.optString("demand")}") {}
+            CountryPicker(countries, countryId) { countryId = it }
         }
         1 -> {
             StepTitle("Forma prawna", "Od niej zależą podatki, składki właściciela, formalności i możliwość wejścia na giełdę.")

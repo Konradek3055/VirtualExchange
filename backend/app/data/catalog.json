@@ -97,7 +97,7 @@
    "base_price": "190",
    "consumer": true,
    "importable": false,
-   "basket": 0.22
+   "basket": 0.17
   },
   {
    "id": "machines",
@@ -116,6 +116,24 @@
    "consumer": true,
    "importable": false,
    "basket": 0.08
+  },
+  {
+   "id": "cpu",
+   "name": "Procesory",
+   "unit": "szt.",
+   "base_price": "320",
+   "consumer": true,
+   "importable": false,
+   "basket": 0.03
+  },
+  {
+   "id": "ram",
+   "name": "Pamięć RAM",
+   "unit": "szt.",
+   "base_price": "90",
+   "consumer": true,
+   "importable": false,
+   "basket": 0.02
   }
  ],
  "facilities": [
@@ -374,6 +392,45 @@
    },
    "outputs": {
     "gpu": 1.5
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "cpu_fab",
+   "name": "Fabryka procesorów",
+   "icon": "🖥",
+   "tier": 2,
+   "build_cost": "55000",
+   "workers": 12,
+   "energy": 4.0,
+   "description": "Tnie wafle Formosy na procesory do komputerów i serwerów.",
+   "inputs": {
+    "wafers": 2.0
+   },
+   "outputs": {
+    "cpu": 3.0
+   },
+   "store_capacity": 0.0,
+   "hashrate": 0.0,
+   "makes_energy": 0.0
+  },
+  {
+   "id": "ram_fab",
+   "name": "Fabryka pamięci RAM",
+   "icon": "💾",
+   "tier": 2,
+   "build_cost": "40000",
+   "workers": 10,
+   "energy": 3.0,
+   "description": "Produkuje kości pamięci z wafli i krzemu.",
+   "inputs": {
+    "wafers": 1.0,
+    "silicon": 2.0
+   },
+   "outputs": {
+    "ram": 6.0
    },
    "store_capacity": 0.0,
    "hashrate": 0.0,
@@ -2244,6 +2301,58 @@
      "row": 3,
      "unlocks": [
       "gpu_lab"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "cpu",
+     "name": "Procesory",
+     "icon": "🖥",
+     "max": 1,
+     "base_cost": 40000.0,
+     "hours": 30.0,
+     "requires": [
+      [
+       "foundry",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Wielordzeniowe procesory do komputerów i serwerów.",
+     "col": 6,
+     "row": 2,
+     "unlocks": [
+      "cpu_fab"
+     ],
+     "field": null,
+     "min_employees": 0,
+     "min_reputation": 0.0,
+     "cost_growth": 1.7
+    },
+    {
+     "id": "memory",
+     "name": "Pamięć DRAM",
+     "icon": "💾",
+     "max": 1,
+     "base_cost": 30000.0,
+     "hours": 24.0,
+     "requires": [
+      [
+       "foundry",
+       1
+      ]
+     ],
+     "effect": "unlock",
+     "per_level": 0.0,
+     "description": "Kości pamięci RAM – bez nich nie ruszy żaden komputer.",
+     "col": 6,
+     "row": 4,
+     "unlocks": [
+      "ram_fab"
      ],
      "field": null,
      "min_employees": 0,

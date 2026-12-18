@@ -60,10 +60,13 @@ object ProdCatalog {
         Good("wafers", "Wafle krzemowe 3 nm", "szt.", BigDecimal("140")),
         Good("fuel", "Paliwo", "l×100", BigDecimal("14"), consumer = true, basket = 0.20),
         Good("food", "Żywność", "paczka", BigDecimal("7"), consumer = true, basket = 0.35),
-        Good("electronics", "Elektronika", "szt.", BigDecimal("190"), consumer = true, basket = 0.22),
+        Good("electronics", "Elektronika", "szt.", BigDecimal("190"), consumer = true, basket = 0.17),
         Good("machines", "Maszyny", "szt.", BigDecimal("260"), consumer = true, basket = 0.15),
         // Akceleratory AI kupują centra danych i firmy; w koszyku popytu jako osobny segment.
         Good("gpu", "Akceleratory AI", "szt.", BigDecimal("1800"), consumer = true, basket = 0.08),
+        // Części komputerów: ludzie składają PC, a hurtownia sprzętu w kopalni kupuje je na swoje dostawy.
+        Good("cpu", "Procesory", "szt.", BigDecimal("320"), consumer = true, basket = 0.03),
+        Good("ram", "Pamięć RAM", "szt.", BigDecimal("90"), consumer = true, basket = 0.02),
     )
     private val goodById = goods.associateBy { it.id }
     fun good(id: String): Good? = goodById[id]
@@ -108,6 +111,12 @@ object ProdCatalog {
         Facility("gpu_lab", "Montaż akceleratorów AI", "🧠", 2, BigDecimal("60000"), 12, 3.0,
             mapOf("wafers" to 3.0), mapOf("gpu" to 1.5),
             "Projektuje i składa akceleratory AI z wafli odlewni."),
+        Facility("cpu_fab", "Fabryka procesorów", "🖥", 2, BigDecimal("55000"), 12, 4.0,
+            mapOf("wafers" to 2.0), mapOf("cpu" to 3.0),
+            "Tnie wafle Formosy na procesory do komputerów i serwerów."),
+        Facility("ram_fab", "Fabryka pamięci RAM", "💾", 2, BigDecimal("40000"), 10, 3.0,
+            mapOf("wafers" to 1.0, "silicon" to 2.0), mapOf("ram" to 6.0),
+            "Produkuje kości pamięci z wafli i krzemu."),
         Facility("store", "Sieć sklepów", "🏪", 3, BigDecimal("3000"), 4, 0.5,
             emptyMap(), emptyMap(), "Sprzedaje towary konsumpcyjne ludziom. Bez sklepu nie ma sprzedaży detalicznej.",
             storeCapacity = 40.0),
@@ -604,6 +613,10 @@ object Research {
             "Kilka mniejszych układów w jednej obudowie – wyższy uzysk.", 5, 1),
         unlock("ai", "Akceleratory AI", "🧠", 45_000.0, 36.0, listOf("foundry" to 1, "electronics" to 1), listOf("gpu_lab"),
             "Chipy do sieci neuronowych – najdroższy towar gospodarki.", 6, 3),
+        unlock("cpu", "Procesory", "🖥", 40_000.0, 30.0, listOf("foundry" to 1), listOf("cpu_fab"),
+            "Wielordzeniowe procesory do komputerów i serwerów.", 6, 2),
+        unlock("memory", "Pamięć DRAM", "💾", 30_000.0, 24.0, listOf("foundry" to 1), listOf("ram_fab"),
+            "Kości pamięci RAM – bez nich nie ruszy żaden komputer.", 6, 4),
         boost("datacenter", "Centra danych AI", "🖥", 2, 60_000.0, 48.0, listOf("ai" to 1), "output", 0.06,
             "Własne superkomputery projektują lepsze chipy.", 7, 2),
         boost("platformai", "Platforma AI dla świata", "Language", 1, 90_000.0, 60.0, listOf("ai" to 1, "ecosystem" to 2), "valuation", 0.15,

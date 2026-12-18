@@ -175,20 +175,54 @@ def is_system_key(key: str) -> bool:
 
 # ---------------------------------------------------------------- hasła i konta
 
-def _hash(password: str, salt: str) -> str:
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 120_000).hex()
+# PBKDF2-SHA256: 600 000 powtórzeń (zalecenie OWASP), ok. 0,15 s na i7. Stare hasła (format „pbkdf2$”, 120 000)
+# nadal działają i są przeliczane na nowy format przy najbliższym udanym logowaniu.
+PBKDF2_ITERATIONS = 600_000
+_LEGACY_ITERATIONS = 120_000
+
+
+def _hash(password: str, salt: str, iterations: int = _LEGACY_ITERATIONS) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), iterations).hex()
 
 
 def make_password(password: str) -> str:
     salt = secrets.token_hex(12)
-    return f"pbkdf2${salt}${_hash(password, salt)}"
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt}${_hash(password, salt, PBKDF2_ITERATIONS)}"
 
 
 def check_password(password: str, stored: str | None) -> bool:
-    if not stored or not stored.startswith("pbkdf2$"):
+    if not stored:
         return False
-    _, salt, digest = stored.split("$", 2)
-    return hmac.compare_digest(_hash(password, salt), digest)
+    try:
+        if stored.startswith("pbkdf2_sha256$"):
+            _, iterations, salt, digest = stored.split("$", 3)
+            rounds = int(iterations)
+            if not 1_000 <= rounds <= 5_000_000:
+                return False
+        elif stored.startswith("pbkdf2$"):
+            _, salt, digest = stored.split("$", 2)
+            rounds = _LEGACY_ITERATIONS
+        else:
+            return False
+    except ValueError:
+        return False
+    return hmac.compare_digest(_hash(password, salt, rounds), digest)
+
+
+def needs_rehash(stored: str | None) -> bool:
+    return bool(stored) and not stored.startswith(f"pbkdf2_sha256${PBKDF2_ITERATIONS}$")
+
+
+_DUMMY_HASH: dict[int, str] = {}
+
+
+def _spend_like_password_check(password: str) -> None:
+    """Nieznana nazwa liczy hasło tak samo długo jak znana – po czasie odpowiedzi nie da się sprawdzić,
+    czy konto istnieje."""
+    stored = _DUMMY_HASH.get(PBKDF2_ITERATIONS)
+    if stored is None:
+        stored = _DUMMY_HASH[PBKDF2_ITERATIONS] = make_password(secrets.token_hex(8))
+    check_password(password, stored)
 
 
 def _validate(username: str, password: str) -> None:
@@ -270,11 +304,12 @@ def register(username: str, password: str, owner_code: str = "") -> dict:
     _validate(username, password)
     key = secrets.token_urlsafe(32)
     now = int(time.time())
+    hashed = make_password(password)   # liczone przed blokadą bazy – ok. 0,15 s nie wstrzymuje giełdy
     with transaction() as db:
         if db.execute("SELECT 1 FROM accounts WHERE lower(username)=lower(?)", (username,)).fetchone():
             raise HTTPException(409, "Ta nazwa jest już zajęta")
         cur = db.execute("INSERT INTO accounts(username,api_key,password_hash,role,created_at,last_seen) VALUES(?,?,?,?,?,?)",
-                         (username, key, make_password(password), "player", now, now))
+                         (username, key, hashed, "player", now, now))
         role = "owner" if _claim_owner(db, cur.lastrowid, username, owner_code) else "player"
         start = D(setting("starting_usd") or "10000")
         set_balance(db, cur.lastrowid, "USD", start, D("0"))
@@ -282,12 +317,28 @@ def register(username: str, password: str, owner_code: str = "") -> dict:
     return {"id": cur.lastrowid, "username": username, "api_key": key, "role": role, "starting_usd": str(start)}
 
 
+_LOGIN_SQL = ("SELECT id,username,api_key,password_hash,role,banned,must_change_password,reset_expires "
+              "FROM accounts WHERE lower(username)=lower(?)")
+
+
 def login(username: str, password: str, owner_code: str = "") -> dict:
+    # Hasło sprawdzamy poza blokadą zapisu bazy (PBKDF2 trwa ok. 0,15 s), w transakcji tylko krótkie zmiany.
+    with connect() as db:
+        row = db.execute(_LOGIN_SQL, (username or "",)).fetchone()
+    if row is None or is_system_key(row["api_key"]) or not row["password_hash"]:
+        _spend_like_password_check(password or "")
+        raise HTTPException(401, "Zła nazwa albo hasło")
+    if not check_password(password or "", row["password_hash"]):
+        raise HTTPException(401, "Zła nazwa albo hasło")
+    upgraded = make_password(password) if needs_rehash(row["password_hash"]) else None
     with transaction() as db:
-        row = db.execute("SELECT id,username,api_key,password_hash,role,banned,must_change_password,reset_expires "
-                         "FROM accounts WHERE lower(username)=lower(?)", (username or "",)).fetchone()
-        if row is None or is_system_key(row["api_key"]) or not check_password(password or "", row["password_hash"]):
-            raise HTTPException(401, "Zła nazwa albo hasło")
+        # Hasło albo klucz mogły się zmienić w międzyczasie (reset, zmiana hasła) – wtedy logujemy się od nowa.
+        fresh = db.execute(_LOGIN_SQL, (username or "",)).fetchone()
+        if fresh is None or fresh["password_hash"] != row["password_hash"] or fresh["api_key"] != row["api_key"]:
+            raise HTTPException(409, "Konto zmieniło się w trakcie logowania – spróbuj jeszcze raz")
+        row = fresh
+        if upgraded:
+            db.execute("UPDATE accounts SET password_hash=? WHERE id=?", (upgraded, row["id"]))
         if reset_expired(row):
             raise HTTPException(401, "Kod resetu hasła wygasł – poproś właściciela serwera o nowy")
         if row["banned"]:
@@ -320,15 +371,20 @@ def change_password(account_id: int, old_password: str, password: str) -> dict:
     """Zmiana hasła wymaga starego hasła i unieważnia stare klucze (nowy klucz wraca do wywołującego)."""
     check_strength(password)
     key = secrets.token_urlsafe(32)
+    sql = "SELECT password_hash, must_change_password, reset_expires FROM accounts WHERE id=?"
+    with connect() as db:
+        row = db.execute(sql, (account_id,)).fetchone()
+    if row is None or (row["password_hash"] and not check_password(old_password, row["password_hash"])):
+        raise HTTPException(403, "Nieprawidłowe obecne hasło")
+    hashed = make_password(password)
     with transaction() as db:
-        row = db.execute("SELECT password_hash, must_change_password, reset_expires FROM accounts WHERE id=?",
-                         (account_id,)).fetchone()
-        if row is None or (row["password_hash"] and not check_password(old_password, row["password_hash"])):
-            raise HTTPException(403, "Nieprawidłowe obecne hasło")
-        if reset_expired(row):
+        fresh = db.execute(sql, (account_id,)).fetchone()
+        if fresh is None or fresh["password_hash"] != row["password_hash"]:
+            raise HTTPException(409, "Hasło zmieniło się w międzyczasie – spróbuj jeszcze raz")
+        if reset_expired(fresh):
             raise HTTPException(403, "Kod resetu hasła wygasł – poproś właściciela serwera o nowy")
         db.execute("UPDATE accounts SET password_hash=?, api_key=?, must_change_password=0, reset_expires=0 WHERE id=?",
-                   (make_password(password), key, account_id))
+                   (hashed, key, account_id))
     return {"ok": True, "api_key": key}
 
 
@@ -572,10 +628,14 @@ def delete_own_account(account: dict, password: str, confirm: str) -> dict:
         raise HTTPException(400, "Wpisz USUŃ, żeby potwierdzić usunięcie konta")
     if account.get("role") == "owner":
         raise HTTPException(400, "Właściciel serwera nie może usunąć konta – najpierw przekaż własność z konsoli")
-    with transaction() as db:
+    with connect() as db:
         row = db.execute("SELECT password_hash FROM accounts WHERE id=?", (account["id"],)).fetchone()
-        if row is None or not check_password(password or "", row["password_hash"]):
-            raise HTTPException(403, "Nieprawidłowe hasło")
+    if row is None or not check_password(password or "", row["password_hash"]):
+        raise HTTPException(403, "Nieprawidłowe hasło")
+    with transaction() as db:
+        fresh = db.execute("SELECT password_hash FROM accounts WHERE id=?", (account["id"],)).fetchone()
+        if fresh is None or fresh["password_hash"] != row["password_hash"]:
+            raise HTTPException(409, "Hasło zmieniło się w międzyczasie – spróbuj jeszcze raz")
         anonymize_account(db, account["id"])
     return {"ok": True}
 

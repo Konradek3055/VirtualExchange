@@ -2,8 +2,11 @@ package pl.virtualexchange.data
 
 import org.json.JSONObject
 
-/** Serwer z listy (plik public/servers.json w repozytorium). */
-data class ServerEntry(val name: String, val url: String, val note: String = "")
+/**
+ * Serwer z listy (servers.json w repozytorium vxgra). [status] ustawia właściciel: "on", "off", "maintenance"
+ * albo "" (nie podano) – aplikacja i tak sprawdza serwer na żywo, a status mówi graczom, czego się spodziewać.
+ */
+data class ServerEntry(val name: String, val url: String, val note: String = "", val status: String = "")
 
 /**
  * Lista serwerów online. Aplikacja ma jej kopię z chwili budowania, a przy starcie pobiera aktualną z GitHuba,
@@ -14,10 +17,9 @@ object ServerDirectory {
     const val MAX_BYTES = 64 * 1024
     private const val MAX_SERVERS = 20
 
-    /** Najpierw gałąź main, a gdy jej nie ma albo nie ma tam pliku – beta. */
+    /** Publiczne repozytorium vxgra (APK i lista serwerów); kod gry jest w osobnym, prywatnym. */
     val REMOTE = listOf(
-        "https://raw.githubusercontent.com/Konradek3055/VirtualExchange/main/public/servers.json",
-        "https://raw.githubusercontent.com/Konradek3055/VirtualExchange/beta/public/servers.json",
+        "https://raw.githubusercontent.com/Konradek3055/vxgra/main/servers.json",
     )
 
     private val HOST = Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$")
@@ -50,11 +52,19 @@ object ServerDirectory {
             if (url in out) continue
             val name = o.optString("name").trim().take(40)
                 .ifBlank { url.removePrefix("https://").substringBefore('/').substringBefore(':') }
-            out[url] = ServerEntry(name, url, o.optString("note").trim().take(120))
+            val status = o.optString("status").trim().lowercase().takeIf { it in STATUSES } ?: ""
+            out[url] = ServerEntry(name, url, o.optString("note").trim().take(120), status)
             if (out.size >= MAX_SERVERS) break
         }
         return out.values.toList()
     }
+
+    private val STATUSES = setOf("on", "off", "maintenance")
+
+    /** Ogłoszenie dla wszystkich graczy z pola "notice" (np. godziny działania serwera); "" gdy brak. */
+    fun notice(text: String): String = try {
+        JSONObject(text).optString("notice").trim().take(200)
+    } catch (_: Exception) { "" }
 
     /** Kolejność prób: wybrany przez gracza, ostatnio działający, potem reszta w kolejności z pliku. */
     fun order(list: List<ServerEntry>, preferred: String?, lastGood: String?): List<ServerEntry> {

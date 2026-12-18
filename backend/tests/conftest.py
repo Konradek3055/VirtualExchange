@@ -19,6 +19,13 @@ def no_listing_fee(monkeypatch):
     monkeypatch.setattr(assets, "MAX_ASSETS_PER_USER", 1000)
 
 
+@pytest.fixture(autouse=True)
+def fast_password_hashing(monkeypatch):
+    """Produkcyjne 600 000 powtórzeń PBKDF2 to ok. 0,15 s na konto – w testach wystarczy mniej."""
+    from app import social
+    monkeypatch.setattr(social, "PBKDF2_ITERATIONS", 2_000)
+
+
 @pytest.fixture
 def client():
     from app.main import app

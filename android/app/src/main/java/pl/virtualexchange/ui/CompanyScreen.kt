@@ -34,7 +34,7 @@ import pl.virtualexchange.data.objects
 import java.util.Locale
 
 @Composable
-fun TvCompanyTab(store: Store, scope: CoroutineScope) {
+fun TvCompanyTab(store: Store, scope: CoroutineScope, onStudio: () -> Unit = {}) {
     val foundingOptions = rememberFoundingOptions()
     var formOpen by remember { mutableStateOf<Boolean?>(null) }
     var privateCompanies by remember { mutableStateOf(listOf<JSONObject>()) }
@@ -99,6 +99,7 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
     LaunchedEffect(store.userId, Api.offline) {
         if (Api.loggedIn) {
             while (true) {
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
                 delay(10_000)
                 try { privateCompanies = Api.getArray("companies/private", auth = true).objects(); privateError = "" }
                 catch (e: Exception) { privateError = "Lista Twoich firm się nie odświeżyła: ${e.message ?: "błąd"}" }
@@ -114,6 +115,13 @@ fun TvCompanyTab(store: Store, scope: CoroutineScope) {
     LazyColumn(Modifier.fillMaxSize().background(Tv.Bg),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            TvCard(Modifier.clickable { onStudio() }) {
+                Text("🎮 Studio gier", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Firma robiąca gry: zatrudniasz zespół, prowadzisz projekty, wydajesz gry i sprzedajesz merch.",
+                    color = Tv.Muted, fontSize = 12.sp)
+            }
+        }
         item {
             Column {
                 Text("Firmy i spółki", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)

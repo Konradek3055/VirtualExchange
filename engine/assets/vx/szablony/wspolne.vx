@@ -1,0 +1,254 @@
+# Wspólna część gier i filmów ze studia (szablony AI). Przed tym plikiem jest CONFIG (słownik z projektu).
+import math
+from random import seed as _seed_rng, random as rnd, uniform, randint, choice
+
+C = CONFIG
+_seed_rng(C.get("seed", 1))
+TITLE = C.get("title", "Gra")
+PAL = C.get("palette", {})
+BG = PAL.get("bg", "#101820")
+MAIN = PAL.get("main", "#42a5f5")
+ACCENT = PAL.get("accent", "#ffd54f")
+ENEMY = PAL.get("enemy", "#ef5350")
+GROUND = PAL.get("ground", "#6d8f5a")
+SKY = PAL.get("sky", "#4a90d9")
+DIFF = max(1, min(5, C.get("difficulty", 3)))
+SPEED = max(1, min(5, C.get("speed", 3)))
+Q = C.get("q", {})
+ART = Q.get("art", 60) / 100
+CODEQ = Q.get("code", Q.get("motion", 60)) / 100
+SOUNDQ = Q.get("sound", 60) / 100
+BUGS = max(0, min(30, C.get("bugs", 0)))
+PROGRESS = max(0.6, min(1, C.get("progress", 1)))
+LINES = C.get("lines", [])
+
+
+# Teksty gier w kilku językach (polski = klucz). Język: CONFIG["ui"] (aplikacja gracza) albo CONFIG["lang"].
+LANG = C.get("ui", C.get("lang", "en"))
+_TR = {
+    "en": {
+        "Dotknij, aby zacząć": "Tap to start",
+        "Wygrana!": "You win!",
+        "Koniec gry": "Game over",
+        "Dotknij, aby zagrać jeszcze raz": "Tap to play again",
+        "Poziom {}/{}   Monety {}   Życia {}": "Level {}/{}   Coins {}   Lives {}",
+        "Ruch: strzałki / drążek · skok: spacja / dotknięcie": "Move: arrows / stick · jump: space / tap",
+        "Monety: {}": "Coins: {}",
+        "Fala {}/{}   Punkty {}   Osłona {}   Moc {}": "Wave {}/{}   Score {}   Shield {}   Power {}",
+        "Ruch: drążek / palec · strzały same": "Move: stick / finger · auto fire",
+        "Punkty: {}": "Score: {}",
+        "Okrążenie {}/{}   Miejsce {}/{}   Czas {}s": "Lap {}/{}   Place {}/{}   Time {}s",
+        "Skręt: drążek / lewa-prawa połowa ekranu": "Steer: stick / left-right half of the screen",
+        "Miejsce {} · czas {}s": "Place {} · time {}s",
+        "Poziom {}/{}   Punkty {}/{}   Ruchy {}": "Level {}/{}   Score {}/{}   Moves {}",
+        "Kombo ×{}!": "Combo ×{}!",
+        "Dotknij klejnot, potem sąsiedni – ułóż 3 w rzędzie": "Tap a gem, then its neighbour – line up 3",
+        "Fala {}/{}   Złoto {}   Życia {}": "Wave {}/{}   Gold {}   Lives {}",
+        "Dotknij pola: wieża (50) · dotknij wieży: ulepsz": "Tap a tile: tower (50) · tap a tower: upgrade",
+        "Fale: {}/{}": "Waves: {}/{}",
+        "Pokonany!": "Defeated!",
+        "Mikstura: +4 życia": "Potion: +4 health",
+        "Złoto +10": "Gold +10",
+        "Masz klucz – szukaj schodów": "You have the key – find the stairs",
+        "Piętro {}": "Floor {}",
+        "Schody zamknięte – potrzebny klucz": "Stairs locked – you need the key",
+        "Piętro {}/{}   Życie {}/{}   Złoto {}   {}": "Floor {}/{}   Health {}/{}   Gold {}   {}",
+        "· klucz": "· key",
+        "Ruch: drążek / dotknij obok bohatera · wejdź na potwora, by walczyć": "Move: stick / tap next to the hero · walk into a monster to fight",
+        "Piętro {} · złoto {}": "Floor {} · gold {}",
+        "Idealnie!": "Perfect!",
+        "Dobrze": "Good",
+        "Seria {}": "Streak {}",
+        "Utwór {}/{}   Punkty {}   Trafienia {}   Pudła {}": "Song {}/{}   Score {}   Hits {}   Misses {}",
+        "Dotknij toru, gdy nuta dotrze do linii": "Tap the lane when the note reaches the line",
+        "Punkty {} · najdłuższa seria {}": "Score {} · best streak {}",
+        "Studio {} przedstawia": "Studio {} presents",
+        "Koniec": "The End",
+        "Dotknij, aby obejrzeć jeszcze raz": "Tap to watch again",
+        "Studio {}": "Studio {}",
+    },
+    "de": {
+        "Dotknij, aby zacząć": "Tippen zum Starten",
+        "Wygrana!": "Gewonnen!",
+        "Koniec gry": "Spiel vorbei",
+        "Dotknij, aby zagrać jeszcze raz": "Tippen für eine neue Runde",
+        "Poziom {}/{}   Monety {}   Życia {}": "Level {}/{}   Münzen {}   Leben {}",
+        "Ruch: strzałki / drążek · skok: spacja / dotknięcie": "Bewegen: Pfeile / Stick · Springen: Leertaste / Tippen",
+        "Monety: {}": "Münzen: {}",
+        "Fala {}/{}   Punkty {}   Osłona {}   Moc {}": "Welle {}/{}   Punkte {}   Schild {}   Kraft {}",
+        "Ruch: drążek / palec · strzały same": "Bewegen: Stick / Finger · Dauerfeuer",
+        "Punkty: {}": "Punkte: {}",
+        "Okrążenie {}/{}   Miejsce {}/{}   Czas {}s": "Runde {}/{}   Platz {}/{}   Zeit {}s",
+        "Skręt: drążek / lewa-prawa połowa ekranu": "Lenken: Stick / linke-rechte Bildschirmhälfte",
+        "Miejsce {} · czas {}s": "Platz {} · Zeit {}s",
+        "Poziom {}/{}   Punkty {}/{}   Ruchy {}": "Level {}/{}   Punkte {}/{}   Züge {}",
+        "Kombo ×{}!": "Kombo ×{}!",
+        "Dotknij klejnot, potem sąsiedni – ułóż 3 w rzędzie": "Tippe einen Edelstein, dann den Nachbarn – 3 in einer Reihe",
+        "Fala {}/{}   Złoto {}   Życia {}": "Welle {}/{}   Gold {}   Leben {}",
+        "Dotknij pola: wieża (50) · dotknij wieży: ulepsz": "Feld tippen: Turm (50) · Turm tippen: verbessern",
+        "Fale: {}/{}": "Wellen: {}/{}",
+        "Pokonany!": "Besiegt!",
+        "Mikstura: +4 życia": "Trank: +4 Leben",
+        "Złoto +10": "Gold +10",
+        "Masz klucz – szukaj schodów": "Du hast den Schlüssel – finde die Treppe",
+        "Piętro {}": "Etage {}",
+        "Schody zamknięte – potrzebny klucz": "Treppe verschlossen – Schlüssel nötig",
+        "Piętro {}/{}   Życie {}/{}   Złoto {}   {}": "Etage {}/{}   Leben {}/{}   Gold {}   {}",
+        "· klucz": "· Schlüssel",
+        "Ruch: drążek / dotknij obok bohatera · wejdź na potwora, by walczyć": "Bewegen: Stick / neben den Helden tippen · in ein Monster laufen = Kampf",
+        "Piętro {} · złoto {}": "Etage {} · Gold {}",
+        "Idealnie!": "Perfekt!",
+        "Dobrze": "Gut",
+        "Seria {}": "Serie {}",
+        "Utwór {}/{}   Punkty {}   Trafienia {}   Pudła {}": "Song {}/{}   Punkte {}   Treffer {}   Fehler {}",
+        "Dotknij toru, gdy nuta dotrze do linii": "Tippe die Spur, wenn die Note die Linie erreicht",
+        "Punkty {} · najdłuższa seria {}": "Punkte {} · beste Serie {}",
+        "Studio {} przedstawia": "Studio {} präsentiert",
+        "Koniec": "Ende",
+        "Dotknij, aby obejrzeć jeszcze raz": "Tippen, um es noch einmal zu sehen",
+        "Studio {}": "Studio {}",
+    },
+    "es": {
+        "Dotknij, aby zacząć": "Toca para empezar",
+        "Wygrana!": "¡Victoria!",
+        "Koniec gry": "Fin del juego",
+        "Dotknij, aby zagrać jeszcze raz": "Toca para jugar otra vez",
+        "Poziom {}/{}   Monety {}   Życia {}": "Nivel {}/{}   Monedas {}   Vidas {}",
+        "Ruch: strzałki / drążek · skok: spacja / dotknięcie": "Mover: flechas / stick · saltar: espacio / toque",
+        "Monety: {}": "Monedas: {}",
+        "Fala {}/{}   Punkty {}   Osłona {}   Moc {}": "Oleada {}/{}   Puntos {}   Escudo {}   Poder {}",
+        "Ruch: drążek / palec · strzały same": "Mover: stick / dedo · disparo automático",
+        "Punkty: {}": "Puntos: {}",
+        "Okrążenie {}/{}   Miejsce {}/{}   Czas {}s": "Vuelta {}/{}   Puesto {}/{}   Tiempo {}s",
+        "Skręt: drążek / lewa-prawa połowa ekranu": "Girar: stick / mitad izquierda-derecha de la pantalla",
+        "Miejsce {} · czas {}s": "Puesto {} · tiempo {}s",
+        "Poziom {}/{}   Punkty {}/{}   Ruchy {}": "Nivel {}/{}   Puntos {}/{}   Movimientos {}",
+        "Kombo ×{}!": "¡Combo ×{}!",
+        "Dotknij klejnot, potem sąsiedni – ułóż 3 w rzędzie": "Toca una gema y luego la vecina – junta 3 en línea",
+        "Fala {}/{}   Złoto {}   Życia {}": "Oleada {}/{}   Oro {}   Vidas {}",
+        "Dotknij pola: wieża (50) · dotknij wieży: ulepsz": "Toca una casilla: torre (50) · toca una torre: mejorar",
+        "Fale: {}/{}": "Oleadas: {}/{}",
+        "Pokonany!": "¡Derrotado!",
+        "Mikstura: +4 życia": "Poción: +4 de vida",
+        "Złoto +10": "Oro +10",
+        "Masz klucz – szukaj schodów": "Tienes la llave – busca las escaleras",
+        "Piętro {}": "Piso {}",
+        "Schody zamknięte – potrzebny klucz": "Escaleras cerradas – necesitas la llave",
+        "Piętro {}/{}   Życie {}/{}   Złoto {}   {}": "Piso {}/{}   Vida {}/{}   Oro {}   {}",
+        "· klucz": "· llave",
+        "Ruch: drążek / dotknij obok bohatera · wejdź na potwora, by walczyć": "Mover: stick / toca junto al héroe · choca con un monstruo para luchar",
+        "Piętro {} · złoto {}": "Piso {} · oro {}",
+        "Idealnie!": "¡Perfecto!",
+        "Dobrze": "Bien",
+        "Seria {}": "Racha {}",
+        "Utwór {}/{}   Punkty {}   Trafienia {}   Pudła {}": "Canción {}/{}   Puntos {}   Aciertos {}   Fallos {}",
+        "Dotknij toru, gdy nuta dotrze do linii": "Toca el carril cuando la nota llegue a la línea",
+        "Punkty {} · najdłuższa seria {}": "Puntos {} · mejor racha {}",
+        "Studio {} przedstawia": "Estudio {} presenta",
+        "Koniec": "Fin",
+        "Dotknij, aby obejrzeć jeszcze raz": "Toca para verlo otra vez",
+        "Studio {}": "Estudio {}",
+    },
+    "fr": {
+        "Dotknij, aby zacząć": "Touchez pour commencer",
+        "Wygrana!": "Victoire !",
+        "Koniec gry": "Partie terminée",
+        "Dotknij, aby zagrać jeszcze raz": "Touchez pour rejouer",
+        "Poziom {}/{}   Monety {}   Życia {}": "Niveau {}/{}   Pièces {}   Vies {}",
+        "Ruch: strzałki / drążek · skok: spacja / dotknięcie": "Déplacer : flèches / stick · sauter : espace / toucher",
+        "Monety: {}": "Pièces : {}",
+        "Fala {}/{}   Punkty {}   Osłona {}   Moc {}": "Vague {}/{}   Score {}   Bouclier {}   Puissance {}",
+        "Ruch: drążek / palec · strzały same": "Déplacer : stick / doigt · tir automatique",
+        "Punkty: {}": "Score : {}",
+        "Okrążenie {}/{}   Miejsce {}/{}   Czas {}s": "Tour {}/{}   Place {}/{}   Temps {}s",
+        "Skręt: drążek / lewa-prawa połowa ekranu": "Tourner : stick / moitié gauche-droite de l'écran",
+        "Miejsce {} · czas {}s": "Place {} · temps {}s",
+        "Poziom {}/{}   Punkty {}/{}   Ruchy {}": "Niveau {}/{}   Score {}/{}   Coups {}",
+        "Kombo ×{}!": "Combo ×{} !",
+        "Dotknij klejnot, potem sąsiedni – ułóż 3 w rzędzie": "Touchez une gemme puis sa voisine – alignez-en 3",
+        "Fala {}/{}   Złoto {}   Życia {}": "Vague {}/{}   Or {}   Vies {}",
+        "Dotknij pola: wieża (50) · dotknij wieży: ulepsz": "Touchez une case : tour (50) · touchez une tour : améliorer",
+        "Fale: {}/{}": "Vagues : {}/{}",
+        "Pokonany!": "Vaincu !",
+        "Mikstura: +4 życia": "Potion : +4 vie",
+        "Złoto +10": "Or +10",
+        "Masz klucz – szukaj schodów": "Vous avez la clé – trouvez l'escalier",
+        "Piętro {}": "Étage {}",
+        "Schody zamknięte – potrzebny klucz": "Escalier fermé – il faut la clé",
+        "Piętro {}/{}   Życie {}/{}   Złoto {}   {}": "Étage {}/{}   Vie {}/{}   Or {}   {}",
+        "· klucz": "· clé",
+        "Ruch: drążek / dotknij obok bohatera · wejdź na potwora, by walczyć": "Déplacer : stick / touchez à côté du héros · foncez sur un monstre pour combattre",
+        "Piętro {} · złoto {}": "Étage {} · or {}",
+        "Idealnie!": "Parfait !",
+        "Dobrze": "Bien",
+        "Seria {}": "Série {}",
+        "Utwór {}/{}   Punkty {}   Trafienia {}   Pudła {}": "Morceau {}/{}   Score {}   Réussis {}   Ratés {}",
+        "Dotknij toru, gdy nuta dotrze do linii": "Touchez la piste quand la note atteint la ligne",
+        "Punkty {} · najdłuższa seria {}": "Score {} · meilleure série {}",
+        "Studio {} przedstawia": "Le studio {} présente",
+        "Koniec": "Fin",
+        "Dotknij, aby obejrzeć jeszcze raz": "Touchez pour revoir",
+        "Studio {}": "Studio {}",
+    },
+}
+
+def tr(s, *args):
+    t = _TR.get(LANG, {}).get(s, s) if LANG != "pl" else s
+    return t.format(*args) if args else t
+
+state = "title"          # title → play → over / win
+state_t = 0
+best = 0
+
+def lerp(a, b, t):
+    return a + (b - a) * t
+
+def glitch(chance=1):
+    """Błędy w projekcie: im więcej, tym częściej coś „podskakuje” (jak w niedopracowanych grach)."""
+    return rnd() < BUGS * 0.0006 * chance
+
+def big_text(s, y, size=34, color="white"):
+    text(s, width() / 2 + 2, y + 2, size, (0, 0, 0, 0.5), "center")
+    text(s, width() / 2, y, size, color, "center")
+
+def panel(y, h):
+    rect(width() * 0.08, y, width() * 0.84, h, (0, 0, 0, 0.55))
+
+def pressed():
+    """Start / dalej: dotknięcie ekranu albo przycisk A / spacja / Enter."""
+    p = pad()
+    return bool(taps()) or p["a"] or key("space") or key("enter")
+
+_was = False
+def pressed_once():
+    global _was
+    now = pressed()
+    hit = now and not _was
+    _was = now
+    return hit
+
+def title_screen(hint):
+    panel(height() * 0.28, height() * 0.36)
+    big_text(TITLE, height() * 0.33, 34, ACCENT)
+    y = height() * 0.33 + 52
+    for l in C.get("intro", "").split("\n")[:3]:
+        text(l, width() / 2, y, 16, "white", "center")
+        y += 22
+    text(hint, width() / 2, height() * 0.55, 15, (1, 1, 1, 0.8), "center")
+    if math.sin(time() * 4) > 0:
+        big_text(tr("Dotknij, aby zacząć"), height() * 0.59, 20, "white")
+
+def end_screen(won, score_text):
+    panel(height() * 0.3, height() * 0.3)
+    big_text(tr("Wygrana!") if won else tr("Koniec gry"), height() * 0.34, 36, ACCENT if won else ENEMY)
+    text(score_text, width() / 2, height() * 0.34 + 58, 20, "white", "center")
+    if state_t > 1 and math.sin(time() * 4) > 0:
+        text(tr("Dotknij, aby zagrać jeszcze raz"), width() / 2, height() * 0.52, 17, "white", "center")
+
+def start_music():
+    music(C.get("seed", 1), 0.4 + SOUNDQ * 0.6)
+
+def hud(info):
+    rect(0, 0, width(), 62, (0, 0, 0, 0.45))
+    text(TITLE, 14, 10, 18, "white")
+    text(info, 14, 36, 15, ACCENT)

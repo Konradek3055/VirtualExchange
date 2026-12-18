@@ -1,6 +1,6 @@
 # VirtualExchange na Oracle Cloud (wersja serwerowa)
 
-Ten sam serwer gry co w wersji lokalnej (`start_server.ps1`), przygotowany do pracy w internecie przez całą dobę:
+Ten sam serwer gry co w wersji lokalnej (`tools/serwer/start_server.ps1`), przygotowany do pracy w internecie przez całą dobę:
 
 - **HTTPS:** Caddy sam zdobywa i odnawia darmowy certyfikat Let's Encrypt, więc hasła i klucze nie idą jawnym tekstem.
 - **Usługa systemowa:** uruchamia się po restarcie maszyny i podnosi się po awarii.

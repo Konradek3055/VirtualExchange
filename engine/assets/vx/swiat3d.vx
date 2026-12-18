@@ -1,0 +1,77 @@
+# Świat z prawdziwymi zasobami: modele glTF z animacją szkieletową, tekstury i mapy normalnych,
+# latarnie (światła punktowe), reflektor, bloom, zacienienie otoczenia, wyzwalacz, dźwięk z pliku i sprite'y 2D.
+import math
+
+class Lis(Behaviour):
+    def start(self):
+        self.t = 0
+        self.entity.play("Walk")
+
+    def update(self, dt):
+        e = self.entity
+        self.t += dt * 0.35
+        # chodzi w kółko; co jakiś czas biegnie (płynne przejście animacji)
+        r = 6
+        e.x = math.cos(self.t) * r
+        e.z = math.sin(self.t) * r - 2
+        e.ry = -math.degrees(self.t)
+        if int(self.t * 2) % 5 == 0:
+            e.play("Run", fade=0.3)
+            self.t += dt * 0.35
+        else:
+            e.play("Walk", fade=0.3)
+
+class Meta(Behaviour):
+    def on_trigger_enter(self, other):
+        if other.name == "lis":
+            global okrazenia
+            okrazenia += 1
+            play_sound("dzwieki/pling.wav", volume=0.6)
+            emit(self.entity.x, 1, self.entity.z, count=30, color="#ffe082", speed=4, life=0.8)
+
+okrazenia = 0
+klatka = 0.0
+
+def start():
+    sky("#0f1a33", "#d9824a")
+    sun(-0.8, -0.3, -0.2, color="#ff9a5c", power=0.45)
+    ambient("#36405a")
+    fog("#b86a45", 30, 90)
+    shadows(True, size=20)
+    bloom(0.7, 0.8)
+    ambient_occlusion(0.6)
+    vignette(0.35)
+    spawn("plane", 0, 0, 0, size=(60, 1, 60), texture="tekstury/trawa.png", uv_scale=12, roughness=0.95)
+    # mur z cegieł z mapą normalnych
+    for i in range(4):
+        spawn("cube", -7.5 + i * 5, 1.5, -10, size=(5, 3, 0.8), texture="tekstury/cegly.png", normal_map="tekstury/cegly_n.png", uv_scale=1, body="static")
+    for i in range(3):
+        spawn("cube", 9, 0.5 + i * 1.0, -5, size=1, texture="tekstury/drewno.png", body="dynamic", ry=i * 17)
+    # latarnie
+    for i, (x, z) in enumerate([(-6, 2), (6, 2), (0, -7)]):
+        spawn("cylinder", x, 1.5, z, size=(0.15, 3, 0.15), color="#2b2b2b", metal=0.8, roughness=0.4, body="static")
+        spawn("sphere", x, 3.1, z, size=0.35, color="#ffd58a", emissive=2.5, shadow=False)
+        spawn("light", x, 3.1, z, color="#ffb648", intensity=2.5, range=9)
+    # reflektor na mur
+    spawn("light", 0, 6, 0, light="spot", color="#9fd0ff", intensity=3, range=20, spot_angle=40, rx=35, ry=180)
+    lis = spawn("modele/lis.glb", 6, 0, -2, size=0.025, name="lis", body="kinematic", collider="capsule")
+    lis.add(Lis())
+    ludzik = spawn("modele/ludzik.glb", -3, 0, 0, size=1.6)
+    ludzik.play(0)
+    meta = spawn("cube", 6, 0.6, -2, size=(1.5, 1.2, 1.5), visible=False, trigger=True, name="meta")
+    meta.add(Meta())
+    camera(0, 5.5, 12, 0, 1, -2, fov=55)
+
+t = 0
+def update(dt):
+    global t, klatka
+    t += dt
+    klatka += dt * 8
+    camera(math.sin(t * 0.15) * 13, 5.5, math.cos(t * 0.15) * 13, 0, 1, -2)
+
+def draw():
+    text("VX Engine · zasoby", 16, 14, 24, "white")
+    text("glTF · animacje · tekstury · światła · bloom", 16, 44, 14, (1, 1, 1, 0.75))
+    sprite("sprite/moneta.png", 16, 70, 22, 22)
+    text(f"Okrążenia lisa: {okrazenia}", 46, 72, 16, "white")
+    sprite("sprite/postac.png", width() - 70, height() - 80, 54, 54, cols=4, frame=int(klatka))

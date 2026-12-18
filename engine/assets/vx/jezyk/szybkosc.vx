@@ -1,0 +1,16 @@
+# Mały test szybkości – porównaj: vx szybkosc.vx  oraz  python szybkosc.vx (ten sam kod działa w obu, bez Vec3)
+import time
+def suma_reszt(n):
+    t = 0
+    for i in range(n):
+        t += i * 2 % 7
+    return t
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+start = time.perf_counter()
+wynik = suma_reszt(3000000)
+srodek = time.perf_counter()
+f = fib(25)
+koniec = time.perf_counter()
+print("pętla 3 mln:", wynik, f"{(srodek - start) * 1000:.0f} ms")
+print("fib(25):", f, f"{(koniec - srodek) * 1000:.0f} ms")

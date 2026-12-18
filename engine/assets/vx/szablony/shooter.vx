@@ -1,0 +1,193 @@
+# Strzelanka 2D (kosmiczna / pionowa): fale wrogów, ulepszenia, boss co kilka fal.
+WAVES = max(3, min(12, C.get("waves", 6)))
+ENEMY_NAMES = C.get("enemy_names", ["Dron", "Łowca", "Kolos"])
+ship = None
+bullets = []
+foes = []
+shots = []
+bonus = []
+stars = []
+score = 0
+wave = 0
+wave_left = 0
+spawn_t = 0
+hp = 5
+power = 1
+
+class Ship:
+    def __init__(self):
+        self.x = width() / 2
+        self.y = height() - 140
+        self.cool = 0
+        self.inv = 0
+
+def reset():
+    global ship, bullets, foes, shots, bonus, score, wave, wave_left, hp, power
+    ship = Ship()
+    bullets = []
+    foes = []
+    shots = []
+    bonus = []
+    score = 0
+    wave = 0
+    wave_left = 0
+    hp = 5
+    power = 1
+
+def start():
+    use_pad(True, buttons=1)
+    reset()
+    for i in range(int(40 + 60 * ART)):
+        stars.append([uniform(0, width()), uniform(0, height()), uniform(0.3, 1)])
+    start_music()
+
+def next_wave():
+    global wave, wave_left
+    wave += 1
+    wave_left = 6 + wave * (1 + DIFF // 2)
+    sfx("level")
+
+def add_foe(boss=False):
+    kind = 2 if boss else (1 if rnd() < 0.25 + wave * 0.04 else 0)
+    foes.append({"x": uniform(40, width() - 40), "y": -30, "hp": [1, 3, 30 + wave * 5][kind] * (1 + DIFF // 3),
+                 "max": 0, "t": uniform(0, 6), "kind": kind, "cool": uniform(1, 3)})
+    foes[-1]["max"] = foes[-1]["hp"]
+
+def update(dt):
+    global state, state_t, spawn_t, score, wave_left, hp, power, best
+    state_t += dt
+    for s in stars:
+        s[1] = (s[1] + s[2] * (80 + SPEED * 30) * dt) % height()
+    if state == "title":
+        if pressed_once():
+            state = "play"
+            state_t = 0
+            next_wave()
+        return
+    if state != "play":
+        if state_t > 1 and pressed_once():
+            reset()
+            state = "play"
+            state_t = 0
+            next_wave()
+        return
+    p = pad()
+    mx = p["x"] + (1 if key("right") else 0) - (1 if key("left") else 0)
+    my = p["y"] + (1 if key("down") else 0) - (1 if key("up") else 0)
+    for t in touches():
+        mx = max(-1, min(1, (t[0] - ship.x) / 60))
+        my = max(-1, min(1, (t[1] - 90 - ship.y) / 60))
+    ship.x = clamp(ship.x + mx * (220 + SPEED * 30) * dt, 20, width() - 20)
+    ship.y = clamp(ship.y + my * 200 * dt, height() * 0.45, height() - 60)
+    ship.cool -= dt
+    ship.inv -= dt
+    if ship.cool <= 0:
+        for k in range(power):
+            bullets.append([ship.x + (k - (power - 1) / 2) * 12, ship.y - 20])
+        ship.cool = 0.18
+        sfx("pew")
+    for b in bullets:
+        b[1] -= 520 * dt
+    spawn_t -= dt
+    if wave_left > 0 and spawn_t <= 0:
+        wave_left -= 1
+        add_foe(wave_left == 0 and wave % 3 == 0)
+        spawn_t = max(0.25, 1.1 - wave * 0.06 - DIFF * 0.08)
+    for f in foes:
+        f["t"] += dt
+        sp = [70, 45, 25][f["kind"]] + DIFF * 10
+        f["y"] += sp * dt if f["kind"] != 2 or f["y"] < 160 else 0
+        f["x"] += math.sin(f["t"] * (2 if f["kind"] == 0 else 1)) * 70 * dt
+        if glitch():
+            f["x"] += uniform(-20, 20)
+        f["cool"] -= dt
+        if f["kind"] > 0 and f["cool"] <= 0:
+            f["cool"] = max(0.5, 2.2 - DIFF * 0.25) if f["kind"] == 1 else 0.6
+            dx = ship.x - f["x"]
+            dy = ship.y - f["y"]
+            d = max(1, math.sqrt(dx * dx + dy * dy))
+            shots.append([f["x"], f["y"], dx / d * 220, dy / d * 220])
+        r = [16, 20, 44][f["kind"]]
+        for b in bullets:
+            if abs(b[0] - f["x"]) < r and abs(b[1] - f["y"]) < r:
+                f["hp"] -= 1
+                b[1] = -100
+        if f["hp"] <= 0:
+            score += [10, 30, 300][f["kind"]]
+            sfx("boom")
+            if rnd() < 0.12 or f["kind"] == 2:
+                bonus.append([f["x"], f["y"]])
+        elif abs(ship.x - f["x"]) < r and abs(ship.y - f["y"]) < r and ship.inv <= 0:
+            hit()
+            f["hp"] = 0
+    for s in shots:
+        s[0] += s[2] * dt
+        s[1] += s[3] * dt
+        if abs(s[0] - ship.x) < 12 and abs(s[1] - ship.y) < 14 and ship.inv <= 0:
+            s[1] = height() + 100
+            hit()
+    for b in bonus:
+        b[1] += 90 * dt
+        if abs(b[0] - ship.x) < 22 and abs(b[1] - ship.y) < 22:
+            b[1] = height() + 100
+            power = min(4, power + 1)
+            score += 50
+            sfx("power")
+    bullets[:] = [b for b in bullets if b[1] > -20]
+    foes[:] = [f for f in foes if f["hp"] > 0 and f["y"] < height() + 40]
+    shots[:] = [s for s in shots if -20 < s[1] < height() + 20 and -20 < s[0] < width() + 20]
+    bonus[:] = [b for b in bonus if b[1] < height() + 20]
+    if wave_left == 0 and not foes:
+        if wave >= WAVES:
+            state = "win"
+            state_t = 0
+            best = max(best, score)
+            sfx("win")
+        else:
+            next_wave()
+
+def hit():
+    global hp, state, state_t, power
+    hp -= 1
+    power = max(1, power - 1)
+    ship.inv = 1.2
+    sfx("hit")
+    if hp <= 0:
+        state = "over"
+        state_t = 0
+        sfx("lose")
+
+def draw():
+    background(BG)
+    for s in stars:
+        circle(s[0], s[1], s[2] * 1.6, (1, 1, 1, s[2]))
+    for b in bullets:
+        rect(b[0] - 2, b[1] - 8, 4, 14, ACCENT)
+    for s in shots:
+        circle(s[0], s[1], 5, ENEMY)
+    for b in bonus:
+        circle(b[0], b[1], 11, ACCENT)
+        text("P", b[0], b[1] - 8, 14, BG, "center")
+    for f in foes:
+        r = [16, 20, 44][f["kind"]]
+        if f["kind"] == 0:
+            circle(f["x"], f["y"], r, ENEMY)
+        elif f["kind"] == 1:
+            tri(f["x"], f["y"] + r, f["x"] - r, f["y"] - r, f["x"] + r, f["y"] - r, ENEMY)
+        else:
+            circle(f["x"], f["y"], r, ENEMY)
+            circle(f["x"], f["y"], r * 0.6, BG)
+            rect(f["x"] - 40, f["y"] - r - 14, 80 * f["hp"] / f["max"], 6, ACCENT)
+            text(ENEMY_NAMES[-1], f["x"], f["y"] - r - 34, 14, "white", "center")
+        if ART > 0.5:
+            circle(f["x"] - r * 0.3, f["y"] - r * 0.2, r * 0.22, "white")
+            circle(f["x"] + r * 0.3, f["y"] - r * 0.2, r * 0.22, "white")
+    if state != "title" and (ship.inv <= 0 or math.sin(time() * 30) > 0):
+        tri(ship.x, ship.y - 22, ship.x - 18, ship.y + 16, ship.x + 18, ship.y + 16, MAIN)
+        if ART > 0.4:
+            circle(ship.x, ship.y + 20, 5 + math.sin(time() * 40) * 2, ACCENT)
+    hud(tr("Fala {}/{}   Punkty {}   Osłona {}   Moc {}", wave, WAVES, score, max(0, hp), power))
+    if state == "title":
+        title_screen(tr("Ruch: drążek / palec · strzały same"))
+    elif state in ("over", "win"):
+        end_screen(state == "win", tr("Punkty: {}", score))

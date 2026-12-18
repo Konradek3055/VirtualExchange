@@ -3,8 +3,15 @@ name: VirtualExchange Build
 on:
   push:
     branches: [main, beta, "feature/**"]
+    # Same zmiany w opisach nie budują APK od nowa.
+    paths-ignore: ["**.md", "public/**"]
   pull_request:
   workflow_dispatch:
+
+# Nowy push na tę samą gałąź przerywa poprzednie budowanie – nie płacimy za wynik, którego nikt nie użyje.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend:
@@ -43,6 +50,102 @@ jobs:
           }
           if ($failed) { exit 1 }
 
+  engine:
+    # Silnik VX (C++): testy języka i renderowanie przykładów bez okna (Mesa llvmpipe) → zrzuty
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Mesa (GLES/EGL bez GPU)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
+      - name: Build and test VX language
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wno-unused-parameter engine/src/vx/*.cpp engine/tests/vx_tests.cpp -o vx_tests
+          ./vx_tests
+      - name: VX pod sanitizerami (ASan + UBSan – błędy pamięci i niezdefiniowane zachowania)
+        run: |
+          g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wno-unused-parameter engine/src/vx/*.cpp engine/tests/vx_tests.cpp -o vx_asan
+          ./vx_asan
+      - name: Samodzielny język VX (vx) – przykłady z konsoli
+        run: |
+          g++ -std=c++20 -O2 -Wno-unused-parameter engine/src/vx/*.cpp engine/tools/vx_cli.cpp -o vx
+          echo Konrad | ./vx engine/assets/vx/jezyk/witaj.vx
+          ./vx engine/assets/vx/jezyk/szybkosc.vx
+          ./vx --check engine/assets/vx/jezyk/zgadywanka.vx
+      - name: Render examples headless
+        run: |
+          g++ -std=c++20 -O2 -DVXE_GLES -DVXE_NO_AUDIO_DEVICE -Wno-unused-parameter engine/src/vx/*.cpp engine/src/core/json.cpp engine/src/engine/*.cpp engine/src/app/visual.cpp engine/src/audio/audio.cpp engine/src/render/renderer.cpp engine/tools/headless.cpp -lEGL -lGLESv2 -lpthread -ldl -o vx_headless
+          pip install -q pillow
+          mkdir -p engine-shots
+          for f in engine/assets/vx/*.vx engine/assets/vx/*.vxp; do
+            n=$(basename "$f"); n=${n%.*}
+            EGL_PLATFORM=surfaceless ./vx_headless "$f" "engine-shots/$n" 240 720 1280 120
+          done
+          # gry i filmy z AI studia (każdy szablon z przykładowym opisem): muszą działać 600 klatek z „testerem” bez błędu
+          python3 tools/studio_ai_expected.py --scripts ai-games
+          for f in ai-games/*.vx; do
+            n=$(basename "$f" .vx)
+            EGL_PLATFORM=surfaceless ./vx_headless "$f" "engine-shots/ai_$n" 600 720 1280 300 fuzz || { echo "Szablon AI $n: błąd"; exit 1; }
+          done
+          python3 -c "
+          import glob
+          from PIL import Image
+          for f in glob.glob('engine-shots/*.ppm'):
+              Image.open(f).save(f[:-4] + '.png')
+          " || true
+          rm -f engine-shots/*.ppm
+      - uses: actions/upload-artifact@v6
+        with:
+          name: VX-Engine-screens
+          path: engine-shots/
+
+  vx-cli:
+    # Standalone VX language (vx) for every target platform – the same source on all of them
+    needs: engine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux x64
+        run: |
+          g++ -std=c++20 -O2 -Wno-unused-parameter engine/src/vx/*.cpp engine/tools/vx_cli.cpp -o vx-linux-x64
+          ./vx-linux-x64 engine/assets/vx/jezyk/szybkosc.vx
+      - name: Linux ARM64 (cross-compiled, run under QEMU)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq g++-aarch64-linux-gnu qemu-user > /dev/null
+          aarch64-linux-gnu-g++ -std=c++20 -O2 -static -Wno-unused-parameter engine/src/vx/*.cpp engine/tools/vx_cli.cpp -o vx-linux-arm64
+          echo VX | qemu-aarch64 ./vx-linux-arm64 engine/assets/vx/jezyk/witaj.vx
+      - name: Android ARM64 (NDK)
+        run: |
+          cmake -S engine -B build-android -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=24 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-android --target vx --parallel
+          cp build-android/vx vx-android-arm64
+          file vx-android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VX-language-cli
+          path: |
+            vx-linux-x64
+            vx-linux-arm64
+            vx-android-arm64
+
+  engine-pc:
+    # VX Engine na Windows: vxengine.exe + przykłady (artefakt do pobrania)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build (ten sam skrypt co na komputerze użytkownika)
+        shell: cmd
+        run: call engine\build_pc.bat Release nostart
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item -Recurse engine/out/VXEngine/* out/
+          Set-Content out/CZYTAJ.txt "VX Engine (PC) - edytor, gra, testy i API w jednym programie.`r`nvxengine.exe [projekt.vxp]  - edytor (bez argumentu otwiera examples/demo_projekt.vxp)`r`nvxengine.exe --play projekt.vxp  - sama gra`r`nvxengine.exe --test projekt.vxp --frames 300 --shot test.png  - test bez okna`r`nvxengine.exe --api projekt.vxp  - polecenia JSON dla AI`r`nOpis: VXENGINE.md"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: VXEngine-Windows
+          path: out/
+
   android:
     runs-on: ubuntu-latest
     steps:
@@ -61,7 +164,7 @@ jobs:
           set +o pipefail
           yes | "$SDKM" --licenses > /dev/null
           set -o pipefail
-          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0"
+          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - uses: gradle/actions/setup-gradle@v5
         with:
@@ -115,7 +218,11 @@ jobs:
           if-no-files-found: error
 
   screens:
-    # Zrzuty ekranu interfejsu (Robolectric). Nie blokuje budowania APK.
+    # Zrzuty ekranu interfejsu (Robolectric). Nie blokuje budowania APK. Oszczędza minuty CI w prywatnym repo:
+    # tylko na main, ręcznie (Run workflow) albo gdy opis commita zawiera [zrzuty].
+    if: >-
+      github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[zrzuty]')
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -134,7 +241,7 @@ jobs:
           set +o pipefail
           yes | "$SDKM" --licenses > /dev/null
           set -o pipefail
-          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0"
+          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - uses: gradle/actions/setup-gradle@v5
         with:

@@ -1,5 +1,5 @@
 {
-  "_info": "Lista serwerów online. Aplikacja czyta ten plik z GitHuba (gałąź main, potem beta) i sama łączy się z pierwszym działającym serwerem. Po zmianie adresu wystarczy poprawić url tutaj – nowe APK nie jest potrzebne. Adres musi zaczynać się od https://. Przykład wpisu: {\"name\": \"Serwer główny\", \"url\": \"https://gra.twojadomena.dpdns.org/\"}",
+  "_info": "Kopia listy serwerów wbudowywana w APK (na pierwszy start bez internetu). Aplikacja pobiera aktualną listę z publicznego repozytorium vxgra (servers.json) – adres serwera zmieniaj tam; tutaj tylko przed wydaniem nowego APK.",
   "format": 1,
   "servers": [
     {

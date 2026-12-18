@@ -233,7 +233,8 @@ def test_backfill_stops_cleanly_and_resumes(fresh):
 
 
 def test_incremental_candles_since(client):
-    insert_trades(600, symbols=("AAA",), step=20, seed=12)
+    # Historia sprzed doby: wynik nie zależy od tego, czy w trakcie testu zaczyna się nowa minuta (losowy błąd w CI).
+    insert_trades(600, symbols=("AAA",), step=20, seed=12, start=time.time() - 86400 - 600 * 20)
     full = client.get("/candles/AAA?limit=1000&interval=1m").json()
     assert len(full) > 100
     pivot = full[-5]["time"]

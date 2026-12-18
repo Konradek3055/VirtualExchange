@@ -61,12 +61,22 @@ import pl.virtualexchange.ui.VeTheme
 class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
-        Api.persistNow()      // gra offline zapisana przy każdym zejściu w tło, nie tylko przy zamknięciu ekranu
+        // Gra offline zapisana przy każdym zejściu w tło; w tle bez odpytywania serwera i bez gniazda (bateria).
+        Api.onBackground()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Api.onForeground()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Api.init(applicationContext)
+        val appAssets = applicationContext.assets
+        pl.virtualexchange.local.StudioAi.readTemplate = { n ->
+            try { appAssets.open("vx/szablony/$n").bufferedReader(Charsets.UTF_8).use { it.readText() } } catch (_: Exception) { null }
+        }
         pl.virtualexchange.ui.I18n.init(applicationContext)
         val firstLaunch = !IntroPrefs.seen(applicationContext)
         setContent {
@@ -98,7 +108,7 @@ private object Tab {
 }
 
 /** Ekrany otwierane nad sekcją (z przyciskiem wstecz). */
-private enum class Overlay { INSTRUMENT, SETTINGS, ECONOMY, CHAT, NOTIFICATIONS, PROFILE, CHANGELOG, ADMIN, DEV, ARCADE }
+private enum class Overlay { INSTRUMENT, SETTINGS, ECONOMY, CHAT, NOTIFICATIONS, PROFILE, CHANGELOG, ADMIN, DEV, ARCADE, STUDIO, VXENGINE }
 
 @Composable
 fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
@@ -110,7 +120,7 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
     fun open(name: String) {
         overlay = when (name) {
             "chat" -> Overlay.CHAT; "notifications" -> Overlay.NOTIFICATIONS; "profile" -> { profileOf = null; Overlay.PROFILE }
-            "changelog" -> Overlay.CHANGELOG; "admin" -> Overlay.ADMIN; "dev" -> Overlay.DEV
+            "changelog" -> Overlay.CHANGELOG; "admin" -> Overlay.ADMIN; "dev" -> Overlay.DEV; "studio" -> Overlay.STUDIO; "vx" -> Overlay.VXENGINE
             "intro" -> { onReplayIntro(); overlay }
             else -> null
         }
@@ -124,10 +134,16 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
     }
     // Tryb online: serwer z listy (albo wpisany ręcznie) ustalamy przy starcie, a po błędach sieci szukamy go
     // od nowa – po zmianie adresu serwera gracz nie musi nic wpisywać ani instalować nowego APK.
+    // Nowa wersja aplikacji z GitHuba (co najwyżej co 6 h, działa też offline, gdy jest internet).
+    LaunchedEffect(Unit) {
+        Api.latestRelease()?.takeIf { pl.virtualexchange.data.UpdateCheck.newer(it.version, pl.virtualexchange.ui.APP_VERSION) }
+            ?.let { store.update = it }
+    }
     LaunchedEffect(Unit) {
         if (!Api.offline && Api.ensureServer()) store.refreshAll()
         while (true) {
             kotlinx.coroutines.delay(10_000)
+            if (!Api.inForeground) continue
             if (Api.shouldRecheckServer() && Api.ensureServer(force = true)) {
                 Api.connect(store.selected)
                 store.refreshAll()
@@ -160,7 +176,7 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
             }
         },
         bottomBar = {
-            if (overlay != Overlay.INSTRUMENT && overlay != Overlay.CHAT && overlay != Overlay.ARCADE) TvBottomBar(tab) { tab = it; overlay = null }
+            if (overlay != Overlay.INSTRUMENT && overlay != Overlay.CHAT && overlay != Overlay.ARCADE && overlay != Overlay.VXENGINE) TvBottomBar(tab) { tab = it; overlay = null }
         },
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize().background(Tv.Bg)) {
@@ -210,7 +226,15 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
                 }
                 Overlay.DEV -> Column {
                     TvBackHeader("Panel diagnostyczny", onBack = { overlay = Overlay.SETTINGS })
-                    DevScreen(store) { overlay = Overlay.ARCADE }
+                    DevScreen(store, onArcade = { overlay = Overlay.ARCADE }, onAdmin = { overlay = Overlay.ADMIN })
+                }
+                Overlay.VXENGINE -> Column {
+                    TvBackHeader("Silnik gier VX", onBack = { overlay = null })
+                    pl.virtualexchange.vxengine.VxEditor()
+                }
+                Overlay.STUDIO -> Column {
+                    TvBackHeader("Studio gier i animacji", onBack = { overlay = null })
+                    pl.virtualexchange.ui.StudioScreen(store)
                 }
                 Overlay.ARCADE -> GpuArcade(listOf("NX 4090", "NX 3070"), 197.0, 460.0) { overlay = Overlay.DEV }
                 Overlay.ECONOMY -> Column {
@@ -239,7 +263,7 @@ fun ExchangeApp(onReplayIntro: () -> Unit = {}) {
                     Tab.MINING -> MiningScreen(store, onTrade = { symbol ->
                         store.selected = symbol; store.tradeSide = "sell"; tab = Tab.TRADE
                     })
-                    Tab.FIRMS -> TvCompanyTab(store, scope)
+                    Tab.FIRMS -> TvCompanyTab(store, scope, onStudio = { overlay = Overlay.STUDIO })
                     else -> TvPortfolioTab(
                         store, scope,
                         onOpen = openInstrument,

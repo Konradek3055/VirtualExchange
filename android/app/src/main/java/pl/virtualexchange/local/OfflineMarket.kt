@@ -68,6 +68,10 @@ class OfflineMarket(
             listOf("silicon_pit" to 3, "silicon_pit" to 3, "foundry" to 2), listOf(0 to 2, 1 to 2), "350000", mapOf("litho" to 0.2, "wafers" to 30.0)),
         GiantSpec("NRVA", "Nerovia", "Akceleratory AI dla centrów danych; bez wafli Formosy staje.",
             listOf("gpu_lab" to 2, "store" to 2), listOf(0 to 1), "250000", mapOf("wafers" to 20.0)),
+        GiantSpec("CRTX", "Coretex", "Procesory do komputerów i serwerów; tnie wafle Formosy.",
+            listOf("cpu_fab" to 2, "store" to 1), listOf(0 to 1), "200000", mapOf("wafers" to 15.0)),
+        GiantSpec("MMRA", "Memora", "Pamięć RAM z wafli Formosy i własnego krzemu.",
+            listOf("silicon_pit" to 2, "ram_fab" to 2, "store" to 1), listOf(0 to 1, 1 to 2), "150000", mapOf("wafers" to 10.0)),
     )
     private val giantSymbols = giants.map { it.symbol }.toSet()
     private val contracts = ArrayList<JSONObject>()
@@ -129,6 +133,45 @@ class OfflineMarket(
     @Synchronized
     fun aiView(): JSONObject = aiLab.view(aiBank, aiNowMin())
 
+    /** Studio gier i animacji offline (logika 1:1 z serwerem, patrz Studios.kt). */
+    private val studio = OfflineStudio()
+    private val studioBank = object : StudioBank {
+        override fun cashCents(): Long =
+            (engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO).movePointRight(2).toLong()
+        override fun toHouseholds(cents: Long): Long {
+            val amount = BigDecimal.valueOf(min(cents, cashCents()).coerceAtLeast(0L), 2)
+            playerPays(amount, "households")
+            return amount.movePointRight(2).toLong()
+        }
+        override fun fromHouseholds(cents: Long): Long {
+            val amount = BigDecimal.valueOf(cents, 2).min(householdPool.max(BigDecimal.ZERO))
+            if (amount.signum() <= 0) return 0L
+            householdPool = householdPool.subtract(amount)
+            engine.grantAsset(playerId, LocalEngine.USD, amount)
+            return amount.movePointRight(2).toLong()
+        }
+    }
+
+    private fun studioNowMin(): Double {
+        if (mining.startedAt == 0L) mining.startedAt = simNow
+        return aiNowMin()
+    }
+
+    @Synchronized
+    fun studioView(): JSONObject = studio.view(studioNowMin())
+
+    @Synchronized
+    fun studioAction(op: String, body: JSONObject): JSONObject = studio.action(studioBank, op, body, studioNowMin())
+
+    @Synchronized
+    fun studioStore(kind: String): JSONObject = studio.store(kind, studioNowMin())
+
+    @Synchronized
+    fun studioStoreAction(id: Long, op: String): JSONObject = when (op) {
+        "play" -> studio.play(id, studioNowMin())
+        else -> throw pl.virtualexchange.data.ApiError("Kupowanie i oceny gier innych graczy działają w trybie online", 400)
+    }
+
     @Synchronized
     fun aiAction(op: String, body: JSONObject): JSONObject {
         if (mining.startedAt == 0L) mining.startedAt = simNow
@@ -155,6 +198,8 @@ class OfflineMarket(
         Seed("LTHV", "Lithova Systems", "500", "680"),
         Seed("FRMS", "Formosa Foundry", "2400", "180"),
         Seed("NRVA", "Nerovia", "9500", "140"),
+        Seed("CRTX", "Coretex", "6000", "95"),
+        Seed("MMRA", "Memora", "5000", "60"),
         Seed("INTC", "Intel (symulacja)", "100000", "30"),
         Seed("JPM", "JPMorgan Chase (symulacja)", "100000", "225"),
         Seed("KO", "Coca-Cola (symulacja)", "100000", "63"),
@@ -260,6 +305,7 @@ class OfflineMarket(
             val added = ensureStarterAssets()
             ensureGiants()
             mining.load(restoredState.optJSONObject("mining"))
+            studio.load(restoredState.optJSONObject("studio"))
             restoredState.optJSONObject("botCost")?.let { o -> o.keys().forEach { k -> botCost[k] = o.optDouble(k, 0.0) } }
             restoredState.optJSONObject("botQty")?.let { o -> o.keys().forEach { k -> botQty[k] = o.optDouble(k, 0.0) } }
             aiLab.load(restoredState.optJSONObject("ai_lab"))?.let { legacy ->
@@ -323,6 +369,7 @@ class OfflineMarket(
             .put("fundamentals", JSONObject().also { f -> fundamentals.forEach { (k, v) -> f.put(k, v) } })
             .put("mining", mining.toJson())
             .put("ai_lab", aiLab.toJson())
+            .put("studio", studio.toJson() ?: JSONObject.NULL)
             .put("botCost", JSONObject().also { o -> botCost.forEach { (k, v) -> o.put(k, v) } })
             .put("botQty", JSONObject().also { o -> botQty.forEach { (k, v) -> o.put(k, v) } })
             .put("lastEconomyTick", lastEconomyTick)
@@ -1286,6 +1333,7 @@ class OfflineMarket(
         val stepMs = if (simulatedMs > 0L) simulatedMs else GAME_STEP_MS
         miningTick(stepMs)
         aiLab.step(aiBank, stepMs / HOUR_MS.toDouble(), aiNowMin(), gameTimeLabel(), playerEmployees())
+        if (studio.state != null) studio.step(studioBank, stepMs / HOUR_MS.toDouble(), studioNowMin())
         engine.prune()
     }
 
@@ -2576,6 +2624,8 @@ class OfflineMarket(
         seed("SLCA", "LTHV", "chips", 1.0)
         seed("LTHV", "FRMS", "litho", 0.004)
         seed("FRMS", "NRVA", "wafers", 3.0)
+        seed("FRMS", "CRTX", "wafers", 2.0)
+        seed("FRMS", "MMRA", "wafers", 1.0)
     }
 
     private fun newContract(seller: String, buyer: String, good: String, qty: Double, price: BigDecimal,
@@ -2831,6 +2881,81 @@ class OfflineMarket(
         return "dzień $day, %02d:%02d".format(minutes / 60, minutes % 60)
     }
 
+    private fun gameMinutes(): Double = (simNow - mining.startedAt).coerceAtLeast(0L) / 60_000.0
+
+    /** Wypłata z kasy gospodarstw domowych na konto gracza (tyle, ile jest). */
+    private fun paidByHouseholds(cents: Long): BigDecimal {
+        var amount = BigDecimal.valueOf(cents).movePointLeft(2)
+        if (amount > householdPool) amount = householdPool.max(BigDecimal.ZERO)
+        if (amount.signum() <= 0) return BigDecimal.ZERO
+        householdPool = householdPool.subtract(amount)
+        engine.grantAsset(playerId, LocalEngine.USD, amount)
+        return amount
+    }
+
+    /** Kara gracza dla gospodarstw domowych (tyle, ile ma na koncie). */
+    private fun penaltyToHouseholds(cents: Long): BigDecimal {
+        val cash = engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO
+        val amount = BigDecimal.valueOf(cents).movePointLeft(2).min(cash)
+        if (amount.signum() <= 0) return BigDecimal.ZERO
+        playerPays(amount, "households")
+        return amount
+    }
+
+    /** Farma obliczeń i hosting (jak mining._compute_hour): płacą firmy z gospodarki, kary tam wracają. */
+    private fun computeTick(hours: Double) {
+        if (mining.devices.none { MiningCatalog.hw(it.model)?.kind == "cpu" } && mining.compute == null) return
+        val st = Compute.load(mining.compute)
+        val now = gameMinutes()
+        Compute.refreshOffers(st, playerId.toLong(), now, mining.cpuCoresOf("compute"))
+        val stopped = mining.tripped || mining.noPower
+        val (done, failed) = Compute.work(st, if (stopped) 0.0 else (mining.cpuCores["compute"] ?: 0.0) * hours, now)
+        var earned = 0.0
+        done.forEach { j ->
+            val got = paidByHouseholds(j.optLong("reward_cents"))
+            earned += got.toDouble()
+            mining.event(simNow, "Ukończono zlecenie „${j.optString("title")}” dla ${j.optString("client")}: +${fmt2(got)} USD.", "good")
+        }
+        failed.forEach { j ->
+            val paid = penaltyToHouseholds(j.optLong("penalty_cents"))
+            st.put("penalties_cents", st.optLong("penalties_cents") + paid.movePointRight(2).toLong())
+            mining.event(simNow, "Minął termin zlecenia „${j.optString("title")}” – kara ${fmt2(paid)} USD dla ${j.optString("client")}.", "bad")
+        }
+        val cents = Compute.hostingHour(st, if (stopped) 0.0 else mining.cpuCores["hosting"] ?: 0.0, mining.hostingUp && !stopped, hours)
+        if (cents > 0) earned += paidByHouseholds(cents).toDouble()
+        if (earned > 0) mining.hourAcc.put("revenue", mining.hourAcc.optDouble("revenue", 0.0) + earned)
+        mining.compute = st
+    }
+
+    /** Widok farmy obliczeń i hostingu (jak mining._compute_view). */
+    private fun computeView(): JSONObject {
+        val st = Compute.load(mining.compute)
+        val now = gameMinutes()
+        val compute = mining.cpuCoresOf("compute"); val hosting = mining.cpuCoresOf("hosting")
+        Compute.refreshOffers(st, playerId.toLong(), now, compute)
+        fun arr(a: JSONArray) = (0 until a.length()).map { a.getJSONObject(it) }
+        val offers = JSONArray(arr(st.getJSONArray("offers")).map { o ->
+            JSONObject(o.toString()).put("reward", o.optLong("reward_cents") / 100.0).put("penalty", o.optLong("penalty_cents") / 100.0)
+                .put("need_hours", if (compute > 0) Math.round(o.optLong("core_hours").toDouble() / compute * 10) / 10.0 else JSONObject.NULL)
+        })
+        val active = JSONArray(arr(st.getJSONArray("active")).map { j ->
+            JSONObject(j.toString()).put("reward", j.optLong("reward_cents") / 100.0).put("penalty", j.optLong("penalty_cents") / 100.0)
+                .put("hours_left", Math.round(max(0.0, j.optDouble("deadline") - now) / 6.0) / 10.0)
+                .put("pct", Math.round(1000.0 * j.optDouble("progress") / max(1L, j.optLong("core_hours"))) / 10.0)
+        })
+        val h = st.getJSONObject("hosting")
+        return JSONObject().put("cores", JSONObject().put("compute", compute).put("hosting", hosting))
+            .put("active_cores", JSONObject(mining.cpuCores as Map<*, *>)).put("offers", offers).put("active", active)
+            .put("max_active", Compute.MAX_ACTIVE).put("done", st.optInt("done")).put("failed", st.optInt("failed"))
+            .put("earned", st.optLong("earned_cents") / 100.0).put("penalties", st.optLong("penalties_cents") / 100.0)
+            .put("refresh_hours", Math.round((Compute.REFRESH_HOURS - (now / 60.0) % Compute.REFRESH_HOURS) * 10) / 10.0)
+            .put("hosting", JSONObject().put("plan_price", h.optInt("plan_cents") / 100.0)
+                .put("market_price", Compute.MARKET_PLAN_CENTS / 100.0).put("plans", (hosting / Compute.PLAN_CORES).toInt())
+                .put("occupied", Math.round(h.optDouble("occupied") * 10) / 10.0).put("reputation", Math.round(h.optDouble("reputation") * 10) / 10.0)
+                .put("earned", h.optLong("earned_cents") / 100.0).put("last_hour", h.optLong("last_hour_cents") / 100.0)
+                .put("plan_cores", Compute.PLAN_CORES).put("up", mining.hostingUp))
+    }
+
     /** Wypłata z konta gracza na rzecz gospodarki (prąd, czynsz, sprzęt) – pieniądz nie znika. */
     private fun playerPays(amount: BigDecimal, to: String, seller: JSONObject? = null) {
         if (amount.signum() <= 0) return
@@ -2892,7 +3017,14 @@ class OfflineMarket(
             }
         }
         val playerHash = HashMap<String, Double>()
-        active.forEach { u -> playerHash[u.coin] = (playerHash[u.coin] ?: 0.0) + u.hash * throttle }
+        active.filter { !it.cpu }.forEach { u -> playerHash[u.coin] = (playerHash[u.coin] ?: 0.0) + u.hash * throttle }
+        // Serwery CPU: rdzenie, które naprawdę liczyły, i czy hosting działał bez przerwy (jak mining._farm_hour).
+        mining.cpuCores = listOf("compute", "hosting").associateWith { role ->
+            active.filter { it.cpu && it.device.cpuRole() == role }.sumOf { it.cores * throttle }
+        }
+        val hostingUnits = all.filter { it.cpu && it.device.cpuRole() == "hosting" }
+        mining.hostingUp = hostingUnits.isNotEmpty() && hostingUnits.all { u -> active.any { it.device === u.device } } && throttle > 0.6
+        computeTick(hours)
 
         // Sieci: bloki, nagrody, trudność, halving.
         val companyFarms = companyDevelopment.values.filter { it.optDouble("farm_hash", 0.0) > 0.0 } +
@@ -3009,6 +3141,7 @@ class OfflineMarket(
         val factor = when (hw.kind) {
             "gpu" -> sqrt(commodities.priceOf("gpu").toDouble() / (ProdCatalog.good("gpu")?.basePrice?.toDouble() ?: 1800.0))
             "asic" -> sqrt(commodities.priceOf("chips").toDouble() / (ProdCatalog.good("chips")?.basePrice?.toDouble() ?: 55.0))
+            "cpu" -> sqrt(commodities.priceOf("cpu").toDouble() / (ProdCatalog.good("cpu")?.basePrice?.toDouble() ?: 320.0))
             else -> 1.0
         }.coerceIn(0.7, 2.2)
         return BigDecimal.valueOf(hw.price * factor).setScale(2, RoundingMode.HALF_UP)
@@ -3071,6 +3204,7 @@ class OfflineMarket(
                 })
                 .put("unit_watts", unit?.watts ?: if (rigUnit != null && rigUnit.hash > 0) hw.watts * MiningCatalog.modeWatts(rigUnit.device.mode) else 0.0)
                 .put("unit_hash", if (hw.kind == "gpu") gpuHash else (unit?.hash ?: 0.0) * throttle)
+                .put("cores", hw.cores).also { o -> if (hw.kind == "cpu") o.put("role", d.cpuRole()) }
                 .put("algo", rigUnit?.algo ?: unit?.algo ?: "")
                 .put("resale", resaleValue(d).toDouble()).put("repair_cost", repairCost(d).toDouble()))
         }
@@ -3088,13 +3222,14 @@ class OfflineMarket(
         MiningCatalog.hardware.forEach { hw ->
             if (hw.kind == "server") return@forEach              // serwery AI kupuje się w serwerowni (z wyborem części)
             val stock = vendorStock(hw)
-            val (vendor, _, _) = vendorOf(hw)
+            val (vendor, _, _) = if (hw.kind == "cpu") Triple("CRTX", null, "") else vendorOf(hw)
+            val inStock = when (hw.kind) { "rig" -> true; "cpu" -> cpuPartsInStock(hw); else -> stock >= hw.units }
             val (note, o) = outlook[hw.id] ?: (hw.note to null)
             shop.put(JSONObject().put("id", hw.id).put("kind", hw.kind).put("name", hw.name).put("watts", hw.watts)
                 .put("price", hardwarePrice(hw).toDouble()).put("note", note).put("slots", hw.slots).put("psu", hw.psu)
                 .put("outlook", o?.toJson() ?: JSONObject.NULL)
                 .put("hash", JSONObject().also { o -> hw.hash.forEach { (k, v) -> o.put(k, v) } })
-                .put("vendor", vendor).put("in_stock", hw.kind == "rig" || stock >= hw.units)
+                .put("vendor", vendor).put("in_stock", inStock).put("short", !inStock).put("cores", hw.cores)
                 .put("segment", hw.segment).put("vram", hw.vram).put("tflops", hw.tflops).put("bw", hw.bw).put("fp8", hw.fp8)
                 .put("sxm", hw.sxm).put("server_only", hw.sxm).put("fabric", if (hw.kind == "rig") "risers" else "")
                 .put("import_price", hardwarePrice(hw).multiply(ProdCatalog.IMPORT_PREMIUM).setScale(2, RoundingMode.HALF_UP).toDouble()))
@@ -3127,9 +3262,26 @@ class OfflineMarket(
             .put("mined_usd_total", mining.minedUsdTotal).put("power_cost_total", mining.powerCostTotal)
             .put("cash", engine.accounts[playerId]?.bal(LocalEngine.USD)?.available?.toDouble() ?: 0.0)
             .put("coins", coins).put("devices", devices).put("shop", shop).put("locations", locations)
+            .put("compute", computeView()).put("shop_info", JSONObject().put("chain", supplyChainView()))
             .put("history", JSONArray().also { a -> mining.history.forEach { a.put(it) } })
             .put("events", JSONArray().also { a -> mining.events.forEach { a.put(it) } })
             .put("cooling_names", JSONArray().also { a -> MiningCatalog.coolingNames.forEach { a.put(it) } })
+    }
+
+    /** Łańcuch dostaw sprzętu z gigantów gry (jak supply.view na serwerze): kto działa i co ma na magazynie. */
+    private fun supplyChainView(): JSONArray {
+        val rows = listOf("LTHV" to "litho", "FRMS" to "wafers", "NRVA" to "gpu", "CRTX" to "cpu", "MMRA" to "ram", "SLCA" to "chips")
+        return JSONArray(rows.mapNotNull { (sym, good) ->
+            val st = companyDevelopment[sym] ?: return@mapNotNull null
+            val report = networkOf(st)
+            val reports = report.json.optJSONObject("report")
+            val made = reports?.keys()?.asSequence()?.sumOf { k -> reports.optJSONObject(k)?.optJSONObject("produced")?.optDouble(good, 0.0) ?: 0.0 } ?: 0.0
+            JSONObject().put("symbol", sym).put("name", st.optString("name", sym)).put("good", good)
+                .put("description", giants.firstOrNull { it.symbol == sym }?.description ?: "")
+                .put("status", if (made > 0 || (report.stock[good] ?: 0.0) > 0) "działa" else "brak towaru")
+                .put("outage_hours", 0).put("per_hour", Math.round(made * 1000) / 1000.0)
+                .put("pool", Math.round((report.stock[good] ?: 0.0) * 10) / 10.0)
+        })
     }
 
     private fun resaleValue(d: MiningDevice): BigDecimal {
@@ -3144,6 +3296,50 @@ class OfflineMarket(
         return BigDecimal.valueOf(hardwarePrice(hw).toDouble() * share).setScale(2, RoundingMode.HALF_UP)
     }
 
+    /** Dostawcy części serwera CPU: procesory od Coretexu, pamięć od Memory. */
+    private val CPU_VENDORS = mapOf("cpu" to "CRTX", "ram" to "MMRA")
+
+    /** Czy obaj dostawcy mają części na jeden serwer CPU (inaczej import z dopłatą). */
+    private fun cpuPartsInStock(hw: MiningCatalog.Hardware): Boolean = hw.parts.all { (good, q) ->
+        val st = companyDevelopment[CPU_VENDORS[good]]
+        st != null && (networkOf(st).stock[good] ?: 0.0) >= q
+    }
+
+    /** Serwer CPU: płacimy dostawcom części (proporcjonalnie do wartości), a bez towaru – import z dopłatą. */
+    private fun buyCpuServer(hw: MiningCatalog.Hardware): MiningDevice {
+        val loc = mining.loc()
+        if (mining.usedSlots() >= loc.slots) throw EngineError("${loc.name}: brak wolnych miejsc (${loc.slots}). Kup większą lokalizację.")
+        val inStock = cpuPartsInStock(hw)
+        var price = hardwarePrice(hw)
+        if (!inStock) price = price.multiply(ProdCatalog.IMPORT_PREMIUM).setScale(2, RoundingMode.HALF_UP)
+        val cash = engine.accounts[playerId]?.bal(LocalEngine.USD)?.available ?: BigDecimal.ZERO
+        if (cash < price) throw EngineError("Potrzebujesz ${fmt2(price)} USD")
+        if (inStock) {
+            val values = hw.parts.mapValues { (good, q) -> commodities.priceOf(good).toDouble() * q }
+            val total = values.values.sum().coerceAtLeast(1e-9)
+            var left = price
+            hw.parts.entries.forEachIndexed { i, (good, q) ->
+                val st = companyDevelopment[CPU_VENDORS[good]]!!
+                val net = networkOf(st)
+                net.stock[good] = (net.stock[good] ?: 0.0) - q
+                net.save()
+                val part = if (i == hw.parts.size - 1) left
+                    else price.multiply(BigDecimal.valueOf(values[good]!! / total)).setScale(2, RoundingMode.HALF_UP)
+                left = left.subtract(part)
+                playerPays(part, "economy", st)
+                commodities.addDemand(good, q); commodities.addSold(good, q)
+            }
+        } else {
+            playerPays(price, "economy")
+            hw.parts.forEach { (good, q) -> commodities.addDemand(good, q) }
+        }
+        mining.seq += 1
+        val d = MiningDevice(mining.seq, hw.id)
+        d.installed = true; d.role = "compute"
+        mining.devices.add(d)
+        return d
+    }
+
     /** Operacje gracza w kopalni. */
     /**
      * Zakup sprzętu od dostawcy z gospodarki (karty – Nerovia, ASIC – Sileka; brak towaru = import z dopłatą).
@@ -3156,6 +3352,10 @@ class OfflineMarket(
         val loc = mining.loc()
         val bought = ArrayList<MiningDevice>()
         repeat(qty) {
+            if (hw.kind == "cpu") {
+                bought.add(buyCpuServer(hw))
+                return@repeat
+            }
             val (vendor, st, good) = vendorOf(hw)
             val inStock = st != null && (networkOf(st).stock[good] ?: 0.0) >= hw.units
             var price = hardwarePrice(hw)
@@ -3235,6 +3435,7 @@ class OfflineMarket(
             "coin" -> {
                 val d = device(); val coin = MiningCatalog.coin(body.optString("coin")) ?: throw EngineError("Nieznana moneta")
                 val hw = MiningCatalog.hw(d.model)!!
+                if (hw.kind == "cpu") throw EngineError("Serwer CPU nie kopie – ustaw mu rolę: obliczenia albo hosting")
                 if (hw.kind == "asic" && coin.algo != "SHA-256") throw EngineError("ASIC kopie tylko SHA-256")
                 if (hw.kind == "rig" && coin.algo == "SHA-256") throw EngineError("Karty graficzne nie kopią opłacalnie SHA-256 – do Bitcoina potrzebny jest ASIC")
                 d.coin = coin.symbol
@@ -3281,6 +3482,42 @@ class OfflineMarket(
                 mining.event(simNow, "${loc.name}: ${MiningCatalog.coolingNames[level + 1]}.")
             }
             "reset_breaker" -> mining.tripped = false
+            "cpu_role" -> {
+                val d = device(); val role = body.optString("role")
+                if (MiningCatalog.hw(d.model)?.kind != "cpu" || role !in listOf("compute", "hosting"))
+                    throw EngineError("Rola dotyczy serwerów CPU: obliczenia albo hosting")
+                d.role = role
+            }
+            "job_accept", "job_drop", "hosting_price" -> {
+                val st = Compute.load(mining.compute)
+                Compute.refreshOffers(st, playerId.toLong(), gameMinutes(), mining.cpuCoresOf("compute"))
+                when (op) {
+                    "job_accept" -> {
+                        if (mining.cpuCoresOf("compute") == 0L) throw EngineError("Najpierw kup serwer CPU i ustaw go na obliczenia")
+                        val job = try { Compute.accept(st, body.optLong("id", -1), gameMinutes()) }
+                            catch (e: IllegalArgumentException) { throw EngineError(e.message ?: "Nie można przyjąć zlecenia") }
+                        mining.event(simNow, "Przyjęto zlecenie „${job.optString("title")}” dla ${job.optString("client")} (termin ${job.optLong("hours")} h gry).")
+                    }
+                    "job_drop" -> {
+                        val active = st.getJSONArray("active")
+                        val idx = (0 until active.length()).firstOrNull { active.getJSONObject(it).optLong("id") == body.optLong("id", -1) }
+                            ?: throw EngineError("Nie ma takiego zlecenia w toku")
+                        val job = active.getJSONObject(idx)
+                        val paid = penaltyToHouseholds(job.optLong("penalty_cents"))
+                        active.remove(idx)
+                        st.put("failed", st.optInt("failed") + 1)
+                        st.put("penalties_cents", st.optLong("penalties_cents") + paid.movePointRight(2).toLong())
+                        mining.event(simNow, "Zerwano zlecenie „${job.optString("title")}” – kara ${fmt2(paid)} USD.", "bad")
+                    }
+                    else -> {
+                        val cents = Math.round(body.optDouble("price", 0.0) * 100).toInt()
+                        if (cents !in 5..Compute.MAX_PLAN_CENTS)
+                            throw EngineError("Cena abonamentu: od 0,05 do ${"%.2f".format(Compute.MAX_PLAN_CENTS / 100.0)} USD za godzinę")
+                        st.getJSONObject("hosting").put("plan_cents", cents)
+                    }
+                }
+                mining.compute = st
+            }
             else -> throw EngineError("Nieznana operacja kopalni")
         }
         return miningView()

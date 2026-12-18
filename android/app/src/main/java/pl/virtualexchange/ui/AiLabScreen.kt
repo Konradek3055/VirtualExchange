@@ -93,6 +93,7 @@ fun AiLabPanel(store: Store, onFarm: () -> Unit) {
 
     LaunchedEffect(Unit) {
         while (true) {
+            if (!pl.virtualexchange.data.Api.inForeground) { kotlinx.coroutines.delay(1000); continue }  // w tle bez odpytywania
             try {
                 view = Api.getObject("ai", auth = true)
                 error = ""

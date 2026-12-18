@@ -1,0 +1,241 @@
+# Film animowany 3D: ujęcia z CONFIG["shots"] (miejsce, kto mówi, kwestia, ruch, kamera). Dotknij – następne ujęcie.
+SHOTS = C.get("shots", [])
+CAST = C.get("cast", [])
+STUDIO = C.get("studio", "")
+if not CAST:
+    CAST = [{"name": "Bohater", "color": MAIN, "kind": "kid"}, {"name": "Przyjaciel", "color": ACCENT, "kind": "animal"}]
+if not SHOTS:
+    SHOTS = [{"place": "forest", "who": 0, "line": "Dzień dobry!", "action": "wave", "camera": "wide"}]
+PLACES = {
+    "forest": ("#5aa0e6", "#d8ecd0", "#6d9f58", "tree"),
+    "city": ("#7fa7d6", "#e9eef5", "#8c8f96", "house"),
+    "space": ("#05060f", "#1a1f3a", "#4b4f63", "star"),
+    "beach": ("#4fb3ff", "#fff3d6", "#e8d39b", "palm"),
+    "home": ("#c9a27e", "#f3e3cf", "#a47552", "furniture"),
+    "castle": ("#6d6fb0", "#e2d6f0", "#7d7f86", "tower"),
+    "night": ("#0b1230", "#36406b", "#2f4a3a", "tree"),
+    "snow": ("#9cc3e6", "#f5fbff", "#f2f6fa", "tree"),
+}
+shot = -1
+shot_t = 0
+SHOT_LEN = 4.2
+actors = []
+letters = 0
+ended = False
+
+class Actor:
+    def __init__(self, info, x):
+        col = info.get("color", MAIN)
+        kind = info.get("kind", "kid")
+        self.name = info.get("name", "?")
+        self.home = x
+        self.parts = []
+        tall = 1.0 if kind != "animal" else 0.7
+        self.body = spawn("capsule", x, 0.9 * tall, 0, size=(0.9, 1.4 * tall, 0.9), color=col)
+        self.head = spawn("sphere", x, 1.9 * tall, 0, size=0.95 if kind != "robot" else (0.9, 0.8, 0.9), color=col if kind != "kid" else PAL.get("skin", "#f2c9a0"))
+        if kind == "robot":
+            self.head.shape = "cube"
+        self.eyes = [spawn("sphere", x, 1.95 * tall, 0.42, size=0.18, color="white") for i in range(2)]
+        self.pupils = [spawn("sphere", x, 1.95 * tall, 0.5, size=0.08, color="#111111") for i in range(2)]
+        self.ears = []
+        if kind == "animal":
+            self.ears = [spawn("cone", x, 2.4 * tall, 0, size=(0.3, 0.5, 0.3), color=col) for i in range(2)]
+        self.tall = tall
+        self.x = x
+        self.y = 0
+        self.face = 0
+        self.act = "idle"
+        self.t = rnd() * 6
+    def place(self):
+        bob = math.sin(self.t * 3) * 0.04
+        y = self.y + bob
+        self.body.x = self.x
+        self.body.y = 0.9 * self.tall + y
+        self.body.ry = self.face
+        self.head.x = self.x
+        self.head.y = 1.9 * self.tall + y + (math.sin(self.t * 12) * 0.05 if self.act == "talk" else 0)
+        self.head.ry = self.face
+        a = math.radians(self.face)
+        fx = math.sin(a)
+        fz = math.cos(a)
+        for i in range(2):
+            side = -0.2 if i == 0 else 0.2
+            ex = self.x + fx * 0.42 + fz * side
+            ez = fz * 0.42 - fx * side
+            blink = 0.03 if math.sin(self.t * 1.3 + i * 0.1) > 0.97 else 0.18
+            self.eyes[i].x, self.eyes[i].y, self.eyes[i].z = ex, self.head.y + 0.05, ez
+            self.eyes[i].sy = blink
+            self.pupils[i].x, self.pupils[i].y, self.pupils[i].z = ex + fx * 0.07, self.head.y + 0.05, ez + fz * 0.07
+        for i, e in enumerate(self.ears):
+            side = -0.3 if i == 0 else 0.3
+            e.x = self.x + fz * side
+            e.z = -fx * side
+            e.y = self.head.y + 0.5
+    def update(self, dt):
+        self.t += dt
+        if self.act == "walk":
+            self.x += dt * 1.2
+            self.face = 90
+        elif self.act == "run":
+            self.x += dt * 3
+            self.face = 90
+        elif self.act == "jump":
+            self.y = abs(math.sin(self.t * 4)) * 1.2
+        elif self.act == "dance":
+            self.face += dt * 300
+            self.y = abs(math.sin(self.t * 6)) * 0.3
+        elif self.act == "fall":
+            self.body.rz = min(80, self.body.rz + dt * 200)
+        elif self.act == "surprise":
+            self.y = max(0, math.sin(min(1, self.t) * 3.14) * 0.6)
+        elif self.act == "wave":
+            self.face = math.sin(self.t * 4) * 25
+        else:
+            self.y = lerp(self.y, 0, dt * 5)
+        if glitch(4):
+            self.x += uniform(-0.3, 0.3)
+        self.place()
+
+def set_place(name):
+    global actors
+    clear_scene()
+    sky_top, sky_bot, ground, prop = PLACES.get(name, PLACES["forest"])
+    sky(sky_top, sky_bot)
+    fog(sky_bot, 25, 80)
+    sun(-0.4, -1, -0.6)
+    shadows(ART > 0.3)
+    spawn("plane", 0, 0, 0, size=(80, 1, 80), color=ground, pattern="noise" if ART > 0.45 else "")
+    n = int(6 + 14 * ART)
+    for i in range(n):
+        x = uniform(-25, 25)
+        z = uniform(-30, -6)
+        if prop == "tree":
+            spawn("cylinder", x, 1, z, size=(0.4, 2, 0.4), color="#6d4c41")
+            spawn("cone", x, 3, z, size=(2.2, 3, 2.2), color="#2e7d32" if name != "snow" else "#e8f1f5")
+        elif prop == "house":
+            h = uniform(3, 9)
+            spawn("cube", x, h / 2, z, size=(4, h, 4), color=choice(["#90a4ae", "#b0bec5", "#a1887f", "#cfd8dc"]))
+        elif prop == "star":
+            spawn("sphere", x * 2, uniform(6, 25), z * 2, size=uniform(0.1, 0.4), color="white", emissive=1)
+        elif prop == "palm":
+            spawn("cylinder", x, 2, z, size=(0.3, 4, 0.3), color="#8d6e63")
+            spawn("sphere", x, 4.2, z, size=(2.5, 0.6, 2.5), color="#43a047")
+        elif prop == "tower":
+            spawn("cylinder", x, 4, z, size=(2.5, 8, 2.5), color="#9e9e9e")
+            spawn("cone", x, 9, z, size=(3, 2.5, 3), color=ENEMY)
+        else:
+            spawn("cube", x, 0.6, z, size=(uniform(1, 3), 1.2, 1), color=choice(["#8d6e63", "#d7ccc8", "#795548"]))
+    actors = []
+    for i, info in enumerate(CAST[:3]):
+        actors.append(Actor(info, (i - (min(3, len(CAST)) - 1) / 2) * 2.4))
+
+def next_shot():
+    global shot, shot_t, letters, ended, state, state_t
+    shot += 1
+    shot_t = 0
+    letters = 0
+    if shot >= len(SHOTS):
+        ended = True
+        state = "win"
+        state_t = 0
+        sfx("win")
+        return
+    s = SHOTS[shot]
+    if shot == 0 or s.get("place") != SHOTS[shot - 1].get("place"):
+        set_place(s.get("place", "forest"))
+    who = s.get("who", 0)
+    for i, a in enumerate(actors):
+        a.act = s.get("action", "talk") if i == who % max(1, len(actors)) else ("idle" if s.get("action") != "dance" else "dance")
+        a.t = 0
+        a.body.rz = 0
+        if a.act not in ("walk", "run"):
+            a.face = 0
+
+def start():
+    use_pad(False)
+    set_place(SHOTS[0].get("place", "forest"))
+    start_music()
+
+def update(dt):
+    global state, state_t, shot_t, letters, shot, ended
+    state_t += dt
+    if state == "title":
+        for a in actors:
+            a.update(dt)
+        camera(0, 2.5, 9, 0, 1.5, 0, fov=50)
+        if state_t > 3 or pressed_once():
+            state = "play"
+            state_t = 0
+            next_shot()
+        return
+    if state == "win":
+        if state_t > 2 and pressed_once():
+            shot = -1
+            ended = False
+            state = "play"
+            state_t = 0
+            next_shot()
+        return
+    shot_t += dt
+    s = SHOTS[shot]
+    line_len = len(s.get("line", ""))
+    letters = min(line_len, int(shot_t * 28))
+    for a in actors:
+        a.update(dt)
+    if actors:
+        w = actors[s.get("who", 0) % len(actors)]
+        cam = s.get("camera", "wide")
+        if cam == "close":
+            camera(w.x + 0.3, 2.1 * w.tall, 3.6, w.x, 1.8 * w.tall, 0, fov=45)
+        elif cam == "orbit":
+            a = shot_t * 0.4
+            camera(w.x + math.sin(a) * 8, 3, math.cos(a) * 8, w.x, 1.2, 0, fov=50)
+        elif cam == "low":
+            camera(w.x - 2, 0.4, 5, w.x, 1.8, 0, fov=55)
+        else:
+            cx = sum(a.x for a in actors) / len(actors)
+            camera(cx, 3, 10 - shot_t * 0.3, cx, 1.3, 0, fov=50)
+    hold = max(SHOT_LEN, line_len / 28 + 1.8) * (1.15 - CODEQ * 0.15)
+    if shot_t > hold or (shot_t > 0.6 and pressed_once()):
+        next_shot()
+
+def draw():
+    if state == "title":
+        rect(0, 0, width(), height(), (0, 0, 0, 0.35))
+        big_text(TITLE, height() * 0.38, 36, ACCENT)
+        if STUDIO:
+            text(tr("Studio {} przedstawia", STUDIO), width() / 2, height() * 0.38 - 36, 16, "white", "center")
+        intro = C.get("intro", "")
+        if intro:
+            text(intro, width() / 2, height() * 0.38 + 56, 16, "white", "center")
+        return
+    if state == "win":
+        rect(0, 0, width(), height(), (0, 0, 0, 0.6))
+        big_text(tr("Koniec"), height() * 0.36, 42, ACCENT)
+        y = height() * 0.36 + 70
+        for a in CAST[:3]:
+            text(a.get("name", ""), width() / 2, y, 16, "white", "center")
+            y += 24
+        if STUDIO:
+            text(tr("Studio {}", STUDIO), width() / 2, y + 16, 15, (1, 1, 1, 0.7), "center")
+        if state_t > 2:
+            text(tr("Dotknij, aby obejrzeć jeszcze raz"), width() / 2, height() * 0.75, 15, (1, 1, 1, 0.8), "center")
+        return
+    rect(0, 0, width(), 46, (0, 0, 0, 1))
+    rect(0, height() - 150, width(), 150, (0, 0, 0, 1))
+    s = SHOTS[shot]
+    who = CAST[s.get("who", 0) % len(CAST)].get("name", "") if CAST else ""
+    line = s.get("line", "")
+    if line:
+        text(who, width() / 2, height() - 132, 15, ACCENT, "center")
+        words = line[:letters].split(" ")
+        rows = [""]
+        for w in words:
+            if len(rows[-1]) + len(w) > 34:
+                rows.append("")
+            rows[-1] += ("" if rows[-1] == "" else " ") + w
+        y = height() - 106
+        for r in rows[:4]:
+            text(r, width() / 2, y, 18, "white", "center")
+            y += 24
+    text(f"{shot + 1}/{len(SHOTS)}", width() - 12, 14, 13, (1, 1, 1, 0.5), "right")

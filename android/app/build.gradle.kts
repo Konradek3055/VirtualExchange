@@ -18,15 +18,26 @@ val ciSigningCredentialsAvailable = listOf(
 android {
     namespace = "pl.virtualexchange"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "pl.virtualexchange"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.9"
+        versionCode = 11
+        versionName = "1.0"
         // Aplikacja jest po polsku – tłumaczenia bibliotek na inne języki tylko zwiększałyby APK.
         resourceConfigurations += listOf("pl", "en")
+        // Silnik gier VX (C++) – telefony arm64 i emulatory x86_64
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_shared") } }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("../../engine/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     signingConfigs {
@@ -71,6 +82,8 @@ android {
     // Lista serwerów online (public/servers.json) jedzie w APK jako kopia na pierwszy start;
     // aktualną aplikacja pobiera z GitHuba, więc zmiana adresu serwera nie wymaga nowego APK.
     sourceSets["main"].assets.srcDir("../../public")
+    // Przykładowe gry silnika VX (assets/vx/*.vx)
+    sourceSets["main"].assets.srcDir("../../engine/assets")
 
     buildFeatures { compose = true }
     compileOptions {

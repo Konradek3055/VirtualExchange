@@ -108,6 +108,22 @@ class ScreenShots {
         File(dir, "$name.png").outputStream().use { bmp!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private fun studioSpec(genre: String, kind: String = "game", q: Float = 80f) = pl.virtualexchange.games.GameSpec(
+        4242, kind, genre, "medium", mapOf("design" to q, "code" to q, "art" to q, "sound" to q, "polish" to q,
+            "story" to q, "motion" to q), 1f, 0.2f, "Neon Lis")
+
+
+    @Test fun studioPlatformer() = shot("40-gra-platformowka", 3000) { pl.virtualexchange.games.StudioPlayer("Neon Lis", "Studio Test", studioSpec("platformer")) {} }
+    @Test fun studioShooter() = shot("41-gra-strzelanka", 6000) { pl.virtualexchange.games.StudioPlayer("Neon Lis", "Studio Test", studioSpec("shooter")) {} }
+    @Test fun studioRacing() = shot("42-gra-wyscigi", 4000) { pl.virtualexchange.games.StudioPlayer("Neon Lis", "Studio Test", studioSpec("racing")) {} }
+    @Test fun studioPuzzle() = shot("43-gra-logiczna", 3000) { pl.virtualexchange.games.StudioPlayer("Neon Lis", "Studio Test", studioSpec("puzzle")) {} }
+    @Test fun studioTower() = shot("44-gra-tower-defense", 3000) { pl.virtualexchange.games.StudioPlayer("Neon Lis", "Studio Test", studioSpec("tower")) {} }
+    @Test fun studioDungeon() = shot("45-gra-roguelike", 3000) { pl.virtualexchange.games.StudioPlayer("Neon Lis", "Studio Test", studioSpec("dungeon")) {} }
+    @Test fun studioRhythm() = shot("46-gra-rytmiczna", 5000) { pl.virtualexchange.games.StudioPlayer("Neon Lis", "Studio Test", studioSpec("rhythm")) {} }
+    @Test fun studioWeakGame() = shot("47-gra-slaba", 3000) { pl.virtualexchange.games.StudioPlayer("Słaby Lis", "Studio Test", studioSpec("platformer", q = 15f)) {} }
+    @Test fun studioFilm() = shot("48-animacja", 7000) { pl.virtualexchange.games.StudioPlayer("Kosmiczny Kot", "Studio Test", studioSpec("scifi", "anim")) {} }
+    @Test fun studioFilmFairy() = shot("49-animacja-bajka", 9000) { pl.virtualexchange.games.StudioPlayer("Złoty Zamek", "Studio Test", studioSpec("fairy", "anim")) {} }
+
     @Test fun serverConnection() {
         val s = store()
         Api.serverState.value = Api.ServerState(Api.ServerState.Phase.CONNECTED, "Serwer główny", "https://gra.przyklad.dpdns.org/", "Europa · Polska")
@@ -181,7 +197,7 @@ class ScreenShots {
         repeat(4) { tick() }
     }) { pl.virtualexchange.ui.GpuArcade(listOf("NX 4090"), 135.0, 320.0) {} } }
 
-    @Test fun devPanel() { val s = store(); shot("15-panel-dewelopera") { pl.virtualexchange.ui.DevScreen(s) {} } }
+    @Test fun devPanel() { val s = store(); shot("15-panel-dewelopera") { pl.virtualexchange.ui.DevScreen(s, onArcade = {}) } }
 
     @Test fun profile() { val s = store(); shot("16-profil") { pl.virtualexchange.ui.ProfileScreen(s, null) } }
 

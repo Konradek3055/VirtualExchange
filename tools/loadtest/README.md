@@ -2,7 +2,7 @@
 
 ## Najprościej: jeden skrypt
 
-Windows: `pomiar_wydajnosci.bat` w katalogu głównym repozytorium (wymaga `.venv` z `start_server.bat`).
+Windows: `VirtualExchange.bat pomiar` albo menu → 5 (wymaga `.venv` – powstaje przy pierwszym starcie serwera).
 Linux: `python tools/loadtest/run_all.py`.
 
 Tworzy (raz) bazę testową, uruchamia OSOBNY serwer testowy na porcie 8765 (gra na 8000 może działać dalej; bez

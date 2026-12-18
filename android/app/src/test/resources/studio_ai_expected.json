@@ -1,0 +1,584 @@
+{
+ "extra": {
+  "q": {
+   "design": 61.5,
+   "code": 70.0
+  },
+  "bugs": 2.5,
+  "progress": 1.0,
+  "studio": "Wzorzec"
+ },
+ "cases": [
+  {
+   "kind": "game",
+   "genre": "platformer",
+   "prompt": "Lis skacze po lesie, trudna i szybka",
+   "title": "Lis",
+   "seed": 11,
+   "lang": "pl",
+   "design": {
+    "title": "Lis",
+    "intro": "Lis skacze po lesie, trudna i szybka",
+    "palette": {
+     "bg": "#13241a",
+     "sky": "#5aa0e6",
+     "sky2": "#d8ecd0",
+     "main": "#ff7043",
+     "accent": "#ffd54f",
+     "enemy": "#8e24aa",
+     "ground": "#6d9f58"
+    },
+    "difficulty": 4,
+    "speed": 4,
+    "seed": 11,
+    "place": "forest",
+    "lang": "pl",
+    "levels": 3
+   },
+   "template": "platformer",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Lis\\\", \\\"intro\\\": \\\"Lis skacze po lesie, trudna i szybka\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#13241a\\\", \\\"sky\\\": \\\"#5aa0e6\\\", \\\"sky2\\\": \\\"#d8ecd0\\\", \\\"main\\\": \\\"#ff7043\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#8e24aa\\\", \\\"ground\\\": \\\"#6d9f58\\\"}, \\\"difficulty\\\": 4, \\\"speed\\\": 4, \\\"seed\\\": 11, \\\"place\\\": \\\"forest\\\", \\\"lang\\\": \\\"pl\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "shooter",
+   "prompt": "Space shooter with UFOs, very hard",
+   "title": "Stars",
+   "seed": 22,
+   "lang": "en",
+   "design": {
+    "title": "Stars",
+    "intro": "Space shooter with UFOs, very hard",
+    "palette": {
+     "bg": "#070b1a",
+     "sky": "#0b1230",
+     "sky2": "#36406b",
+     "main": "#4fc3f7",
+     "accent": "#ffd54f",
+     "enemy": "#ef5350",
+     "ground": "#4b4f63"
+    },
+    "difficulty": 5,
+    "speed": 3,
+    "seed": 22,
+    "place": "space",
+    "lang": "en",
+    "levels": 3
+   },
+   "template": "shooter",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Stars\\\", \\\"intro\\\": \\\"Space shooter with UFOs, very hard\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#070b1a\\\", \\\"sky\\\": \\\"#0b1230\\\", \\\"sky2\\\": \\\"#36406b\\\", \\\"main\\\": \\\"#4fc3f7\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#ef5350\\\", \\\"ground\\\": \\\"#4b4f63\\\"}, \\\"difficulty\\\": 5, \\\"speed\\\": 3, \\\"seed\\\": 22, \\\"place\\\": \\\"space\\\", \\\"lang\\\": \\\"en\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "racing",
+   "prompt": "Rennen in einer Neon-Stadt, turbo",
+   "title": "Neon",
+   "seed": 33,
+   "lang": "de",
+   "design": {
+    "title": "Neon",
+    "intro": "Rennen in einer Neon-Stadt, turbo",
+    "palette": {
+     "bg": "#14121f",
+     "sky": "#7fa7d6",
+     "sky2": "#e9eef5",
+     "main": "#00e5ff",
+     "accent": "#ff4081",
+     "enemy": "#ffab00",
+     "ground": "#8c8f96"
+    },
+    "difficulty": 3,
+    "speed": 5,
+    "seed": 33,
+    "place": "city",
+    "lang": "de",
+    "levels": 3
+   },
+   "template": "racing",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Neon\\\", \\\"intro\\\": \\\"Rennen in einer Neon-Stadt, turbo\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#14121f\\\", \\\"sky\\\": \\\"#7fa7d6\\\", \\\"sky2\\\": \\\"#e9eef5\\\", \\\"main\\\": \\\"#00e5ff\\\", \\\"accent\\\": \\\"#ff4081\\\", \\\"enemy\\\": \\\"#ffab00\\\", \\\"ground\\\": \\\"#8c8f96\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 5, \\\"seed\\\": 33, \\\"place\\\": \\\"city\\\", \\\"lang\\\": \\\"de\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "puzzle",
+   "prompt": "Rompecabezas tranquilo con dulces para niños",
+   "title": "Dulces",
+   "seed": 44,
+   "lang": "es",
+   "design": {
+    "title": "Dulces",
+    "intro": "Rompecabezas tranquilo con dulces para niños",
+    "palette": {
+     "bg": "#2b1030",
+     "sky": "#f48fb1",
+     "sky2": "#fff0f6",
+     "main": "#ec407a",
+     "accent": "#80deea",
+     "enemy": "#7e57c2",
+     "ground": "#f8bbd0"
+    },
+    "difficulty": 2,
+    "speed": 2,
+    "seed": 44,
+    "place": "home",
+    "lang": "es",
+    "levels": 3
+   },
+   "template": "puzzle",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Dulces\\\", \\\"intro\\\": \\\"Rompecabezas tranquilo con dulces para ni\\\\u00f1os\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#2b1030\\\", \\\"sky\\\": \\\"#f48fb1\\\", \\\"sky2\\\": \\\"#fff0f6\\\", \\\"main\\\": \\\"#ec407a\\\", \\\"accent\\\": \\\"#80deea\\\", \\\"enemy\\\": \\\"#7e57c2\\\", \\\"ground\\\": \\\"#f8bbd0\\\"}, \\\"difficulty\\\": 2, \\\"speed\\\": 2, \\\"seed\\\": 44, \\\"place\\\": \\\"home\\\", \\\"lang\\\": \\\"es\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "tower",
+   "prompt": "Défendre le château contre un dragon, longue campagne",
+   "title": "Forteresse",
+   "seed": 55,
+   "lang": "fr",
+   "design": {
+    "title": "Forteresse",
+    "intro": "Défendre le château contre un dragon, longue campagne",
+    "palette": {
+     "bg": "#1a1330",
+     "sky": "#6d6fb0",
+     "sky2": "#e2d6f0",
+     "main": "#ffca28",
+     "accent": "#ce93d8",
+     "enemy": "#e53935",
+     "ground": "#7d7f86"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 55,
+    "place": "castle",
+    "lang": "fr",
+    "levels": 5
+   },
+   "template": "tower",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Forteresse\\\", \\\"intro\\\": \\\"D\\\\u00e9fendre le ch\\\\u00e2teau contre un dragon, longue campagne\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#1a1330\\\", \\\"sky\\\": \\\"#6d6fb0\\\", \\\"sky2\\\": \\\"#e2d6f0\\\", \\\"main\\\": \\\"#ffca28\\\", \\\"accent\\\": \\\"#ce93d8\\\", \\\"enemy\\\": \\\"#e53935\\\", \\\"ground\\\": \\\"#7d7f86\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 55, \\\"place\\\": \\\"castle\\\", \\\"lang\\\": \\\"fr\\\", \\\"levels\\\": 5, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "dungeon",
+   "prompt": "Ciemne lochy pełne duchów i zombie",
+   "title": "Lochy",
+   "seed": 66,
+   "lang": "pl",
+   "design": {
+    "title": "Lochy",
+    "intro": "Ciemne lochy pełne duchów i zombie",
+    "palette": {
+     "bg": "#05070d",
+     "sky": "#0b1230",
+     "sky2": "#36406b",
+     "main": "#b2ff59",
+     "accent": "#ffab40",
+     "enemy": "#ff1744",
+     "ground": "#2f4a3a"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 66,
+    "place": "night",
+    "lang": "pl",
+    "levels": 3
+   },
+   "template": "dungeon",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Lochy\\\", \\\"intro\\\": \\\"Ciemne lochy pe\\\\u0142ne duch\\\\u00f3w i zombie\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#05070d\\\", \\\"sky\\\": \\\"#0b1230\\\", \\\"sky2\\\": \\\"#36406b\\\", \\\"main\\\": \\\"#b2ff59\\\", \\\"accent\\\": \\\"#ffab40\\\", \\\"enemy\\\": \\\"#ff1744\\\", \\\"ground\\\": \\\"#2f4a3a\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 66, \\\"place\\\": \\\"night\\\", \\\"lang\\\": \\\"pl\\\", \\\"levels\\\": 3, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "game",
+   "genre": "rhythm",
+   "prompt": "Music on the beach, short and easy",
+   "title": "Waves",
+   "seed": 77,
+   "lang": "en",
+   "design": {
+    "title": "Waves",
+    "intro": "Music on the beach, short and easy",
+    "palette": {
+     "bg": "#062a3a",
+     "sky": "#4fb3ff",
+     "sky2": "#fff3d6",
+     "main": "#ff8a65",
+     "accent": "#ffee58",
+     "enemy": "#26a69a",
+     "ground": "#e8d39b"
+    },
+    "difficulty": 2,
+    "speed": 3,
+    "seed": 77,
+    "place": "beach",
+    "lang": "en",
+    "levels": 2
+   },
+   "template": "rhythm",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Waves\\\", \\\"intro\\\": \\\"Music on the beach, short and easy\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#062a3a\\\", \\\"sky\\\": \\\"#4fb3ff\\\", \\\"sky2\\\": \\\"#fff3d6\\\", \\\"main\\\": \\\"#ff8a65\\\", \\\"accent\\\": \\\"#ffee58\\\", \\\"enemy\\\": \\\"#26a69a\\\", \\\"ground\\\": \\\"#e8d39b\\\"}, \\\"difficulty\\\": 2, \\\"speed\\\": 3, \\\"seed\\\": 77, \\\"place\\\": \\\"beach\\\", \\\"lang\\\": \\\"en\\\", \\\"levels\\\": 2, \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "anim",
+   "genre": "comedy",
+   "prompt": "Kot Mruczek leci w kosmos. Pomaga mu Robo",
+   "title": "Mruczek",
+   "seed": 88,
+   "lang": "pl",
+   "design": {
+    "title": "Mruczek",
+    "intro": "Kot Mruczek leci w kosmos. Pomaga mu Robo",
+    "palette": {
+     "bg": "#070b1a",
+     "sky": "#0b1230",
+     "sky2": "#36406b",
+     "main": "#4fc3f7",
+     "accent": "#ffd54f",
+     "enemy": "#ef5350",
+     "ground": "#4b4f63"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 88,
+    "place": "space",
+    "lang": "pl",
+    "levels": 3,
+    "cast": [
+     {
+      "name": "Mruczek",
+      "color": "#ff7043",
+      "kind": "animal"
+     },
+     {
+      "name": "Robo",
+      "color": "#ffd54f",
+      "kind": "animal"
+     }
+    ],
+    "shots": [
+     {
+      "place": "space",
+      "who": 0,
+      "line": "Cześć, jestem Mruczek! Dziś zaczyna się coś niezwykłego.",
+      "action": "wave",
+      "camera": "wide"
+     },
+     {
+      "place": "space",
+      "who": 1,
+      "line": "Mruczek, słyszałeś? Kot Mruczek leci w kosmos. Pomaga mu Robo!",
+      "action": "jump",
+      "camera": "close"
+     },
+     {
+      "place": "space",
+      "who": 0,
+      "line": "To brzmi jak zadanie dla nas. Ruszamy!",
+      "action": "walk",
+      "camera": "low"
+     },
+     {
+      "place": "home",
+      "who": 1,
+      "line": "Uważaj, tu jest dziwnie… i trochę strasznie.",
+      "action": "surprise",
+      "camera": "orbit"
+     },
+     {
+      "place": "home",
+      "who": 0,
+      "line": "Nie ma się czego bać, jesteśmy razem.",
+      "action": "talk",
+      "camera": "close"
+     },
+     {
+      "place": "home",
+      "who": 1,
+      "line": "Udało się! Wiedziałem, że damy radę.",
+      "action": "dance",
+      "camera": "wide"
+     },
+     {
+      "place": "space",
+      "who": 0,
+      "line": "Wracamy do domu – ale to dopiero początek.",
+      "action": "walk",
+      "camera": "wide"
+     }
+    ]
+   },
+   "template": "film",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Mruczek\\\", \\\"intro\\\": \\\"Kot Mruczek leci w kosmos. Pomaga mu Robo\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#070b1a\\\", \\\"sky\\\": \\\"#0b1230\\\", \\\"sky2\\\": \\\"#36406b\\\", \\\"main\\\": \\\"#4fc3f7\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#ef5350\\\", \\\"ground\\\": \\\"#4b4f63\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 88, \\\"place\\\": \\\"space\\\", \\\"lang\\\": \\\"pl\\\", \\\"levels\\\": 3, \\\"cast\\\": [{\\\"name\\\": \\\"Mruczek\\\", \\\"color\\\": \\\"#ff7043\\\", \\\"kind\\\": \\\"animal\\\"}, {\\\"name\\\": \\\"Robo\\\", \\\"color\\\": \\\"#ffd54f\\\", \\\"kind\\\": \\\"animal\\\"}], \\\"shots\\\": [{\\\"place\\\": \\\"space\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Cze\\\\u015b\\\\u0107, jestem Mruczek! Dzi\\\\u015b zaczyna si\\\\u0119 co\\\\u015b niezwyk\\\\u0142ego.\\\", \\\"action\\\": \\\"wave\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"space\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Mruczek, s\\\\u0142ysza\\\\u0142e\\\\u015b? Kot Mruczek leci w kosmos. Pomaga mu Robo!\\\", \\\"action\\\": \\\"jump\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"space\\\", \\\"who\\\": 0, \\\"line\\\": \\\"To brzmi jak zadanie dla nas. Ruszamy!\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"low\\\"}, {\\\"place\\\": \\\"home\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Uwa\\\\u017caj, tu jest dziwnie\\\\u2026 i troch\\\\u0119 strasznie.\\\", \\\"action\\\": \\\"surprise\\\", \\\"camera\\\": \\\"orbit\\\"}, {\\\"place\\\": \\\"home\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Nie ma si\\\\u0119 czego ba\\\\u0107, jeste\\\\u015bmy razem.\\\", \\\"action\\\": \\\"talk\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"home\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Uda\\\\u0142o si\\\\u0119! Wiedzia\\\\u0142em, \\\\u017ce damy rad\\\\u0119.\\\", \\\"action\\\": \\\"dance\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"space\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Wracamy do domu \\\\u2013 ale to dopiero pocz\\\\u0105tek.\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"wide\\\"}], \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "anim",
+   "genre": "fairy",
+   "prompt": "a robot looks for a friend in the winter forest",
+   "title": "Winter",
+   "seed": 99,
+   "lang": "en",
+   "design": {
+    "title": "Winter",
+    "intro": "a robot looks for a friend in the winter forest",
+    "palette": {
+     "bg": "#13241a",
+     "sky": "#5aa0e6",
+     "sky2": "#d8ecd0",
+     "main": "#ff7043",
+     "accent": "#ffd54f",
+     "enemy": "#8e24aa",
+     "ground": "#6d9f58"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 99,
+    "place": "forest",
+    "lang": "en",
+    "levels": 3,
+    "cast": [
+     {
+      "name": "Robo",
+      "color": "#42a5f5",
+      "kind": "robot"
+     },
+     {
+      "name": "Spark",
+      "color": "#90a4ae",
+      "kind": "robot"
+     }
+    ],
+    "shots": [
+     {
+      "place": "forest",
+      "who": 0,
+      "line": "Hi, I'm Robo! Something amazing starts today.",
+      "action": "wave",
+      "camera": "wide"
+     },
+     {
+      "place": "forest",
+      "who": 1,
+      "line": "Robo, did you hear? A robot looks for a friend in the winter forest!",
+      "action": "jump",
+      "camera": "close"
+     },
+     {
+      "place": "forest",
+      "who": 0,
+      "line": "Sounds like a job for us. Let's go!",
+      "action": "walk",
+      "camera": "low"
+     },
+     {
+      "place": "night",
+      "who": 1,
+      "line": "Careful, it's strange here… and a bit scary.",
+      "action": "surprise",
+      "camera": "orbit"
+     },
+     {
+      "place": "night",
+      "who": 0,
+      "line": "Nothing to fear, we're together.",
+      "action": "talk",
+      "camera": "close"
+     },
+     {
+      "place": "night",
+      "who": 1,
+      "line": "We did it! I knew we could.",
+      "action": "dance",
+      "camera": "wide"
+     },
+     {
+      "place": "forest",
+      "who": 0,
+      "line": "Let's head home – but this is only the beginning.",
+      "action": "walk",
+      "camera": "wide"
+     }
+    ]
+   },
+   "template": "film",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Winter\\\", \\\"intro\\\": \\\"a robot looks for a friend in the winter forest\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#13241a\\\", \\\"sky\\\": \\\"#5aa0e6\\\", \\\"sky2\\\": \\\"#d8ecd0\\\", \\\"main\\\": \\\"#ff7043\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#8e24aa\\\", \\\"ground\\\": \\\"#6d9f58\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 99, \\\"place\\\": \\\"forest\\\", \\\"lang\\\": \\\"en\\\", \\\"levels\\\": 3, \\\"cast\\\": [{\\\"name\\\": \\\"Robo\\\", \\\"color\\\": \\\"#42a5f5\\\", \\\"kind\\\": \\\"robot\\\"}, {\\\"name\\\": \\\"Spark\\\", \\\"color\\\": \\\"#90a4ae\\\", \\\"kind\\\": \\\"robot\\\"}], \\\"shots\\\": [{\\\"place\\\": \\\"forest\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Hi, I'm Robo! Something amazing starts today.\\\", \\\"action\\\": \\\"wave\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"forest\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Robo, did you hear? A robot looks for a friend in the winter forest!\\\", \\\"action\\\": \\\"jump\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"forest\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Sounds like a job for us. Let's go!\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"low\\\"}, {\\\"place\\\": \\\"night\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Careful, it's strange here\\\\u2026 and a bit scary.\\\", \\\"action\\\": \\\"surprise\\\", \\\"camera\\\": \\\"orbit\\\"}, {\\\"place\\\": \\\"night\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Nothing to fear, we're together.\\\", \\\"action\\\": \\\"talk\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"night\\\", \\\"who\\\": 1, \\\"line\\\": \\\"We did it! I knew we could.\\\", \\\"action\\\": \\\"dance\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"forest\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Let's head home \\\\u2013 but this is only the beginning.\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"wide\\\"}], \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "anim",
+   "genre": "mystery",
+   "prompt": "x",
+   "title": "Mystère",
+   "seed": 7,
+   "lang": "fr",
+   "design": {
+    "title": "Mystère",
+    "intro": "x",
+    "palette": {
+     "bg": "#13241a",
+     "sky": "#5aa0e6",
+     "sky2": "#d8ecd0",
+     "main": "#ff7043",
+     "accent": "#ffd54f",
+     "enemy": "#8e24aa",
+     "ground": "#6d9f58"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 7,
+    "place": "forest",
+    "lang": "fr",
+    "levels": 3,
+    "cast": [
+     {
+      "name": "Léa",
+      "color": "#42a5f5",
+      "kind": "kid"
+     },
+     {
+      "name": "Bzz",
+      "color": "#ffd54f",
+      "kind": "animal"
+     }
+    ],
+    "shots": [
+     {
+      "place": "forest",
+      "who": 0,
+      "line": "Salut, je suis Léa ! Aujourd'hui commence quelque chose d'incroyable.",
+      "action": "wave",
+      "camera": "wide"
+     },
+     {
+      "place": "forest",
+      "who": 1,
+      "line": "Léa, tu as entendu ? X !",
+      "action": "jump",
+      "camera": "close"
+     },
+     {
+      "place": "forest",
+      "who": 0,
+      "line": "Ça ressemble à une mission pour nous. En route !",
+      "action": "walk",
+      "camera": "low"
+     },
+     {
+      "place": "city",
+      "who": 1,
+      "line": "Attention, c'est étrange ici… et un peu effrayant.",
+      "action": "surprise",
+      "camera": "orbit"
+     },
+     {
+      "place": "city",
+      "who": 0,
+      "line": "Rien à craindre, nous sommes ensemble.",
+      "action": "talk",
+      "camera": "close"
+     },
+     {
+      "place": "city",
+      "who": 1,
+      "line": "On a réussi ! Je savais qu'on y arriverait.",
+      "action": "dance",
+      "camera": "wide"
+     },
+     {
+      "place": "forest",
+      "who": 0,
+      "line": "On rentre à la maison, mais ce n'est que le début.",
+      "action": "walk",
+      "camera": "wide"
+     }
+    ]
+   },
+   "template": "film",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Myst\\\\u00e8re\\\", \\\"intro\\\": \\\"x\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#13241a\\\", \\\"sky\\\": \\\"#5aa0e6\\\", \\\"sky2\\\": \\\"#d8ecd0\\\", \\\"main\\\": \\\"#ff7043\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#8e24aa\\\", \\\"ground\\\": \\\"#6d9f58\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 7, \\\"place\\\": \\\"forest\\\", \\\"lang\\\": \\\"fr\\\", \\\"levels\\\": 3, \\\"cast\\\": [{\\\"name\\\": \\\"L\\\\u00e9a\\\", \\\"color\\\": \\\"#42a5f5\\\", \\\"kind\\\": \\\"kid\\\"}, {\\\"name\\\": \\\"Bzz\\\", \\\"color\\\": \\\"#ffd54f\\\", \\\"kind\\\": \\\"animal\\\"}], \\\"shots\\\": [{\\\"place\\\": \\\"forest\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Salut, je suis L\\\\u00e9a ! Aujourd'hui commence quelque chose d'incroyable.\\\", \\\"action\\\": \\\"wave\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"forest\\\", \\\"who\\\": 1, \\\"line\\\": \\\"L\\\\u00e9a, tu as entendu ? X !\\\", \\\"action\\\": \\\"jump\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"forest\\\", \\\"who\\\": 0, \\\"line\\\": \\\"\\\\u00c7a ressemble \\\\u00e0 une mission pour nous. En route !\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"low\\\"}, {\\\"place\\\": \\\"city\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Attention, c'est \\\\u00e9trange ici\\\\u2026 et un peu effrayant.\\\", \\\"action\\\": \\\"surprise\\\", \\\"camera\\\": \\\"orbit\\\"}, {\\\"place\\\": \\\"city\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Rien \\\\u00e0 craindre, nous sommes ensemble.\\\", \\\"action\\\": \\\"talk\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"city\\\", \\\"who\\\": 1, \\\"line\\\": \\\"On a r\\\\u00e9ussi ! Je savais qu'on y arriverait.\\\", \\\"action\\\": \\\"dance\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"forest\\\", \\\"who\\\": 0, \\\"line\\\": \\\"On rentre \\\\u00e0 la maison, mais ce n'est que le d\\\\u00e9but.\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"wide\\\"}], \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  },
+  {
+   "kind": "anim",
+   "genre": "scifi",
+   "prompt": "Der Fuchs Felix fliegt zu den Sternen",
+   "title": "Felix",
+   "seed": 15,
+   "lang": "de",
+   "design": {
+    "title": "Felix",
+    "intro": "Der Fuchs Felix fliegt zu den Sternen",
+    "palette": {
+     "bg": "#070b1a",
+     "sky": "#0b1230",
+     "sky2": "#36406b",
+     "main": "#4fc3f7",
+     "accent": "#ffd54f",
+     "enemy": "#ef5350",
+     "ground": "#4b4f63"
+    },
+    "difficulty": 3,
+    "speed": 3,
+    "seed": 15,
+    "place": "space",
+    "lang": "de",
+    "levels": 3,
+    "cast": [
+     {
+      "name": "Felix",
+      "color": "#ff7043",
+      "kind": "animal"
+     },
+     {
+      "name": "Summi",
+      "color": "#ffd54f",
+      "kind": "animal"
+     }
+    ],
+    "shots": [
+     {
+      "place": "space",
+      "who": 0,
+      "line": "Hallo, ich bin Felix! Heute beginnt etwas Besonderes.",
+      "action": "wave",
+      "camera": "wide"
+     },
+     {
+      "place": "space",
+      "who": 1,
+      "line": "Felix, hast du gehört? Der Fuchs Felix fliegt zu den Sternen!",
+      "action": "jump",
+      "camera": "close"
+     },
+     {
+      "place": "space",
+      "who": 0,
+      "line": "Klingt nach einer Aufgabe für uns. Los geht's!",
+      "action": "walk",
+      "camera": "low"
+     },
+     {
+      "place": "castle",
+      "who": 1,
+      "line": "Vorsicht, hier ist es seltsam… und ein bisschen unheimlich.",
+      "action": "surprise",
+      "camera": "orbit"
+     },
+     {
+      "place": "castle",
+      "who": 0,
+      "line": "Keine Angst, wir sind zusammen.",
+      "action": "talk",
+      "camera": "close"
+     },
+     {
+      "place": "castle",
+      "who": 1,
+      "line": "Geschafft! Ich wusste, dass wir es können.",
+      "action": "dance",
+      "camera": "wide"
+     },
+     {
+      "place": "space",
+      "who": 0,
+      "line": "Ab nach Hause – aber das ist erst der Anfang.",
+      "action": "walk",
+      "camera": "wide"
+     }
+    ]
+   },
+   "template": "film",
+   "config_line": "CONFIG = json.loads(\"{\\\"title\\\": \\\"Felix\\\", \\\"intro\\\": \\\"Der Fuchs Felix fliegt zu den Sternen\\\", \\\"palette\\\": {\\\"bg\\\": \\\"#070b1a\\\", \\\"sky\\\": \\\"#0b1230\\\", \\\"sky2\\\": \\\"#36406b\\\", \\\"main\\\": \\\"#4fc3f7\\\", \\\"accent\\\": \\\"#ffd54f\\\", \\\"enemy\\\": \\\"#ef5350\\\", \\\"ground\\\": \\\"#4b4f63\\\"}, \\\"difficulty\\\": 3, \\\"speed\\\": 3, \\\"seed\\\": 15, \\\"place\\\": \\\"space\\\", \\\"lang\\\": \\\"de\\\", \\\"levels\\\": 3, \\\"cast\\\": [{\\\"name\\\": \\\"Felix\\\", \\\"color\\\": \\\"#ff7043\\\", \\\"kind\\\": \\\"animal\\\"}, {\\\"name\\\": \\\"Summi\\\", \\\"color\\\": \\\"#ffd54f\\\", \\\"kind\\\": \\\"animal\\\"}], \\\"shots\\\": [{\\\"place\\\": \\\"space\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Hallo, ich bin Felix! Heute beginnt etwas Besonderes.\\\", \\\"action\\\": \\\"wave\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"space\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Felix, hast du geh\\\\u00f6rt? Der Fuchs Felix fliegt zu den Sternen!\\\", \\\"action\\\": \\\"jump\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"space\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Klingt nach einer Aufgabe f\\\\u00fcr uns. Los geht's!\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"low\\\"}, {\\\"place\\\": \\\"castle\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Vorsicht, hier ist es seltsam\\\\u2026 und ein bisschen unheimlich.\\\", \\\"action\\\": \\\"surprise\\\", \\\"camera\\\": \\\"orbit\\\"}, {\\\"place\\\": \\\"castle\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Keine Angst, wir sind zusammen.\\\", \\\"action\\\": \\\"talk\\\", \\\"camera\\\": \\\"close\\\"}, {\\\"place\\\": \\\"castle\\\", \\\"who\\\": 1, \\\"line\\\": \\\"Geschafft! Ich wusste, dass wir es k\\\\u00f6nnen.\\\", \\\"action\\\": \\\"dance\\\", \\\"camera\\\": \\\"wide\\\"}, {\\\"place\\\": \\\"space\\\", \\\"who\\\": 0, \\\"line\\\": \\\"Ab nach Hause \\\\u2013 aber das ist erst der Anfang.\\\", \\\"action\\\": \\\"walk\\\", \\\"camera\\\": \\\"wide\\\"}], \\\"q\\\": {\\\"design\\\": 61.5, \\\"code\\\": 70.0}, \\\"bugs\\\": 2.5, \\\"progress\\\": 1.0, \\\"studio\\\": \\\"Wzorzec\\\"}\")"
+  }
+ ]
+}

@@ -169,6 +169,11 @@ object LocalApi {
 
                 method == "GET" && route == "mining" -> m.miningView().toString()
                 method == "GET" && route == "ai" -> m.aiView().toString()
+                method == "GET" && route == "studio" -> m.studioView().toString()
+                method == "GET" && parts[0] == "studio" && parts.size == 3 && parts[1] == "store" -> m.studioStore(parts[2]).toString()
+                method == "POST" && parts[0] == "studio" && parts.size == 4 && parts[1] == "store" ->
+                    m.studioStoreAction(parts[2].toLongOrNull() ?: throw ApiError("Nie ma takiej produkcji", 404), parts[3]).toString()
+                method == "POST" && parts[0] == "studio" && parts.size == 2 -> m.studioAction(parts[1], body ?: JSONObject()).toString()
                 method == "POST" && parts[0] == "ai" && parts.size == 2 -> m.aiAction(parts[1], body ?: JSONObject()).toString()
 
                 method == "GET" && parts[0] == "companies" && parts.size == 3 && parts[2] == "tech" ->

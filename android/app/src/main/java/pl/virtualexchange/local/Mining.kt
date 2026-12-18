@@ -67,6 +67,9 @@ object MiningCatalog {
         val baseWatts: Double = 0.0,
         val fabric: String = "",
         val sxmHost: Boolean = false,
+        /** Serwer CPU: rdzenie i części z gospodarki (procesory Coretexu, pamięć Memory) na sztukę. */
+        val cores: Int = 0,
+        val parts: Map<String, Double> = emptyMap(),
     )
 
     val hardware = listOf(
@@ -103,6 +106,13 @@ object MiningCatalog {
             note = "Otwarta rama, riser-y, zasilacz 80+ Gold."),
         Hardware("rig6p", "rig", "Rama 6×GPU + zasilacz 1600 W", 260.0, 0.0, emptyMap(), slots = 6, psu = 1600.0,
             note = "Mocniejszy zasilacz pod NX 3080/4090."),
+        // Serwery CPU (jak mining.HARDWARE): farma obliczeń albo hosting; zajmują gniazdo jak ASIC.
+        Hardware("cpu1u", "cpu", "Serwer 1U · 32 rdzenie", 2400.0, 350.0, emptyMap(), cores = 32,
+            parts = mapOf("cpu" to 1.0, "ram" to 4.0), note = "Mały serwer do szafy – dobry na pierwsze zlecenia."),
+        Hardware("cpu2u", "cpu", "Serwer 2U · 128 rdzeni", 8200.0, 950.0, emptyMap(), cores = 128,
+            parts = mapOf("cpu" to 2.0, "ram" to 16.0), note = "Dwa procesory po 64 rdzenie – najlepsza cena za rdzeń."),
+        Hardware("cpublade", "cpu", "Kaseta blade · 384 rdzenie", 23000.0, 2600.0, emptyMap(), cores = 384,
+            parts = mapOf("cpu" to 6.0, "ram" to 48.0), note = "Sześć procesorów w jednej obudowie; dużo ciepła na jedno gniazdo."),
         // Obudowy serwerów AI (stoją w serwerowni, nie w kopalni); części wybiera się w Serwerowni AI.
         Hardware("ws4", "server", "Stacja robocza AI (4× PCIe)", 1800.0, 0.0, emptyMap(), slots = 4, psu = 2200.0,
             note = "Wieża na biurko: 4 karty PCIe (do gier albo profesjonalne). Dobra na start.", segment = "pro", baseWatts = 120.0, fabric = "pcie"),
@@ -199,6 +209,10 @@ class MiningDevice(
     fun toJson(): JSONObject = JSONObject().put("id", id).put("model", model).put("rig", rig).put("installed", installed)
         .put("condition", condition).put("mode", mode).put("coin", coin).put("broken", broken).put("hours", hours)
         .also { o -> if (MiningCatalog.hw(model)?.kind == "server") o.put("role", role).put("cfg", JSONObject((cfg ?: emptyMap<String, String>()) as Map<*, *>)) }
+        .also { o -> if (MiningCatalog.hw(model)?.kind == "cpu") o.put("role", cpuRole()) }
+
+    /** Serwer CPU: „compute” (zlecenia) albo „hosting”. */
+    fun cpuRole() = if (role == "hosting") "hosting" else "compute"
 
     companion object {
         fun from(o: JSONObject) = MiningDevice(o.optInt("id"), o.optString("model"), o.optInt("rig"), o.optBoolean("installed"),
@@ -229,6 +243,10 @@ class MiningState {
     var hourAcc = JSONObject()
     var hourMinutes = 0.0
     var startedAt = 0L
+    /** Serwery CPU: zlecenia i hosting (jak farm["compute"] na serwerze) oraz moc z ostatniego kroku. */
+    var compute: JSONObject? = null
+    var cpuCores = mapOf("compute" to 0.0, "hosting" to 0.0)
+    var hostingUp = false
 
     fun ensureNetworks(price: (String) -> Double) {
         MiningCatalog.coins.forEach { c ->
@@ -260,6 +278,7 @@ class MiningState {
         .put("history", JSONArray().also { a -> history.forEach { a.put(it) } })
         .put("events", JSONArray().also { a -> events.forEach { a.put(it) } })
         .put("hour_acc", hourAcc).put("hour_minutes", hourMinutes).put("started_at", startedAt)
+        .also { o -> compute?.let { o.put("compute", it) } }
 
     fun load(o: JSONObject?) {
         if (o == null) return
@@ -279,7 +298,12 @@ class MiningState {
         o.optJSONArray("events")?.let { a -> for (i in 0 until a.length()) events.addLast(a.getJSONObject(i)) }
         hourAcc = o.optJSONObject("hour_acc") ?: JSONObject(); hourMinutes = o.optDouble("hour_minutes", 0.0)
         startedAt = o.optLong("started_at", 0L)
+        compute = o.optJSONObject("compute")
     }
+
+    /** Rdzenie zainstalowanych serwerów CPU w roli (nominalnie). */
+    fun cpuCoresOf(role: String): Long = devices.filter { it.installed && MiningCatalog.hw(it.model)?.kind == "cpu" && it.cpuRole() == role }
+        .sumOf { (MiningCatalog.hw(it.model)?.cores ?: 0).toLong() }
 
     fun loc() = MiningCatalog.location(location) ?: MiningCatalog.locations.first()
     fun coolingKw(): Double = loc().coolingKw * MiningCatalog.coolingMult(cooling[location] ?: 0)
@@ -293,13 +317,19 @@ class MiningState {
     }
 
     /** Jednostka pracująca w gnieździe: rama z kartami albo ASIC. */
-    class RunUnit(val device: MiningDevice, val watts: Double, val hash: Double, val algo: String, val coin: String, val status: String)
+    class RunUnit(val device: MiningDevice, val watts: Double, val hash: Double, val algo: String, val coin: String, val status: String,
+                  val cpu: Boolean = false, val cores: Double = 0.0)
 
     /** Pobór i moc każdej zainstalowanej jednostki przed ograniczeniami lokalizacji (bez temperatury). */
     fun units(): List<RunUnit> = devices.filter { it.installed }.map { d ->
         val hw = MiningCatalog.hw(d.model)!!
         val coin = MiningCatalog.coin(d.coin)
-        if (hw.kind == "asic") {
+        if (hw.kind == "cpu") {
+            val ok = !d.broken
+            RunUnit(d, if (ok) hw.watts * MiningCatalog.modeWatts(d.mode) else 0.0, 0.0, "", "",
+                if (d.broken) "Uszkodzony" else if (d.cpuRole() == "hosting") "Hosting" else "Obliczenia", cpu = true,
+                cores = if (ok) hw.cores * MiningCatalog.modeHash(d.mode) * conditionMult(d.condition) else 0.0)
+        } else if (hw.kind == "asic") {
             val algo = "SHA-256"
             val ok = !d.broken && coin?.algo == algo
             val h = if (ok) (hw.hash[algo] ?: 0.0) * MiningCatalog.modeHash(d.mode) * conditionMult(d.condition) else 0.0
