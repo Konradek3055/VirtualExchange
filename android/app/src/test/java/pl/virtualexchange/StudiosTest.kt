@@ -130,6 +130,11 @@ class StudiosTest {
             s.step(bank, 1.0, t)
             assertTrue(t < 60.0 * 400)
         }
+        var dir: java.io.File? = java.io.File("").absoluteFile
+        while (dir != null && !java.io.File(dir, "engine/assets/vx/szablony").isDirectory) dir = dir.parentFile
+        val tpl = java.io.File(dir!!, "engine/assets/vx/szablony")
+        pl.virtualexchange.local.StudioAi.readTemplate = { n -> java.io.File(tpl, n).takeIf { it.isFile }?.readText() }
+        s.action(bank, "ai_build", JSONObject().put("id", pid).put("prompt", "gra w kosmosie"), t)
         val rel = s.action(bank, "release", JSONObject().put("id", pid).put("how", "glitch").put("price_cents", 1500), t)
         assertTrue(rel.getString("message").startsWith("Wydano"))
         s.action(bank, "merch", JSONObject().put("game", pid).put("kind", "poster").put("qty", 200), t)
