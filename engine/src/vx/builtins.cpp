@@ -29,6 +29,13 @@ class BaseException:
         return self.message
 
 class Error(BaseException): pass
+
+class _NotImplementedType:
+    def __repr__(self):
+        return "NotImplemented"
+    def __str__(self):
+        return "NotImplemented"
+NotImplemented = _NotImplementedType()
 class GeneratorExit(BaseException): pass
 
 class ValueError(Error): pass
@@ -150,27 +157,82 @@ void setAdd(VM& vm, ObjDict* d, Value x) {
 
 }  // namespace
 
+// generator methods; kept out of invokeBuiltinMethod so its hot list/str paths stay compact
+// method-name test: length first, then bytes; always inlined (std::string == const char* stopped inlining
+// once invokeBuiltinMethod grew, costing ~2% on list-heavy code)
+template <size_t N>
+[[gnu::always_inline]] inline bool meq(const std::string& m, const char (&lit)[N]) {
+    return m.size() == N - 1 && std::memcmp(m.data(), lit, N - 1) == 0;
+}
+
+[[gnu::noinline]] bool VM::genMethod(ObjGen* g, const std::string& m, int argc, Value* a, Value& result) {
+        Value x;
+        if (m == "send" || m == "__next__") {
+            if (m == "send" && argc != 1) fail("TypeError", "send() takes exactly one argument");
+            if (!resumeGen(g, x, m == "send" ? a[0] : Value::nil())) fail("StopIteration", "");
+            result = x;
+            return true;
+        }
+        if (m == "throw") {
+            if (argc < 1) fail("TypeError", "throw expected at least 1 argument");
+            Value exc = a[0];
+            if (exc.isObj() && exc.o->type == OT::Class) {
+                exc = argc > 1 ? callValue(exc, 1, &a[1]) : callValue(exc, 0, nullptr);
+            }
+            roots.push_back(exc);
+            bool has;
+            try { has = resumeGen(g, x, Value::nil(), &exc); } catch (...) { roots.pop_back(); throw; }
+            roots.pop_back();
+            if (!has) fail("StopIteration", "");
+            result = x;
+            return true;
+        }
+        if (m == "close") {
+            if (g->done) { result = Value::nil(); return true; }
+            if (g->ip == 0) { g->done = true; g->saved.clear(); { result = Value::nil(); return true; } }
+            Value exc = makeError("GeneratorExit", "");
+            roots.push_back(exc);
+            bool has;
+            size_t fr = frames.size(), st = sp, hd = handlers.size();
+            try {
+                has = resumeGen(g, x, Value::nil(), &exc);
+            } catch (VxError& e) {
+                roots.pop_back();
+                if (!e.fatal && (e.kind == "GeneratorExit" || e.kind == "StopIteration")) {
+                    closeUpvals(st);                     // swallowed: VM state back to before the call
+                    frames.resize(fr); sp = st; handlers.resize(hd);
+                    { result = Value::nil(); return true; }
+                }
+                throw;
+            }
+            roots.pop_back();
+            if (has) fail("RuntimeError", "generator ignored GeneratorExit");
+            { result = Value::nil(); return true; }
+        }
+    return false;
+}
+
 Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, const KwArgs* kw, bool& found) {
     found = true;
     const std::string& m = name->s;
     if (recv.isObj() && recv.o->type == OT::Str) {
         const std::string& s = ((ObjStr*)recv.o)->s;
-        if (m == "upper" || m == "lower" || m == "swapcase" || m == "casefold") {
+        if (meq(m, "upper") || meq(m, "lower") || meq(m, "swapcase") || meq(m, "casefold")) {
             std::string t;
             t.reserve(s.size());
             for (uint32_t c : uni::decode(s)) {
-                if (m == "upper") { if (c == 0xDF) { t += "SS"; continue; } c = uni::toUpper(c); }
-                else if (m == "swapcase") { if (c == 0xDF) { t += "SS"; continue; } c = uni::isUpper(c) ? uni::toLower(c) : uni::toUpper(c); }
-                else { if (m == "casefold" && c == 0xDF) { t += "ss"; continue; } c = uni::toLower(c); }
+                if (meq(m, "upper")) { if (c == 0xDF) { t += "SS"; continue; } c = uni::toUpper(c); }
+                else if (meq(m, "swapcase")) { if (c == 0xDF) { t += "SS"; continue; } c = uni::isUpper(c) ? uni::toLower(c) : uni::toUpper(c); }
+                else { if (meq(m, "casefold") && c == 0xDF) { t += "ss"; continue; } c = uni::toLower(c); }
                 uni::encode(t, c);
             }
             return strv(t);
         }
-        if (m == "strip" || m == "lstrip" || m == "rstrip") {
+        if (meq(m, "strip") || meq(m, "lstrip") || meq(m, "rstrip")) {
             std::string chars = argc > 0 && !a[0].isNil() ? asStr(*this, a[0], m.c_str())->s : "";
             return strv(strip(s, chars, m != "rstrip", m != "lstrip"));
         }
-        if (m == "split") {
+        if (meq(m, "split")) {
             ValVec out;
             if (argc == 0 || a[0].isNil()) {
                 size_t i = 0;
@@ -189,20 +251,20 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             }
             return newList(*this, std::move(out));
         }
-        if (m == "splitlines") {
+        if (meq(m, "splitlines")) {
             ValVec out; size_t st = 0, k;
             while ((k = s.find('\n', st)) != std::string::npos) { out.push_back(strv(s.substr(st, k - st))); st = k + 1; }
             if (st < s.size()) out.push_back(strv(s.substr(st)));
             return newList(*this, std::move(out));
         }
-        if (m == "join") {
+        if (meq(m, "join")) {
             needArgs(*this, "join", argc, 1, 1);
             std::string out;
             auto items = toVec(*this, a[0]);
             for (size_t i = 0; i < items.size(); i++) { if (i) out += s; out += toStr(items[i]); if (out.size() > limits.maxString) error("String would be too long"); }
             return strv(out);
         }
-        if (m == "replace") {
+        if (meq(m, "replace")) {
             needArgs(*this, "replace", argc, 2, 3);
             const std::string& from = asStr(*this, a[0], "replace")->s; const std::string& to = asStr(*this, a[1], "replace")->s;
             if (from.empty()) return recv;
@@ -210,59 +272,59 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             while ((k = s.find(from, st)) != std::string::npos && limit != 0) { out += s.substr(st, k - st) + to; st = k + from.size(); limit--; if (out.size() > limits.maxString) error("String would be too long"); }
             return strv(out + s.substr(st));
         }
-        if (m == "startswith") return Value::boolean(s.rfind(asStr(*this, a[0], m.c_str())->s, 0) == 0);
-        if (m == "endswith") { auto& t = asStr(*this, a[0], m.c_str())->s; return Value::boolean(s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0); }
-        if (m == "find" || m == "index") {
+        if (meq(m, "startswith")) return Value::boolean(s.rfind(asStr(*this, a[0], m.c_str())->s, 0) == 0);
+        if (meq(m, "endswith")) { auto& t = asStr(*this, a[0], m.c_str())->s; return Value::boolean(s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0); }
+        if (meq(m, "find") || meq(m, "index")) {
             size_t k = s.find(asStr(*this, a[0], m.c_str())->s);
-            if (k == std::string::npos) { if (m == "index") error("Substring not found"); return Value::num(-1); }
+            if (k == std::string::npos) { if (meq(m, "index")) error("Substring not found"); return Value::num(-1); }
             return Value::num((double)k);
         }
-        if (m == "count") {
+        if (meq(m, "count")) {
             auto& t = asStr(*this, a[0], "count")->s; if (t.empty()) return Value::num(0);
             int64_t n = 0; size_t st = 0, k; while ((k = s.find(t, st)) != std::string::npos) { n++; st = k + t.size(); }
             return Value::num((double)n);
         }
-        if (m == "isdigit" || m == "isnumeric" || m == "isdecimal" || m == "isalpha" || m == "isspace" || m == "isalnum") {
+        if (meq(m, "isdigit") || meq(m, "isnumeric") || meq(m, "isdecimal") || meq(m, "isalpha") || meq(m, "isspace") || meq(m, "isalnum")) {
             auto cps = uni::decode(s);
             bool ok = !cps.empty();
             for (uint32_t c : cps) {
-                bool r = m == "isalpha" ? uni::isAlpha(c) : m == "isspace" ? uni::isSpace(c) : m == "isalnum" ? (uni::isAlpha(c) || uni::isDigit(c)) : uni::isDigit(c);
+                bool r = meq(m, "isalpha") ? uni::isAlpha(c) : meq(m, "isspace") ? uni::isSpace(c) : meq(m, "isalnum") ? (uni::isAlpha(c) || uni::isDigit(c)) : uni::isDigit(c);
                 if (!r) { ok = false; break; }
             }
             return Value::boolean(ok);
         }
-        if (m == "isupper" || m == "islower") {
+        if (meq(m, "isupper") || meq(m, "islower")) {
             bool cased = false, ok = true;
             for (uint32_t c : uni::decode(s)) {
                 bool up = uni::isUpper(c), lo = uni::isLower(c);
                 if (up || lo) cased = true;
-                if (m == "isupper" ? lo : up) { ok = false; break; }
+                if (meq(m, "isupper") ? lo : up) { ok = false; break; }
             }
             return Value::boolean(ok && cased);
         }
-        if (m == "capitalize" || m == "title") {
+        if (meq(m, "capitalize") || meq(m, "title")) {
             std::string t;
             bool start = true;
             for (uint32_t c : uni::decode(s)) {
                 bool letter = uni::isAlpha(c);
-                if (m == "capitalize") { c = start ? uni::toUpper(c) : uni::toLower(c); start = false; }
+                if (meq(m, "capitalize")) { c = start ? uni::toUpper(c) : uni::toLower(c); start = false; }
                 else { c = letter ? (start ? uni::toUpper(c) : uni::toLower(c)) : c; start = !letter; }
                 uni::encode(t, c);
             }
             return strv(t);
         }
-        if (m == "zfill" || m == "ljust" || m == "rjust" || m == "center") {
+        if (meq(m, "zfill") || meq(m, "ljust") || meq(m, "rjust") || meq(m, "center")) {
             int64_t w = intArg(a[0], m.c_str());
-            char fill = m == "zfill" ? '0' : (argc > 1 ? asStr(*this, a[1], m.c_str())->s[0] : ' ');
+            char fill = meq(m, "zfill") ? '0' : (argc > 1 ? asStr(*this, a[1], m.c_str())->s[0] : ' ');
             int64_t n = length(recv);
             if (w <= n) return recv;
             if (w > (int64_t)limits.maxString) error("String too long");
             std::string pad((size_t)(w - n), fill);
-            if (m == "ljust") return strv(s + pad);
-            if (m == "center") return strv(pad.substr(0, pad.size() / 2) + s + pad.substr(pad.size() / 2));
+            if (meq(m, "ljust")) return strv(s + pad);
+            if (meq(m, "center")) return strv(pad.substr(0, pad.size() / 2) + s + pad.substr(pad.size() / 2));
             return strv(pad + s);
         }
-        if (m == "format") {
+        if (meq(m, "format")) {
             std::string out; int k = 0;
             for (size_t i = 0; i < s.size(); i++) {
                 if (s[i] == '{' && i + 1 < s.size() && s[i + 1] == '{') { out += '{'; i++; continue; }
@@ -295,7 +357,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             }
             return strv(out);
         }
-        if (m == "encode") {
+        if (meq(m, "encode")) {
             // str.encode(encoding="utf-8", errors="strict") → bytes
             std::string enc = argc > 0 ? asStr(*this, a[0], "encode")->s : "utf-8";
             if (Value e = kwarg(kw, "encoding"); !e.isNil()) enc = asStr(*this, e, "encode")->s;
@@ -317,12 +379,12 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         auto* l = (ObjList*)recv.o;
         auto& v = l->v;
         bool mut = !l->tuple;
-        if (m == "count") { int64_t n = 0; for (auto& x : v) if (equal(x, a[0])) n++; return Value::num((double)n); }
-        if (m == "index") { for (size_t i = 0; i < v.size(); i++) if (equal(v[i], a[0])) return Value::num((double)i); error("Item not in list"); }
+        if (meq(m, "count")) { int64_t n = 0; for (auto& x : v) if (equal(x, a[0])) n++; return Value::num((double)n); }
+        if (meq(m, "index")) { for (size_t i = 0; i < v.size(); i++) if (equal(v[i], a[0])) return Value::num((double)i); error("Item not in list"); }
         if (mut) {
-            if (m == "append") { needArgs(*this, "append", argc, 1, 1); if (v.size() >= limits.maxCollection) error("List is too large"); v.push_back(a[0]); return Value::nil(); }
-            if (m == "extend") { auto items = toVec(*this, a[0]); if (v.size() + items.size() > limits.maxCollection) error("List is too large"); v.insert(v.end(), items.begin(), items.end()); return Value::nil(); }
-            if (m == "insert") {
+            if (meq(m, "append")) { needArgs(*this, "append", argc, 1, 1); if (v.size() >= limits.maxCollection) error("List is too large"); v.push_back(a[0]); return Value::nil(); }
+            if (meq(m, "extend")) { auto items = toVec(*this, a[0]); if (v.size() + items.size() > limits.maxCollection) error("List is too large"); v.insert(v.end(), items.begin(), items.end()); return Value::nil(); }
+            if (meq(m, "insert")) {
                 needArgs(*this, "insert", argc, 2, 2);
                 int64_t i = intArg(a[0], "insert"), n = (int64_t)v.size();
                 if (i < 0) i += n;
@@ -330,7 +392,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                 v.insert(v.begin() + i, a[1]);
                 return Value::nil();
             }
-            if (m == "pop") {
+            if (meq(m, "pop")) {
                 if (v.empty()) error("pop() from an empty list");
                 int64_t i = argc > 0 ? intArg(a[0], "pop") : (int64_t)v.size() - 1, n = (int64_t)v.size();
                 if (i < 0) i += n;
@@ -339,68 +401,27 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
                 v.erase(v.begin() + i);
                 return r;
             }
-            if (m == "remove") {
+            if (meq(m, "remove")) {
                 for (size_t i = 0; i < v.size(); i++) if (equal(v[i], a[0])) { v.erase(v.begin() + i); return Value::nil(); }
                 error("remove(): item not in list");
             }
-            if (m == "clear") { v.clear(); return Value::nil(); }
-            if (m == "reverse") { std::reverse(v.begin(), v.end()); return Value::nil(); }
-            if (m == "sort") {
+            if (meq(m, "clear")) { v.clear(); return Value::nil(); }
+            if (meq(m, "reverse")) { std::reverse(v.begin(), v.end()); return Value::nil(); }
+            if (meq(m, "sort")) {
                 ValVec tmp = v;
                 sortValues(*this, tmp, kwarg(kw, "key"), truthy(kwarg(kw, "reverse")));
                 l->v = tmp;
                 return Value::nil();
             }
         }
-        if (m == "copy") return newList(*this, v, l->tuple);
+        if (meq(m, "copy")) return newList(*this, v, l->tuple);
     }
     if (recv.isObj() && recv.o->type == OT::Gen) {
-        auto* g = (ObjGen*)recv.o;
-        Value x;
-        if (m == "send" || m == "__next__") {
-            if (m == "send" && argc != 1) fail("TypeError", "send() takes exactly one argument");
-            if (!resumeGen(g, x, m == "send" ? a[0] : Value::nil())) fail("StopIteration", "");
-            return x;
-        }
-        if (m == "throw") {
-            if (argc < 1) fail("TypeError", "throw expected at least 1 argument");
-            Value exc = a[0];
-            if (exc.isObj() && exc.o->type == OT::Class) {
-                exc = argc > 1 ? callValue(exc, 1, &a[1]) : callValue(exc, 0, nullptr);
-            }
-            roots.push_back(exc);
-            bool has;
-            try { has = resumeGen(g, x, Value::nil(), &exc); } catch (...) { roots.pop_back(); throw; }
-            roots.pop_back();
-            if (!has) fail("StopIteration", "");
-            return x;
-        }
-        if (m == "close") {
-            if (g->done) return Value::nil();
-            if (g->ip == 0) { g->done = true; g->saved.clear(); return Value::nil(); }
-            Value exc = makeError("GeneratorExit", "");
-            roots.push_back(exc);
-            bool has;
-            size_t fr = frames.size(), st = sp, hd = handlers.size();
-            try {
-                has = resumeGen(g, x, Value::nil(), &exc);
-            } catch (VxError& e) {
-                roots.pop_back();
-                if (!e.fatal && (e.kind == "GeneratorExit" || e.kind == "StopIteration")) {
-                    closeUpvals(st);                     // swallowed: VM state back to before the call
-                    frames.resize(fr); sp = st; handlers.resize(hd);
-                    return Value::nil();
-                }
-                throw;
-            }
-            roots.pop_back();
-            if (has) fail("RuntimeError", "generator ignored GeneratorExit");
-            return Value::nil();
-        }
+        if (Value r; genMethod((ObjGen*)recv.o, m, argc, a, r)) return r;
     }
     if (recv.isObj() && recv.o->type == OT::Bytes) {
         const std::string& d = ((ObjBytes*)recv.o)->data;
-        if (m == "decode") {
+        if (meq(m, "decode")) {
             std::string enc = argc > 0 ? asStr(*this, a[0], "decode")->s : "utf-8";
             std::string errors = argc > 1 ? asStr(*this, a[1], "decode")->s : "strict";
             if (Value e = kwarg(kw, "encoding"); !e.isNil()) enc = asStr(*this, e, "decode")->s;
@@ -435,16 +456,16 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             }
             return strv(out);
         }
-        if (m == "hex") { std::string r; char b[4]; for (unsigned char c : d) { snprintf(b, sizeof b, "%02x", c); r += b; } return strv(r); }
+        if (meq(m, "hex")) { std::string r; char b[4]; for (unsigned char c : d) { snprintf(b, sizeof b, "%02x", c); r += b; } return strv(r); }
         auto other = [&](int i) -> const std::string& {
             if (i >= argc || !a[i].isObj() || a[i].o->type != OT::Bytes) fail("TypeError", "bytes." + m + "(): expected bytes");
             return ((ObjBytes*)a[i].o)->data;
         };
-        if (m == "startswith") { auto& o = other(0); return Value::boolean(d.compare(0, o.size(), o) == 0 && d.size() >= o.size()); }
-        if (m == "endswith") { auto& o = other(0); return Value::boolean(d.size() >= o.size() && d.compare(d.size() - o.size(), o.size(), o) == 0); }
-        if (m == "find") { size_t p = d.find(other(0)); return Value::num(p == std::string::npos ? -1.0 : (double)p); }
-        if (m == "count") { auto& o = other(0); if (o.empty()) return Value::num((double)d.size() + 1); int64_t n = 0; size_t st = 0, k; while ((k = d.find(o, st)) != std::string::npos) { n++; st = k + o.size(); } return Value::num((double)n); }
-        if (m == "split") {
+        if (meq(m, "startswith")) { auto& o = other(0); return Value::boolean(d.compare(0, o.size(), o) == 0 && d.size() >= o.size()); }
+        if (meq(m, "endswith")) { auto& o = other(0); return Value::boolean(d.size() >= o.size() && d.compare(d.size() - o.size(), o.size(), o) == 0); }
+        if (meq(m, "find")) { size_t p = d.find(other(0)); return Value::num(p == std::string::npos ? -1.0 : (double)p); }
+        if (meq(m, "count")) { auto& o = other(0); if (o.empty()) return Value::num((double)d.size() + 1); int64_t n = 0; size_t st = 0, k; while ((k = d.find(o, st)) != std::string::npos) { n++; st = k + o.size(); } return Value::num((double)n); }
+        if (meq(m, "split")) {
             auto& sep = other(0);
             if (sep.empty()) fail("ValueError", "empty separator");
             ObjList* l = list(); roots.push_back(Value::obj(l));
@@ -454,7 +475,7 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             roots.pop_back();
             return Value::obj(l);
         }
-        if (m == "join") {
+        if (meq(m, "join")) {
             std::string out;
             for (auto& x : toVec(*this, a[0])) {
                 if (!x.isObj() || x.o->type != OT::Bytes) fail("TypeError", "bytes.join(): expected bytes items");
@@ -475,15 +496,15 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             return (ObjVec*)a[i].o;
         };
         auto len = [](double x, double y, double z) { return std::sqrt(x * x + y * y + z * z); };
-        if (m == "length") return Value::num(len(w->x, w->y, w->z));
-        if (m == "length_sq") return Value::num(w->x * w->x + w->y * w->y + w->z * w->z);
-        if (m == "normalized") { double l = len(w->x, w->y, w->z); return l > 0 ? vec(w->x / l, w->y / l, w->z / l) : vec(0, 0, 0); }
-        if (m == "dot") { auto* o = other(0); return Value::num(w->x * o->x + w->y * o->y + w->z * o->z); }
-        if (m == "cross") { auto* o = other(0); return vec(w->y * o->z - w->z * o->y, w->z * o->x - w->x * o->z, w->x * o->y - w->y * o->x); }
-        if (m == "distance") { auto* o = other(0); return Value::num(len(w->x - o->x, w->y - o->y, w->z - o->z)); }
-        if (m == "lerp") { auto* o = other(0); double t = numArg(argc > 1 ? a[1] : Value::nil(), "lerp"); return vec(w->x + (o->x - w->x) * t, w->y + (o->y - w->y) * t, w->z + (o->z - w->z) * t); }
-        if (m == "copy") return vec(w->x, w->y, w->z);
-        if (m == "tuple") { ObjList* l = list(); l->tuple = true; l->v = {Value::num(w->x), Value::num(w->y), Value::num(w->z)}; return Value::obj(l); }
+        if (meq(m, "length")) return Value::num(len(w->x, w->y, w->z));
+        if (meq(m, "length_sq")) return Value::num(w->x * w->x + w->y * w->y + w->z * w->z);
+        if (meq(m, "normalized")) { double l = len(w->x, w->y, w->z); return l > 0 ? vec(w->x / l, w->y / l, w->z / l) : vec(0, 0, 0); }
+        if (meq(m, "dot")) { auto* o = other(0); return Value::num(w->x * o->x + w->y * o->y + w->z * o->z); }
+        if (meq(m, "cross")) { auto* o = other(0); return vec(w->y * o->z - w->z * o->y, w->z * o->x - w->x * o->z, w->x * o->y - w->y * o->x); }
+        if (meq(m, "distance")) { auto* o = other(0); return Value::num(len(w->x - o->x, w->y - o->y, w->z - o->z)); }
+        if (meq(m, "lerp")) { auto* o = other(0); double t = numArg(argc > 1 ? a[1] : Value::nil(), "lerp"); return vec(w->x + (o->x - w->x) * t, w->y + (o->y - w->y) * t, w->z + (o->z - w->z) * t); }
+        if (meq(m, "copy")) return vec(w->x, w->y, w->z);
+        if (meq(m, "tuple")) { ObjList* l = list(); l->tuple = true; l->v = {Value::num(w->x), Value::num(w->y), Value::num(w->z)}; return Value::obj(l); }
         found = false;
         return Value::nil();
     }
@@ -502,29 +523,29 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             for (auto& k : d->keys) if (keep(k)) r->set(k, Value::nil());
             return r;
         };
-        if (m == "add") { setAdd(*this, d, a[0]); return Value::nil(); }
-        if (m == "remove") { if (!d->erase(a[0])) failKey(a[0], "Item not found: " + toStr(a[0], true) + " in set"); return Value::nil(); }
-        if (m == "discard") { d->erase(a[0]); return Value::nil(); }
-        if (m == "has") return Value::boolean(d->find(a[0]) != nullptr);
-        if (m == "pop") { if (d->keys.empty()) fail("KeyError", "pop from an empty set"); Value k = d->keys.back(); d->erase(k); return k; }
-        if (m == "clear") { d->clear(); return Value::nil(); }
-        if (m == "copy") { ObjDict* c = dict(); c->isSet = true; c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
-        if (m == "update") { for (int i = 0; i < argc; i++) for (auto& x : toVec(*this, a[i])) setAdd(*this, d, x); return Value::nil(); }
-        if (m == "union") { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([](Value) { return true; }); for (auto& k : o->keys) r->set(k, Value::nil()); roots.pop_back(); return Value::obj(r); }
-        if (m == "intersection") { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([&](Value k) { return o->find(k) != nullptr; }); roots.pop_back(); return Value::obj(r); }
-        if (m == "difference") { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([&](Value k) { return o->find(k) == nullptr; }); roots.pop_back(); return Value::obj(r); }
-        if (m == "issubset") { ObjDict* o = other(0); for (auto& k : d->keys) if (!o->find(k)) return Value::boolean(false); return Value::boolean(true); }
-        if (m == "issuperset") { ObjDict* o = other(0); for (auto& k : o->keys) if (!d->find(k)) return Value::boolean(false); return Value::boolean(true); }
-        if (m == "isdisjoint") { ObjDict* o = other(0); for (auto& k : o->keys) if (d->find(k)) return Value::boolean(false); return Value::boolean(true); }
+        if (meq(m, "add")) { setAdd(*this, d, a[0]); return Value::nil(); }
+        if (meq(m, "remove")) { if (!d->erase(a[0])) failKey(a[0], "Item not found: " + toStr(a[0], true) + " in set"); return Value::nil(); }
+        if (meq(m, "discard")) { d->erase(a[0]); return Value::nil(); }
+        if (meq(m, "has")) return Value::boolean(d->find(a[0]) != nullptr);
+        if (meq(m, "pop")) { if (d->keys.empty()) fail("KeyError", "pop from an empty set"); Value k = d->keys.back(); d->erase(k); return k; }
+        if (meq(m, "clear")) { d->clear(); return Value::nil(); }
+        if (meq(m, "copy")) { ObjDict* c = dict(); c->isSet = true; c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
+        if (meq(m, "update")) { for (int i = 0; i < argc; i++) for (auto& x : toVec(*this, a[i])) setAdd(*this, d, x); return Value::nil(); }
+        if (meq(m, "union")) { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([](Value) { return true; }); for (auto& k : o->keys) r->set(k, Value::nil()); roots.pop_back(); return Value::obj(r); }
+        if (meq(m, "intersection")) { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([&](Value k) { return o->find(k) != nullptr; }); roots.pop_back(); return Value::obj(r); }
+        if (meq(m, "difference")) { ObjDict* o = other(0); roots.push_back(Value::obj(o)); ObjDict* r = result([&](Value k) { return o->find(k) == nullptr; }); roots.pop_back(); return Value::obj(r); }
+        if (meq(m, "issubset")) { ObjDict* o = other(0); for (auto& k : d->keys) if (!o->find(k)) return Value::boolean(false); return Value::boolean(true); }
+        if (meq(m, "issuperset")) { ObjDict* o = other(0); for (auto& k : o->keys) if (!d->find(k)) return Value::boolean(false); return Value::boolean(true); }
+        if (meq(m, "isdisjoint")) { ObjDict* o = other(0); for (auto& k : o->keys) if (d->find(k)) return Value::boolean(false); return Value::boolean(true); }
         found = false;
         return Value::nil();
     }
     if (recv.isObj() && recv.o->type == OT::Dict) {
         auto* d = (ObjDict*)recv.o;
-        if (m == "get") { Value* v = d->find(a[0]); return v ? *v : (argc > 1 ? a[1] : Value::nil()); }
-        if (m == "keys") return newList(*this, d->keys);
-        if (m == "values") return newList(*this, d->vals);
-        if (m == "items") {
+        if (meq(m, "get")) { Value* v = d->find(a[0]); return v ? *v : (argc > 1 ? a[1] : Value::nil()); }
+        if (meq(m, "keys")) return newList(*this, d->keys);
+        if (meq(m, "values")) return newList(*this, d->vals);
+        if (meq(m, "items")) {
             ValVec out;
             ObjList* keep = list();
             roots.push_back(Value::obj(keep));
@@ -532,19 +553,19 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             roots.pop_back();
             return newList(*this, std::move(out));
         }
-        if (m == "pop") {
+        if (meq(m, "pop")) {
             Value* v = d->find(a[0]);
             if (!v) { if (argc > 1) return a[1]; error("Key not found: " + toStr(a[0], true)); }
             Value r = *v; d->erase(a[0]); return r;
         }
-        if (m == "setdefault") { Value* v = d->find(a[0]); if (v) return *v; Value def = argc > 1 ? a[1] : Value::nil(); d->set(a[0], def); return def; }
-        if (m == "update") {
+        if (meq(m, "setdefault")) { Value* v = d->find(a[0]); if (v) return *v; Value def = argc > 1 ? a[1] : Value::nil(); d->set(a[0], def); return def; }
+        if (meq(m, "update")) {
             if (argc > 0) { if (!a[0].isObj() || a[0].o->type != OT::Dict) error("update(): expected a dict"); auto* o = (ObjDict*)a[0].o; for (size_t i = 0; i < o->keys.size(); i++) d->set(o->keys[i], o->vals[i]); }
             if (kw) for (auto& [k, v] : *kw) d->set(Value::obj(k), v);
             return Value::nil();
         }
-        if (m == "clear") { d->clear(); return Value::nil(); }
-        if (m == "copy") { ObjDict* c = dict(); c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
+        if (meq(m, "clear")) { d->clear(); return Value::nil(); }
+        if (meq(m, "copy")) { ObjDict* c = dict(); c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
     }
     found = false;
     return Value::nil();
@@ -558,7 +579,20 @@ void VM::builtins() {
         Value sep = kwarg(kw, "sep");
         std::string s = sep.isNil() ? " " : vm.toStr(sep);
         for (int i = 0; i < argc; i++) { if (i) out += s; out += vm.toStr(a[i]); }
-        vm.print(out);
+        Value end = kwarg(kw, "end");
+        if (end.isNil()) {
+            if (vm.printPending.empty()) vm.print(out);
+            else { vm.print(vm.printPending + out); vm.printPending.clear(); }
+            return Value::nil();
+        }
+        // end=: the host receives whole lines; a partial line waits for its newline (or flush=True)
+        std::string text = vm.printPending + out + vm.toStr(end);
+        vm.printPending.clear();
+        size_t st = 0;
+        for (size_t nl; (nl = text.find('\n', st)) != std::string::npos; st = nl + 1) vm.print(text.substr(st, nl - st));
+        vm.printPending = text.substr(st);
+        if (vm.printPending.size() > vm.limits.maxString) vm.printPending.clear();
+        if (vm.truthy(kwarg(kw, "flush")) && !vm.printPending.empty()) { vm.print(vm.printPending); vm.printPending.clear(); }
         return Value::nil();
     });
     def("len", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "len", argc, 1, 1); return Value::num((double)vm.length(a[0])); });
@@ -612,9 +646,15 @@ void VM::builtins() {
         return Value::fnum(vm.numArg(a[0], "float"));
     });
     def("str", [](VM& vm, int argc, Value* a, const KwArgs*) { return argc == 0 ? vm.strv("") : vm.strv(vm.toStr(a[0])); });
+    def("format", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        std::string spec = argc > 1 ? asStr(vm, a[1], "format")->s : "";
+        if (spec.empty() && !(a[0].isObj() && a[0].o->type == OT::Inst)) return vm.strv(vm.toStr(a[0]));
+        return vm.strv(formatSpec(vm, a[0], spec));
+    });
     def("repr", [](VM& vm, int, Value* a, const KwArgs*) { return vm.strv(vm.toStr(a[0], true)); });
     def("bool", [](VM& vm, int argc, Value* a, const KwArgs*) { return Value::boolean(argc > 0 && vm.truthy(a[0])); });
     def("abs", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (a[0].isObj() && a[0].o->type == OT::Inst) { bool done = false; Value r = vm.instanceOp(a[0], "__abs__", Value::nil(), done); if (done) return r; }
         if (a[0].isObj() && a[0].o->type == OT::BigInt) return ((ObjBigInt*)a[0].o)->neg ? vm.binary(B_SUB, Value::num(0), a[0]) : a[0];
         return Value::numf(std::fabs(vm.numArg(a[0], "abs")), a[0].fl);
     });
@@ -641,6 +681,8 @@ void VM::builtins() {
         return acc;
     });
     def("round", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (a[0].isObj() && a[0].o->type == OT::BigInt && (argc < 2 || a[1].isNil() || vm.intArg(a[1], "round") >= 0)) return a[0];   // exact int stays exact
+        if (a[0].isObj() && a[0].o->type == OT::Inst) { bool done = false; Value r = vm.instanceOp(a[0], "__round__", argc > 1 ? a[1] : Value::nil(), done); if (done) return r; }
         double x = vm.numArg(a[0], "round");
         if (argc > 1 && !a[1].isNil()) { double p = std::pow(10.0, (double)vm.intArg(a[1], "round")); return Value::numf(std::nearbyint(x * p) / p, a[0].fl); }
         return Value::num(std::nearbyint(x));
@@ -800,7 +842,13 @@ void VM::builtins() {
         return vm.binary(B_POW, a[0], a[1]);
     });
     // hash: 53 bits (exact in a VX number); equal values hash equally (1 == 1.0, same strings)
-    def("hash", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num((double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 53) - 1))); });
+    def("hash", [](VM& vm, int, Value* a, const KwArgs*) {
+        if (a[0].isObj() && a[0].o->type == OT::Inst) {
+            bool done = false;
+            Value r = vm.instanceOp(a[0], "__hash__", Value::nil(), done);
+            if (done) { if (!r.isNum() || r.fl) vm.fail("TypeError", "__hash__ method should return an integer"); return r; }
+        }
+        return Value::num((double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 53) - 1))); });
     // id: unique while the object lives (address; 48-bit on all supported 64-bit platforms)
     def("id", [](VM& vm, int, Value* a, const KwArgs*) { (void)vm; return Value::num(a[0].isObj() ? (double)((uintptr_t)a[0].o & ((1ULL << 53) - 1)) : (double)(int64_t)(ValueHash()(a[0]) & ((1ULL << 53) - 1))); });
     def("callable", [](VM& vm, int, Value* a, const KwArgs*) {
@@ -1004,6 +1052,7 @@ void VM::builtins() {
         Value c = global(n);
         if (c.isObj() && c.o->type == OT::Class) errClasses[n] = (ObjClass*)c.o;
     }
+    notImplemented = global("NotImplemented");
 }
 
 }  // namespace vx

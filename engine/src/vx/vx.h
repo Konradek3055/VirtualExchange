@@ -357,6 +357,7 @@ struct VM {
 
     Limits limits;
     std::function<void(const std::string&)> print = [](const std::string&) {};
+    std::string printPending;                       // print(..., end=...) text not yet ended by a newline
 
     /** Kompiluje i wykonuje kod modułu (definicje funkcji, klas, zmienne globalne). */
     void run(const std::string& source, const std::string& name = "main");
@@ -481,6 +482,8 @@ struct VM {
     std::vector<int64_t> openSockets;
     /** Runs a generator to its next yield. false = finished (StopIteration). */
     bool resumeGen(ObjGen* g, Value& out, Value send = Value::nil(), const Value* thr = nullptr);   // send()/throw()
+    Value notImplemented;                           // the NotImplemented singleton (binary dunders return it to decline)
+    bool isNotImpl(Value v) const { return v.isObj() && notImplemented.isObj() && v.o == notImplemented.o; }
     Value genThrow;                                 // exception thrown into a generator as it resumes
     std::vector<std::function<void()>> onDestroy;      // host/stdlib cleanup (closes sockets)     // sockets opened by this VM (only these may be used or closed)
     /** Rejestruje moduł dostępny przez import (np. math, random, silnik). */
@@ -518,6 +521,7 @@ struct VM {
     void closeUpvals(size_t from);
     void builtins();
     Value invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* args, const KwArgs* kw, bool& found);
+    bool genMethod(ObjGen* g, const std::string& m, int argc, Value* a, Value& result);
     Value binary(int op, Value a, Value b);
     bool contains(Value container, Value item);
 };

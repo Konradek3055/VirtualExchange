@@ -250,7 +250,9 @@ Status of the concrete gaps found by comparing VX with CPython 3.14. This list i
 | Special methods `__call__`, `__bool__`, `__delitem__` | done |
 | `re` (own backtracking engine in `regex.cpp`: groups, named groups, backreferences, lazy quantifiers, lookahead, `\b \A \Z`, flags I/M/S and inline `(?ims)`, Unicode code-point positions; match/search/fullmatch/findall/finditer/sub/subn/split/escape; every step charged to the instruction budget, so catastrophic patterns stop instead of hanging; available in every profile) and raw strings `r"…"`, `rb`, `rf` | done — identical to CPython on the test script |
 | Exception hierarchy `BaseException` → `Error` (= `Exception`) and `GeneratorExit`; `KeyError` str is the repr of the key; `args == ()` when raised without arguments; string repr picks quotes like Python | done |
-| `complex`, `cmath`, `datetime`, `zlib`, `sqlite`, threading, lookbehind in `re` | todo (stage 3 continued) |
+| `datetime` (date, time, datetime, timedelta: arithmetic, comparisons, isoformat/fromisoformat, strftime/strptime, ISO calendar; naive times only, `now()`/`timestamp()` use UTC — `tzinfo` not yet), `NotImplemented` with reflected operators, `__abs__`/`__pos__`/`__round__`/`__hash__`/`__format__`/`__repr__`, `format()`, `print(end=, flush=)` | done — identical to CPython (TZ=UTC) on the test script |
+| Instances with `__hash__`/`__eq__` as dict keys and set items (currently identity) | todo |
+| `complex`, `cmath`, `zlib`, `sqlite`, threading, lookbehind in `re`, `tzinfo` | todo (stage 3 continued) |
 | Quickening (adaptive specialisation), hidden classes, generational GC | todo (4.8) |
 | Old Polish docs (`docs/VX_JEZYK.md`, `docs/VX_vs_PYTHON.md`) contradict this roadmap | this file is the source of truth; old docs to be rewritten in English |
 

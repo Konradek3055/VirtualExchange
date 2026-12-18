@@ -394,8 +394,624 @@ def escape(s):
     return "".join(out)
 )VX";
 
+// datetime: split into pieces below 16 KB (MSVC limit for one string literal)
+const char* DATETIME =
+R"VX(MINYEAR = 1
+MAXYEAR = 9999
+
+_DIM = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+_DBM = [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+_DAYNAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+_MONTHNAMES = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+def _tn(o):
+    t = type(o)
+    return t if isinstance(t, str) else t.__name__
+
+def _is_leap(y):
+    return y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+
+def _days_in_month(y, m):
+    return 29 if m == 2 and _is_leap(y) else _DIM[m]
+
+def _days_before_year(y):
+    y -= 1
+    return y * 365 + y // 4 - y // 100 + y // 400
+
+def _ymd2ord(y, m, d):
+    return _days_before_year(y) + _DBM[m] + (1 if m > 2 and _is_leap(y) else 0) + d
+
+def _ord2ymd(n):
+    n -= 1
+    n400, n = divmod(n, 146097)
+    year = n400 * 400 + 1
+    n100, n = divmod(n, 36524)
+    n4, n = divmod(n, 1461)
+    n1, n = divmod(n, 365)
+    year += n100 * 100 + n4 * 4 + n1
+    if n1 == 4 or n100 == 4:
+        return year - 1, 12, 31
+    leap = n1 == 3 and (n4 != 24 or n100 == 3)
+    month = (n + 50) >> 5
+    preceding = _DBM[month] + (1 if month > 2 and leap else 0)
+    if preceding > n:
+        month -= 1
+        preceding -= _DIM[month] + (1 if month == 2 and leap else 0)
+    return year, month, n - preceding + 1
+
+def _check_date(y, m, d):
+    for v, n in ((y, "year"), (m, "month"), (d, "day")):
+        if not isinstance(v, int):
+            raise TypeError("'" + _tn(v) + "' object cannot be interpreted as an integer")
+    if y < MINYEAR or y > MAXYEAR:
+        raise ValueError("year " + str(y) + " is out of range")
+    if m < 1 or m > 12:
+        raise ValueError("month must be in 1..12")
+    if d < 1 or d > _days_in_month(y, m):
+        raise ValueError("day is out of range for month")
+
+def _check_time(h, mi, s, us):
+    if h < 0 or h > 23:
+        raise ValueError("hour must be in 0..23")
+    if mi < 0 or mi > 59:
+        raise ValueError("minute must be in 0..59")
+    if s < 0 or s > 59:
+        raise ValueError("second must be in 0..59")
+    if us < 0 or us > 999999:
+        raise ValueError("microsecond must be in 0..999999")
+
+def _cmp(a, b):
+    return 0 if a == b else (1 if a > b else -1)
+
+def _p2(n):
+    return ("0" if n < 10 else "") + str(n)
+
+def _pad(n, w):
+    s = str(n)
+    return "0" * (w - len(s)) + s
+
+class timedelta:
+    def __init__(self, days=0, seconds=0, microseconds=0, milliseconds=0, minutes=0, hours=0, weeks=0):
+        total = days * 86400000000 + seconds * 1000000 + microseconds + milliseconds * 1000 + minutes * 60000000 + hours * 3600000000 + weeks * 604800000000
+        total = round(total)
+        d, rest = divmod(total, 86400000000)
+        s, us = divmod(rest, 1000000)
+        if abs(d) > 999999999:
+            raise OverflowError("days=" + str(d) + "; must have magnitude <= 999999999")
+        self.days = int(d)
+        self.seconds = int(s)
+        self.microseconds = int(us)
+    def _us(self):
+        return (self.days * 86400 + self.seconds) * 1000000 + self.microseconds
+    def total_seconds(self):
+        return self._us() / 1000000
+    def __add__(self, o):
+        if isinstance(o, timedelta):
+            return timedelta(microseconds=self._us() + o._us())
+        return NotImplemented
+    def __radd__(self, o):
+        return self.__add__(o)
+    def __sub__(self, o):
+        if isinstance(o, timedelta):
+            return timedelta(microseconds=self._us() - o._us())
+        return NotImplemented
+    def __neg__(self):
+        return timedelta(microseconds=-self._us())
+    def __pos__(self):
+        return self
+    def __abs__(self):
+        return -self if self.days < 0 else self
+    def __mul__(self, k):
+        if isinstance(k, int) or isinstance(k, float):
+            return timedelta(microseconds=self._us() * k)
+        return NotImplemented
+    def __rmul__(self, k):
+        return self.__mul__(k)
+    def __truediv__(self, o):
+        if isinstance(o, timedelta):
+            return self._us() / o._us()
+        return timedelta(microseconds=self._us() / o)
+    def __floordiv__(self, o):
+        if isinstance(o, timedelta):
+            return self._us() // o._us()
+        return timedelta(microseconds=self._us() // o)
+    def __mod__(self, o):
+        return timedelta(microseconds=self._us() % o._us())
+    def __eq__(self, o):
+        return isinstance(o, timedelta) and self._us() == o._us()
+    def __lt__(self, o):
+        if not isinstance(o, timedelta):
+            raise TypeError("'<' not supported between instances of 'timedelta' and '" + _tn(o) + "'")
+        return self._us() < o._us()
+    def __hash__(self):
+        return hash(self._us())
+    def __bool__(self):
+        return self._us() != 0
+    def __str__(self):
+        mm, ss = divmod(self.seconds, 60)
+        hh, mm = divmod(mm, 60)
+        s = str(hh) + ":" + _p2(mm) + ":" + _p2(ss)
+        if self.days:
+            s = str(self.days) + (" days, " if abs(self.days) != 1 else " day, ") + s
+        if self.microseconds:
+            s += "." + _pad(self.microseconds, 6)
+        return s
+    def __repr__(self):
+        parts = []
+        if self.days:
+            parts.append("days=" + str(self.days))
+        if self.seconds:
+            parts.append("seconds=" + str(self.seconds))
+        if self.microseconds:
+            parts.append("microseconds=" + str(self.microseconds))
+        return "datetime.timedelta(" + (", ".join(parts) if parts else "0") + ")"
+
+timedelta.min = timedelta(-999999999)
+timedelta.max = timedelta(days=999999999, hours=23, minutes=59, seconds=59, microseconds=999999)
+timedelta.resolution = timedelta(microseconds=1)
+
+def _strftime(fmt, y, m, d, hh, mi, ss, us, wd, yday):
+    out = []
+    i = 0
+    n = len(fmt)
+    while i < n:
+        c = fmt[i]
+        if c != "%" or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        k = fmt[i + 1]
+        i += 2
+        if k == "Y":
+            out.append(_pad(y, 4))
+        elif k == "y":
+            out.append(_p2(y % 100))
+        elif k == "m":
+            out.append(_p2(m))
+        elif k == "d":
+            out.append(_p2(d))
+        elif k == "H":
+            out.append(_p2(hh))
+        elif k == "I":
+            out.append(_p2(hh % 12 if hh % 12 else 12))
+        elif k == "p":
+            out.append("AM" if hh < 12 else "PM")
+        elif k == "M":
+            out.append(_p2(mi))
+        elif k == "S":
+            out.append(_p2(ss))
+        elif k == "f":
+            out.append(_pad(us, 6))
+        elif k == "j":
+            out.append(_pad(yday, 3))
+        elif k == "a":
+            out.append(_DAYNAMES[wd][:3])
+        elif k == "A":
+            out.append(_DAYNAMES[wd])
+        elif k == "b" or k == "h":
+            out.append(_MONTHNAMES[m][:3])
+        elif k == "B":
+            out.append(_MONTHNAMES[m])
+        elif k == "w":
+            out.append(str((wd + 1) % 7))
+        elif k == "u":
+            out.append(str(wd + 1))
+        elif k == "e":
+            out.append((" " if d < 10 else "") + str(d))
+        elif k == "F":
+            out.append(_pad(y, 4) + "-" + _p2(m) + "-" + _p2(d))
+        elif k == "T":
+            out.append(_p2(hh) + ":" + _p2(mi) + ":" + _p2(ss))
+        elif k == "D":
+            out.append(_p2(m) + "/" + _p2(d) + "/" + _p2(y % 100))
+        elif k == "c":
+            out.append(_DAYNAMES[wd][:3] + " " + _MONTHNAMES[m][:3] + " " + (" " if d < 10 else "") + str(d) + " " + _p2(hh) + ":" + _p2(mi) + ":" + _p2(ss) + " " + _pad(y, 4))
+        elif k == "x":
+            out.append(_p2(m) + "/" + _p2(d) + "/" + _p2(y % 100))
+        elif k == "X":
+            out.append(_p2(hh) + ":" + _p2(mi) + ":" + _p2(ss))
+        elif k == "z" or k == "Z":
+            pass
+        elif k == "%":
+            out.append("%")
+        else:
+            out.append("%" + k)
+    return "".join(out)
+
+class date:
+    def __init__(self, year, month, day):
+        _check_date(year, month, day)
+        self.year = year
+        self.month = month
+        self.day = day
+    @classmethod
+    def fromordinal(cls, n):
+        y, m, d = _ord2ymd(n)
+        return cls(y, m, d)
+    @classmethod
+    def today(cls):
+        return cls.fromtimestamp(_now())
+    @classmethod
+    def fromtimestamp(cls, t):
+        days = int(t // 86400)
+        y, m, d = _ord2ymd(days + 719163)
+        return cls(y, m, d)
+    @classmethod
+    def fromisoformat(cls, s):
+        if not isinstance(s, str):
+            raise TypeError("fromisoformat: argument must be str")
+        if len(s) == 10 and s[4] == "-" and s[7] == "-":
+            return cls(_int(s[0:4], s), _int(s[5:7], s), _int(s[8:10], s))
+        if len(s) == 8 and s.isdigit():
+            return cls(int(s[0:4]), int(s[4:6]), int(s[6:8]))
+        raise ValueError("Invalid isoformat string: " + repr(s))
+    @classmethod
+    def fromisocalendar(cls, year, week, day):
+        first = _iso_week1_monday(year)
+        return cls.fromordinal(first + (week - 1) * 7 + day - 1)
+    def toordinal(self):
+        return _ymd2ord(self.year, self.month, self.day)
+    def weekday(self):
+        return (self.toordinal() + 6) % 7
+    def isoweekday(self):
+        return self.toordinal() % 7 or 7
+    def isocalendar(self):
+        year = self.year
+        week1 = _iso_week1_monday(year)
+        today = self.toordinal()
+        week, day = divmod(today - week1, 7)
+        if week < 0:
+            year -= 1
+            week1 = _iso_week1_monday(year)
+            week, day = divmod(today - week1, 7)
+        elif week >= 52:
+            if today >= _iso_week1_monday(year + 1):
+                year += 1
+                week = 0
+        return (year, week + 1, day + 1)
+    def replace(self, year=None, month=None, day=None):
+        return type(self)(self.year if year is None else year, self.month if month is None else month, self.day if day is None else day)
+    def timetuple(self):
+        return (self.year, self.month, self.day, 0, 0, 0, self.weekday(), self._yday(), -1)
+    def _yday(self):
+        return self.toordinal() - _ymd2ord(self.year, 1, 1) + 1
+    def isoformat(self):
+        return _pad(self.year, 4) + "-" + _p2(self.month) + "-" + _p2(self.day)
+    def strftime(self, fmt):
+        return _strftime(fmt, self.year, self.month, self.day, 0, 0, 0, 0, self.weekday(), self._yday())
+    def __format__(self, spec):
+        return self.strftime(spec) if spec else str(self)
+    def ctime(self):
+        return self.strftime("%c")
+    def __str__(self):
+        return self.isoformat()
+    def __repr__(self):
+        return "datetime.date(" + str(self.year) + ", " + str(self.month) + ", " + str(self.day) + ")"
+    def _key(self):
+        return self.toordinal()
+    def __eq__(self, o):
+        return isinstance(o, date) and not isinstance(o, datetime) and self._key() == o._key()
+    def __lt__(self, o):
+        if not isinstance(o, date) or isinstance(o, datetime):
+            raise TypeError("can't compare date to " + _tn(o))
+        return self._key() < o._key()
+    def __hash__(self):
+        return hash(self._key())
+    def __add__(self, o):
+        if isinstance(o, timedelta):
+            n = self.toordinal() + o.days
+            if n < 1 or n > 3652059:
+                raise OverflowError("date value out of range")
+            return type(self).fromordinal(n)
+        return NotImplemented
+    def __radd__(self, o):
+        return self.__add__(o)
+    def __sub__(self, o):
+        if isinstance(o, timedelta):
+            return self + timedelta(-o.days)
+        if isinstance(o, date):
+            return timedelta(self.toordinal() - o.toordinal())
+        return NotImplemented
+
+date.min = date(1, 1, 1)
+date.max = date(9999, 12, 31)
+date.resolution = timedelta(1)
+
+def _iso_week1_monday(year):
+    first = _ymd2ord(year, 1, 1)
+    wd = (first + 6) % 7
+    monday = first - wd
+    if wd > 3:
+        monday += 7
+    return monday
+
+def _int(t, s):
+    if not t.isdigit():
+)VX"
+R"VX(        raise ValueError("Invalid isoformat string: " + repr(s))
+    return int(t)
+
+class time:
+    def __init__(self, hour=0, minute=0, second=0, microsecond=0):
+        _check_time(hour, minute, second, microsecond)
+        self.hour = hour
+        self.minute = minute
+        self.second = second
+        self.microsecond = microsecond
+        self.tzinfo = None
+    @classmethod
+    def fromisoformat(cls, s):
+        h, mi, sec, us = _parse_time(s, s)
+        return cls(h, mi, sec, us)
+    def replace(self, hour=None, minute=None, second=None, microsecond=None):
+        return time(self.hour if hour is None else hour, self.minute if minute is None else minute, self.second if second is None else second, self.microsecond if microsecond is None else microsecond)
+    def isoformat(self, timespec="auto"):
+        return _fmt_time(self.hour, self.minute, self.second, self.microsecond, timespec)
+    def strftime(self, fmt):
+        return _strftime(fmt, 1900, 1, 1, self.hour, self.minute, self.second, self.microsecond, 0, 1)
+    def __format__(self, spec):
+        return self.strftime(spec) if spec else str(self)
+    def __str__(self):
+        return self.isoformat()
+    def __repr__(self):
+        args = [self.hour, self.minute]
+        if self.second or self.microsecond:
+            args.append(self.second)
+        if self.microsecond:
+            args.append(self.microsecond)
+        return "datetime.time(" + ", ".join([str(a) for a in args]) + ")"
+    def _key(self):
+        return ((self.hour * 60 + self.minute) * 60 + self.second) * 1000000 + self.microsecond
+    def __eq__(self, o):
+        return isinstance(o, time) and self._key() == o._key()
+    def __lt__(self, o):
+        if not isinstance(o, time):
+            raise TypeError("can't compare time to " + _tn(o))
+        return self._key() < o._key()
+    def __hash__(self):
+        return hash(self._key())
+    def __bool__(self):
+        return True
+
+time.min = time(0, 0, 0)
+time.max = time(23, 59, 59, 999999)
+time.resolution = timedelta(microseconds=1)
+
+def _fmt_time(h, m, s, us, timespec):
+    if timespec == "auto":
+        timespec = "microseconds" if us else "seconds"
+    if timespec == "hours":
+        return _p2(h)
+    if timespec == "minutes":
+        return _p2(h) + ":" + _p2(m)
+    base = _p2(h) + ":" + _p2(m) + ":" + _p2(s)
+    if timespec == "seconds":
+        return base
+    if timespec == "milliseconds":
+        return base + "." + _pad(us // 1000, 3)
+    if timespec == "microseconds":
+        return base + "." + _pad(us, 6)
+    raise ValueError("Unknown timespec value")
+
+def _parse_time(t, s):
+    if len(t) < 2 or not t[0:2].isdigit():
+        raise ValueError("Invalid isoformat string: " + repr(s))
+    h = int(t[0:2])
+    mi = 0
+    sec = 0
+    us = 0
+    rest = t[2:]
+    if rest:
+        if rest[0] == ":":
+            rest = rest[1:]
+        mi = _int(rest[0:2], s)
+        rest = rest[2:]
+    if rest:
+        if rest[0] == ":":
+            rest = rest[1:]
+        sec = _int(rest[0:2], s)
+        rest = rest[2:]
+    if rest:
+        if rest[0] != "." and rest[0] != ",":
+            raise ValueError("Invalid isoformat string: " + repr(s))
+        frac = rest[1:]
+        if not frac.isdigit() or len(frac) == 0:
+            raise ValueError("Invalid isoformat string: " + repr(s))
+        frac = (frac + "000000")[:6]
+        us = int(frac)
+    return h, mi, sec, us
+
+class datetime(date):
+    def __init__(self, year, month, day, hour=0, minute=0, second=0, microsecond=0):
+        _check_date(year, month, day)
+        _check_time(hour, minute, second, microsecond)
+        self.year = year
+        self.month = month
+        self.day = day
+        self.hour = hour
+        self.minute = minute
+        self.second = second
+        self.microsecond = microsecond
+        self.tzinfo = None
+    @classmethod
+    def combine(cls, d, t):
+        return cls(d.year, d.month, d.day, t.hour, t.minute, t.second, t.microsecond)
+    @classmethod
+    def fromtimestamp(cls, t):
+        us = round(t * 1000000)
+        days, rest = divmod(us, 86400000000)
+        y, m, d = _ord2ymd(int(days) + 719163)
+        s, us = divmod(rest, 1000000)
+        mi, s = divmod(s, 60)
+        h, mi = divmod(mi, 60)
+        return cls(y, m, d, int(h), int(mi), int(s), int(us))
+    @classmethod
+    def utcfromtimestamp(cls, t):
+        return cls.fromtimestamp(t)
+    @classmethod
+    def now(cls):
+        return cls.fromtimestamp(_now())
+    @classmethod
+    def utcnow(cls):
+        return cls.fromtimestamp(_now())
+    @classmethod
+    def today(cls):
+        return cls.fromtimestamp(_now())
+    @classmethod
+    def fromordinal(cls, n):
+        y, m, d = _ord2ymd(n)
+        return cls(y, m, d)
+    @classmethod
+    def fromisoformat(cls, s):
+        if not isinstance(s, str):
+            raise TypeError("fromisoformat: argument must be str")
+        dpart = s[:10]
+        d = date.fromisoformat(dpart)
+        if len(s) == 10:
+            return cls(d.year, d.month, d.day)
+        if s[10] != "T" and s[10] != " ":
+            raise ValueError("Invalid isoformat string: " + repr(s))
+        h, mi, sec, us = _parse_time(s[11:], s)
+        return cls(d.year, d.month, d.day, h, mi, sec, us)
+    @classmethod
+    def strptime(cls, text, fmt):
+        vals = {"Y": 1900, "m": 1, "d": 1, "H": 0, "M": 0, "S": 0, "f": 0}
+        pm = None
+        i = 0
+        j = 0
+        while i < len(fmt):
+            c = fmt[i]
+            if c == "%" and i + 1 < len(fmt):
+                k = fmt[i + 1]
+                i += 2
+                if k == "%":
+                    if j >= len(text) or text[j] != "%":
+                        raise ValueError("time data " + repr(text) + " does not match format " + repr(fmt))
+                    j += 1
+                    continue
+                if k in ("b", "B"):
+                    found = False
+                    for mn in range(1, 13):
+                        name = _MONTHNAMES[mn] if k == "B" else _MONTHNAMES[mn][:3]
+                        if text[j:j + len(name)].lower() == name.lower():
+                            vals["m"] = mn
+                            j += len(name)
+                            found = True
+                            break
+                    if not found:
+                        raise ValueError("time data " + repr(text) + " does not match format " + repr(fmt))
+                    continue
+                if k == "p":
+                    t2 = text[j:j + 2].upper()
+                    if t2 != "AM" and t2 != "PM":
+                        raise ValueError("time data " + repr(text) + " does not match format " + repr(fmt))
+                    pm = t2 == "PM"
+                    j += 2
+                    continue
+                width = {"Y": 4, "y": 2, "m": 2, "d": 2, "H": 2, "I": 2, "M": 2, "S": 2, "f": 6, "j": 3}
+                if k not in width:
+                    raise ValueError("'" + k + "' is a bad directive in format " + repr(fmt))
+                st = j
+                while j < len(text) and j - st < width[k] and text[j].isdigit():
+                    j += 1
+                if j == st:
+                    raise ValueError("time data " + repr(text) + " does not match format " + repr(fmt))
+                num = text[st:j]
+                if k == "y":
+                    v = int(num)
+                    vals["Y"] = 2000 + v if v < 69 else 1900 + v
+                elif k == "I":
+                    vals["H"] = int(num)
+                elif k == "f":
+                    vals["f"] = int((num + "000000")[:6])
+                elif k == "j":
+                    vals["j"] = int(num)
+                else:
+                    vals[k] = int(num)
+            else:
+                if j >= len(text) or text[j] != c:
+                    raise ValueError("time data " + repr(text) + " does not match format " + repr(fmt))
+                i += 1
+                j += 1
+        if j != len(text):
+            raise ValueError("unconverted data remains: " + text[j:])
+        h = vals["H"]
+        if pm is not None:
+            h = h % 12 + (12 if pm else 0)
+        if "j" in vals:
+            dd = date.fromordinal(_ymd2ord(vals["Y"], 1, 1) + vals["j"] - 1)
+            return cls(dd.year, dd.month, dd.day, h, vals["M"], vals["S"], vals["f"])
+        return cls(vals["Y"], vals["m"], vals["d"], h, vals["M"], vals["S"], vals["f"])
+    def date(self):
+        return date(self.year, self.month, self.day)
+    def time(self):
+        return time(self.hour, self.minute, self.second, self.microsecond)
+    def replace(self, year=None, month=None, day=None, hour=None, minute=None, second=None, microsecond=None):
+        return datetime(self.year if year is None else year, self.month if month is None else month, self.day if day is None else day,
+                        self.hour if hour is None else hour, self.minute if minute is None else minute,
+                        self.second if second is None else second, self.microsecond if microsecond is None else microsecond)
+    def timestamp(self):
+        return (self._us() - 719163 * 86400000000) / 1000000
+    def timetuple(self):
+        return (self.year, self.month, self.day, self.hour, self.minute, self.second, self.weekday(), self._yday(), -1)
+    def _us(self):
+        return ((self.toordinal() * 86400 + self.hour * 3600 + self.minute * 60 + self.second) * 1000000) + self.microsecond
+    def isoformat(self, sep="T", timespec="auto"):
+        return date.isoformat(self) + sep + _fmt_time(self.hour, self.minute, self.second, self.microsecond, timespec)
+    def strftime(self, fmt):
+        return _strftime(fmt, self.year, self.month, self.day, self.hour, self.minute, self.second, self.microsecond, self.weekday(), self._yday())
+    def __str__(self):
+        return self.isoformat(" ")
+    def __repr__(self):
+        args = [self.year, self.month, self.day, self.hour, self.minute]
+        if self.second or self.microsecond:
+            args.append(self.second)
+        if self.microsecond:
+            args.append(self.microsecond)
+        return "datetime.datetime(" + ", ".join([str(a) for a in args]) + ")"
+    def _key(self):
+        return self._us()
+    def __eq__(self, o):
+        return isinstance(o, datetime) and self._us() == o._us()
+    def __lt__(self, o):
+        if not isinstance(o, datetime):
+            raise TypeError("can't compare datetime.datetime to " + _tn(o))
+        return self._us() < o._us()
+    def __hash__(self):
+        return hash(self._us())
+    def __add__(self, o):
+        if isinstance(o, timedelta):
+            us = self._us() + o._us()
+            days, rest = divmod(us, 86400000000)
+            if days < 1 or days > 3652059:
+                raise OverflowError("date value out of range")
+            y, m, d = _ord2ymd(days)
+            s, micro = divmod(rest, 1000000)
+            mi, s = divmod(s, 60)
+            h, mi = divmod(mi, 60)
+            return datetime(y, m, d, h, mi, s, micro)
+        return NotImplemented
+    def __radd__(self, o):
+        return self.__add__(o)
+    def __sub__(self, o):
+        if isinstance(o, timedelta):
+            return self + (-o)
+        if isinstance(o, datetime):
+            return timedelta(microseconds=self._us() - o._us())
+        return NotImplemented
+
+datetime.min = datetime(1, 1, 1)
+datetime.max = datetime(9999, 12, 31, 23, 59, 59, 999999)
+datetime.resolution = timedelta(microseconds=1)
+
+def _now():
+    import time as _t
+    return _t.time()
+
+)VX";
+
 struct Src { const char* name; const char* src; };
-const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}, {"re", RE}};
+const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}, {"re", RE}, {"datetime", DATETIME}};
 
 }  // namespace
 

@@ -306,6 +306,7 @@ void VM::gc() {
     for (auto& v : roots) mark(v);
     mark(curExc);
     mark(genThrow);
+    mark(notImplemented);
     for (auto& [n, c] : errClasses) markObj(c);
     for (ObjUpval* u = openUpvals; u; u = u->nextOpen) markObj(u);
     markObj(s_init); markObj(s_str); markObj(s_len);
@@ -486,7 +487,8 @@ std::string VM::toStr(Value v, bool repr) {
         case OT::Class: return "<class " + ((ObjClass*)v.o)->name->s + ">";
         case OT::Inst: {
             auto* in = (ObjInst*)v.o;
-            Value* m = in->cls->lookup(s_str);
+            Value* m = repr ? in->cls->lookup(str("__repr__")) : nullptr;     // repr(): __repr__ first, like Python
+            if (!m) m = in->cls->lookup(s_str);
             if (!m) m = in->cls->lookup(str("__repr__"));
             if (m) { Value r = callValue(Value::obj(alloc<ObjBound>(v, *m)), 0, nullptr); return toStr(r); }
             return "<" + in->cls->name->s + ">";
@@ -532,7 +534,8 @@ bool VM::equal(Value a, Value b) {
         return true;
     }
     if (a.o->type == OT::Vec && b.o->type == OT::Vec) { auto* x = (ObjVec*)a.o; auto* y = (ObjVec*)b.o; return x->x == y->x && x->y == y->y && x->z == y->z; }
-    if (a.o->type == OT::Inst) { bool done = false; Value r = instanceOp(a, "__eq__", b, done); if (done) return truthy(r); }
+    if (a.o->type == OT::Inst) { bool done = false; Value r = instanceOp(a, "__eq__", b, done); if (done && !isNotImpl(r)) return truthy(r); }
+    if (b.o->type == OT::Inst) { bool done = false; Value r = instanceOp(b, "__eq__", a, done); if (done && !isNotImpl(r)) return truthy(r); }
     return false;
 }
 
@@ -585,7 +588,8 @@ Value VM::instanceOp(Value a, const char* name, Value b, bool& done) {
     Value* m = ((ObjInst*)a.o)->cls->lookup(key);
     if (!m) return Value::nil();
     done = true;
-    bool unary = b.isNil() && (std::strcmp(name, "__len__") == 0 || std::strcmp(name, "__neg__") == 0 || std::strcmp(name, "__bool__") == 0);
+    bool unary = b.isNil() && (std::strcmp(name, "__len__") == 0 || std::strcmp(name, "__neg__") == 0 || std::strcmp(name, "__bool__") == 0 ||
+                               std::strcmp(name, "__pos__") == 0 || std::strcmp(name, "__abs__") == 0 || std::strcmp(name, "__hash__") == 0);
     if (m->isObj() && (m->o->type == OT::Closure || m->o->type == OT::Native)) {
         Value args[2] = {a, b};               // metoda: self jako pierwszy argument, bez tworzenia obiektu metody
         return callValue(*m, unary ? 1 : 2, args);
@@ -1058,9 +1062,17 @@ Value VM::binary(int op, Value a, Value b) {
     static const char* rnames[] = {"__radd__", "__rsub__", "__rmul__", "__rtruediv__", "__rfloordiv__", "__rmod__", "__rpow__", "__rmatmul__", "__rand__", "__ror__", "__rxor__", "__rlshift__", "__rrshift__"};
     bool done = false;
     Value r = instanceOp(a, names[op], b, done);
-    if (done) return r;
-    r = instanceOp(b, rnames[op], a, done);
-    if (done) return r;
+    if (done && !isNotImpl(r)) return r;
+    bool declined = done;
+    if (!(a.isObj() && b.isObj() && a.o->type == OT::Inst && b.o->type == OT::Inst && ((ObjInst*)a.o)->cls == ((ObjInst*)b.o)->cls)) {
+        r = instanceOp(b, rnames[op], a, done);      // reflected operand (not for two instances of the same class, like Python)
+        if (done && !isNotImpl(r)) return r;
+        declined = declined || done;
+    }
+    if (declined) {                                  // a dunder returned NotImplemented
+        static const char* sym[] = {"+", "-", "*", "/", "//", "%", "**", "@", "&", "|", "^", "<<", ">>"};
+        fail("TypeError", std::string("unsupported operand type(s) for ") + sym[op] + ": '" + typeName(a) + "' and '" + typeName(b) + "'");
+    }
     if (a.isObj() && a.o->type == OT::Bytes) {
         auto& d = ((ObjBytes*)a.o)->data;
         if (op == B_ADD && b.isObj() && b.o->type == OT::Bytes) {
@@ -1122,6 +1134,14 @@ Value VM::binary(int op, Value a, Value b) {
 // ---------------------------------------------------------------------- formatowanie f-stringów
 
 std::string formatSpec(VM& vm, Value v, const std::string& spec) {
+    if (v.isObj() && v.o->type == OT::Inst) {        // __format__ (datetime: f"{d:%Y-%m-%d}")
+        bool done = false;
+        Value r = vm.instanceOp(v, "__format__", vm.strv(spec), done);
+        if (done) {
+            if (!r.isObj() || r.o->type != OT::Str) vm.fail("TypeError", "__format__ must return a str");
+            return ((ObjStr*)r.o)->s;
+        }
+    }
     // [[fill]align][sign][width][,][.precision][type]
     size_t i = 0;
     char fill = ' ', align = 0;
@@ -1754,7 +1774,17 @@ void VM::execute(size_t stopDepth) {
                         push(r);
                         break;
                     }
-                    case OP_POS: break;
+                    case OP_POS: {
+                        if (peek().isObj() && peek().o->type == OT::Inst) {
+                            SAVE();
+                            bool done = false;
+                            Value r = instanceOp(peek(), "__pos__", Value::nil(), done);
+                            if (!done) error(std::string("Unary plus is not supported for type ") + typeName(peek()));
+                            stack[sp - 1] = r;
+                            RELOAD();
+                        }
+                        break;
+                    }
                     case OP_NOT: { Value a = pop(); push(Value::boolean(!truthy(a))); break; }
                     case OP_CMP: {
                         Value b = pop(), a = pop();
