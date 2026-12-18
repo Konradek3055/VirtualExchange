@@ -201,6 +201,18 @@ ObjDict* VM::module(const std::string& name) {
 void VM::error(const std::string& m) { throw VxError(m, 0); }
 void VM::fail(const char* kind, const std::string& m) { throw VxError(m, 0, kind); }
 
+void VM::failKey(Value key, const std::string& m) {
+    if (!errClasses.count("KeyError")) fail("KeyError", m);
+    roots.push_back(key);
+    Value v = makeError("KeyError", m);
+    roots.push_back(v);
+    ObjList* args = list(); args->tuple = true; args->v.push_back(key);
+    ((ObjInst*)v.o)->fields[str("args")] = Value::obj(args);
+    roots.pop_back();
+    roots.pop_back();
+    throwValue(v);
+}
+
 Value VM::makeError(const std::string& kind, const std::string& msg) {
     auto it = errClasses.find(kind.empty() ? "Error" : kind);
     if (it == errClasses.end()) it = errClasses.find("Error");
@@ -293,6 +305,7 @@ void VM::gc() {
     for (auto& v : modules->vals) mark(v);
     for (auto& v : roots) mark(v);
     mark(curExc);
+    mark(genThrow);
     for (auto& [n, c] : errClasses) markObj(c);
     for (ObjUpval* u = openUpvals; u; u = u->nextOpen) markObj(u);
     markObj(s_init); markObj(s_str); markObj(s_len);
@@ -434,9 +447,19 @@ std::string VM::toStr(Value v, bool repr) {
         case OT::Str: {
             auto& s = ((ObjStr*)v.o)->s;
             if (!repr) return s;
-            std::string r = "'";
-            for (char c : s) { if (c == '\'') r += "\\'"; else if (c == '\n') r += "\\n"; else if (c == '\\') r += "\\\\"; else r += c; }
-            return r + "'";
+            char q = s.find('\'') != std::string::npos && s.find('"') == std::string::npos ? '"' : '\'';    // like Python
+            std::string r(1, q);
+            char buf[8];
+            for (char ch : s) {
+                unsigned char c = (unsigned char)ch;
+                if (c == '\\' || c == (unsigned char)q) { r += '\\'; r += ch; }
+                else if (c == '\n') r += "\\n";
+                else if (c == '\r') r += "\\r";
+                else if (c == '\t') r += "\\t";
+                else if (c < 32 || c == 127) { snprintf(buf, sizeof buf, "\\x%02x", c); r += buf; }
+                else r += ch;
+            }
+            return r + q;
         }
         case OT::List: {
             auto* l = (ObjList*)v.o;
@@ -593,7 +616,7 @@ Value VM::getIndex(Value obj, Value idx) {
         case OT::Dict: {
             if (((ObjDict*)obj.o)->isSet) break;
             Value* v = ((ObjDict*)obj.o)->find(idx);
-            if (!v) fail("KeyError", "Key not found: " + toStr(idx, true) + " in dict");
+            if (!v) failKey(idx, "Key not found: " + toStr(idx, true) + " in dict");
             return *v;
         }
         case OT::Range: {
@@ -1328,9 +1351,39 @@ void VM::run(const std::string& source, const std::string& name) {
     roots.pop_back();
 }
 
-bool VM::resumeGen(ObjGen* g, Value& out) {
-    if (g->done) return false;
+bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
     if (g->running) fail("ValueError", "generator already executing");
+    if (g->done) {
+        if (thr) throwValue(*thr);
+        return false;
+    }
+    if (g->ip == 0 && !send.isNil() && !thr) fail("TypeError", "can't send non-None value to a just-started generator");
+    Value thrown = thr ? *thr : Value::nil();
+    if (g->inYieldFrom && (thr || !send.isNil()) && !g->saved.empty()) {
+        // suspended in `yield from`: send()/throw() go to the inner generator first (PEP 380)
+        Value itv = g->saved.back();
+        Value inner = itv.isObj() && itv.o->type == OT::Iter ? ((ObjIter*)itv.o)->src : Value::nil();
+        if (inner.isObj() && inner.o->type == OT::Gen) {
+            Value x;
+            bool has;
+            roots.push_back(Value::obj(g));
+            size_t fr = frames.size(), st = sp, hd = handlers.size();
+            try {
+                has = resumeGen((ObjGen*)inner.o, x, send, thr);
+                roots.pop_back();
+            } catch (VxError& e) {
+                roots.pop_back();
+                if (e.fatal) throw;
+                closeUpvals(st);
+                frames.resize(fr); sp = st; handlers.resize(hd);
+                thrown = e.payload.isNil() ? makeError(e.kind, e.what()) : e.payload;   // inner raised: re-raise inside the outer generator
+                thr = &thrown;
+                has = false;
+            }
+            if (has) { out = x; return true; }
+            if (!thr) send = Value::nil();
+        } else if (!thr) send = Value::nil();
+    }
     if (frames.size() >= (size_t)std::min(limits.maxDepth, 1000)) error("Maximum recursion depth exceeded (limit " + std::to_string(limits.maxDepth) + ")");
     budget(8);
     size_t ret = sp;
@@ -1344,7 +1397,31 @@ bool VM::resumeGen(ObjGen* g, Value& out) {
     size_t me = frames.size() - 1;
     for (auto& h : g->handlers) handlers.push_back({me, h.stack + base, h.target});
     g->handlers.clear();
-    if (!first && !g->inYieldFrom) push(Value::nil());   // value of the yield expression (send() is not supported yet)
+    if (thr) {
+        // throw(): raise at the suspended yield. Same steps as the handler search in execute(), done here so the
+        // interpreter loop carries no extra check.
+        if (thrown.isObj() && thrown.o->type == OT::Class) thrown = callValue(thrown, 0, nullptr);
+        if (!(thrown.isObj() && thrown.o->type == OT::Inst)) thrown = makeError("Error", toStr(thrown));
+        genThrow = thrown;                       // rooted while the frame runs
+        if (handlers.empty() || handlers.back().frame != me) {
+            // no try-block in the generator: it ends and the exception goes to the caller
+            closeUpvals(base);
+            frames.pop_back();
+            sp = ret;
+            g->done = true;
+            g->saved.clear();
+            genThrow = Value::nil();
+            throwValue(thrown);
+        }
+        Handler h = handlers.back();
+        handlers.pop_back();
+        closeUpvals(h.stack);
+        sp = h.stack;
+        curExc = thrown;
+        push(thrown);
+        genThrow = Value::nil();
+        frames.back().ip = g->cl->fn->code.data() + h.target;
+    } else if (!first && !g->inYieldFrom) push(send);             // value of the yield expression
     g->running = true;
     try {
         execute(me);
@@ -1483,7 +1560,7 @@ void VM::execute(size_t stopDepth) {
                             auto& v = ((ObjList*)o.o)->v;
                             v.erase(v.begin() + normIndex(*this, intArg(i, "indeks"), (int64_t)v.size()));
                         } else if (o.isObj() && o.o->type == OT::Dict) {
-                            if (!((ObjDict*)o.o)->erase(i)) fail("KeyError", "Key not found: " + toStr(i, true));
+                            if (!((ObjDict*)o.o)->erase(i)) failKey(i, "Key not found: " + toStr(i, true));
                         } else if (o.isObj() && o.o->type == OT::Inst) {
                             bool done = false;
                             instanceOp(o, "__delitem__", i, done);

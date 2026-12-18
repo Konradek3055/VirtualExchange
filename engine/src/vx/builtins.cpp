@@ -21,16 +21,21 @@ std::string formatSpec(VM& vm, Value v, const std::string& spec);
 
 // Klasy błędów (except ValueError as e: e.message) i zdarzenia gry (on / send / off).
 static const char* LANG_PRELUDE = R"VX(
-class Error:
-    def __init__(self, message="", *args):
-        self.message = str(message)
-        self.args = (message,) + args
+class BaseException:
+    def __init__(self, message=None, *args):
+        self.message = "" if message is None else str(message)
+        self.args = () if message is None and not args else (message,) + args
     def __str__(self):
         return self.message
 
+class Error(BaseException): pass
+class GeneratorExit(BaseException): pass
+
 class ValueError(Error): pass
 class TypeError(Error): pass
-class KeyError(Error): pass
+class KeyError(Error):
+    def __str__(self):
+        return repr(self.args[0]) if len(self.args) == 1 else str(self.args) if self.args else ""
 class IndexError(Error): pass
 class RuntimeError(Error): pass
 class ZeroDivisionError(Error): pass
@@ -349,6 +354,50 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
         }
         if (m == "copy") return newList(*this, v, l->tuple);
     }
+    if (recv.isObj() && recv.o->type == OT::Gen) {
+        auto* g = (ObjGen*)recv.o;
+        Value x;
+        if (m == "send" || m == "__next__") {
+            if (m == "send" && argc != 1) fail("TypeError", "send() takes exactly one argument");
+            if (!resumeGen(g, x, m == "send" ? a[0] : Value::nil())) fail("StopIteration", "");
+            return x;
+        }
+        if (m == "throw") {
+            if (argc < 1) fail("TypeError", "throw expected at least 1 argument");
+            Value exc = a[0];
+            if (exc.isObj() && exc.o->type == OT::Class) {
+                exc = argc > 1 ? callValue(exc, 1, &a[1]) : callValue(exc, 0, nullptr);
+            }
+            roots.push_back(exc);
+            bool has;
+            try { has = resumeGen(g, x, Value::nil(), &exc); } catch (...) { roots.pop_back(); throw; }
+            roots.pop_back();
+            if (!has) fail("StopIteration", "");
+            return x;
+        }
+        if (m == "close") {
+            if (g->done) return Value::nil();
+            if (g->ip == 0) { g->done = true; g->saved.clear(); return Value::nil(); }
+            Value exc = makeError("GeneratorExit", "");
+            roots.push_back(exc);
+            bool has;
+            size_t fr = frames.size(), st = sp, hd = handlers.size();
+            try {
+                has = resumeGen(g, x, Value::nil(), &exc);
+            } catch (VxError& e) {
+                roots.pop_back();
+                if (!e.fatal && (e.kind == "GeneratorExit" || e.kind == "StopIteration")) {
+                    closeUpvals(st);                     // swallowed: VM state back to before the call
+                    frames.resize(fr); sp = st; handlers.resize(hd);
+                    return Value::nil();
+                }
+                throw;
+            }
+            roots.pop_back();
+            if (has) fail("RuntimeError", "generator ignored GeneratorExit");
+            return Value::nil();
+        }
+    }
     if (recv.isObj() && recv.o->type == OT::Bytes) {
         const std::string& d = ((ObjBytes*)recv.o)->data;
         if (m == "decode") {
@@ -454,10 +503,10 @@ Value VM::invokeBuiltinMethod(Value recv, ObjStr* name, int argc, Value* a, cons
             return r;
         };
         if (m == "add") { setAdd(*this, d, a[0]); return Value::nil(); }
-        if (m == "remove") { if (!d->erase(a[0])) fail("KeyError", "Item not found: " + toStr(a[0], true) + " in set"); return Value::nil(); }
+        if (m == "remove") { if (!d->erase(a[0])) failKey(a[0], "Item not found: " + toStr(a[0], true) + " in set"); return Value::nil(); }
         if (m == "discard") { d->erase(a[0]); return Value::nil(); }
         if (m == "has") return Value::boolean(d->find(a[0]) != nullptr);
-        if (m == "pop") { if (d->keys.empty()) fail("KeyError", "pop() from an empty set"); Value k = d->keys.back(); d->erase(k); return k; }
+        if (m == "pop") { if (d->keys.empty()) fail("KeyError", "pop from an empty set"); Value k = d->keys.back(); d->erase(k); return k; }
         if (m == "clear") { d->clear(); return Value::nil(); }
         if (m == "copy") { ObjDict* c = dict(); c->isSet = true; c->keys = d->keys; c->vals = d->vals; c->index = d->index; return Value::obj(c); }
         if (m == "update") { for (int i = 0; i < argc; i++) for (auto& x : toVec(*this, a[i])) setAdd(*this, d, x); return Value::nil(); }
@@ -951,7 +1000,7 @@ void VM::builtins() {
     // ---- część języka napisana w VX: klasy błędów i zdarzenia
     run(LANG_PRELUDE, "vx");
     for (const char* n : {"Error", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError",
-                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError", "OSError", "FileNotFoundError", "OverflowError"}) {
+                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError", "OSError", "FileNotFoundError", "OverflowError", "GeneratorExit"}) {
         Value c = global(n);
         if (c.isObj() && c.o->type == OT::Class) errClasses[n] = (ObjClass*)c.o;
     }

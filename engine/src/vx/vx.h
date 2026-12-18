@@ -398,6 +398,7 @@ struct VM {
     [[noreturn]] void error(const std::string& m);
     /** Błąd konkretnej klasy (TypeError, IndexError, KeyError, …) – do złapania przez except. */
     [[noreturn]] void fail(const char* kind, const std::string& m);
+    [[noreturn]] void failKey(Value key, const std::string& m);    // KeyError with args == (key,) like Python
     /** raise wartość: instancja/klasa błędu albo dowolna wartość (staje się Error). */
     [[noreturn]] void throwValue(Value v);
     /** Obiekt błędu klasy `kind` z komunikatem. */
@@ -479,7 +480,8 @@ struct VM {
     void installStandard(const std::vector<std::string>& args);
     std::vector<int64_t> openSockets;
     /** Runs a generator to its next yield. false = finished (StopIteration). */
-    bool resumeGen(ObjGen* g, Value& out);
+    bool resumeGen(ObjGen* g, Value& out, Value send = Value::nil(), const Value* thr = nullptr);   // send()/throw()
+    Value genThrow;                                 // exception thrown into a generator as it resumes
     std::vector<std::function<void()>> onDestroy;      // host/stdlib cleanup (closes sockets)     // sockets opened by this VM (only these may be used or closed)
     /** Rejestruje moduł dostępny przez import (np. math, random, silnik). */
     ObjDict* module(const std::string& name);
