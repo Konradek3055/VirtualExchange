@@ -37,6 +37,10 @@ class _NotImplementedType:
         return "NotImplemented"
 NotImplemented = _NotImplementedType()
 class GeneratorExit(BaseException): pass
+class SystemExit(BaseException):
+    def __init__(self, code=None, *args):
+        BaseException.__init__(self, code, *args)
+        self.code = code
 
 class ValueError(Error): pass
 class TypeError(Error): pass
@@ -586,13 +590,7 @@ void VM::builtins() {
             return Value::nil();
         }
         // end=: the host receives whole lines; a partial line waits for its newline (or flush=True)
-        std::string text = vm.printPending + out + vm.toStr(end);
-        vm.printPending.clear();
-        size_t st = 0;
-        for (size_t nl; (nl = text.find('\n', st)) != std::string::npos; st = nl + 1) vm.print(text.substr(st, nl - st));
-        vm.printPending = text.substr(st);
-        if (vm.printPending.size() > vm.limits.maxString) vm.printPending.clear();
-        if (vm.truthy(kwarg(kw, "flush")) && !vm.printPending.empty()) { vm.print(vm.printPending); vm.printPending.clear(); }
+        vm.emitText(out + vm.toStr(end), false, vm.truthy(kwarg(kw, "flush")));
         return Value::nil();
     });
     def("len", [](VM& vm, int argc, Value* a, const KwArgs*) { needArgs(vm, "len", argc, 1, 1); return Value::num((double)vm.length(a[0])); });
@@ -1048,7 +1046,7 @@ void VM::builtins() {
     // ---- część języka napisana w VX: klasy błędów i zdarzenia
     run(LANG_PRELUDE, "vx");
     for (const char* n : {"Error", "ValueError", "TypeError", "KeyError", "IndexError", "RuntimeError", "ZeroDivisionError",
-                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError", "OSError", "FileNotFoundError", "OverflowError", "GeneratorExit"}) {
+                          "StopIteration", "AttributeError", "NotImplementedError", "AssertionError", "ImportError", "NameError", "OSError", "FileNotFoundError", "OverflowError", "GeneratorExit", "SystemExit"}) {
         Value c = global(n);
         if (c.isObj() && c.o->type == OT::Class) errClasses[n] = (ObjClass*)c.o;
     }

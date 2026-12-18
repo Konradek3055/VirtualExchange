@@ -66,8 +66,16 @@ struct Obj {
 struct ObjStr : Obj {
     std::string s;
     size_t hash;
+    // Strings up to INTERN_MAX bytes are interned (one object per text, equality = same pointer, hash known).
+    // Longer ones are not: equal by content, hash computed on first use, and while a single local variable owns one
+    // (`s += x` in a loop) it is appended in place instead of copied – O(n) instead of O(n²).
+    bool interned = true;
+    bool hashed = true;
+    bool owned = false;
     ObjStr(std::string v, size_t h) : Obj(OT::Str), s(std::move(v)), hash(h) {}
+    size_t getHash() { if (!hashed) { hash = std::hash<std::string>()(s); hashed = true; } return hash; }
 };
+constexpr size_t INTERN_MAX = 256;
 
 struct ValueHash { size_t operator()(const Value& v) const; };
 struct ValueEq { bool operator()(const Value& a, const Value& b) const; };
@@ -86,34 +94,62 @@ struct ObjDict : Obj {
     static constexpr size_t SMALL = 8;
     ValVec keys, vals;
     bool isSet = false;     // zbiór: te same struktury, wartości nieużywane
-    std::unordered_map<Value, size_t, ValueHash, ValueEq> index;    // pusty, dopóki słownik jest mały
+    // Open-addressing index over keys (0 = empty, otherwise position + 1); empty while the dict is small.
+    // One allocation for the whole table instead of one node per key (std::unordered_map).
+    std::vector<uint32_t> index;
     ObjDict() : Obj(OT::Dict) {}
+    static size_t mix(size_t h) { h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33; return h; }
     size_t slot(const Value& k) const {
-        if (keys.size() <= SMALL && index.empty()) {
+        if (index.empty()) {
+            const size_t n = keys.size();
+            if (k.t == VT::Obj && k.o->type == OT::Str && ((ObjStr*)k.o)->interned) {     // interned text: same object = same key
+                for (size_t i = 0; i < n; i++) if (keys[i].t == VT::Obj && keys[i].o == k.o) return i;
+                return SIZE_MAX;
+            }
+            if (k.t == VT::Num) {
+                for (size_t i = 0; i < n; i++) if (keys[i].t == VT::Num && keys[i].n == k.n) return i;
+                return SIZE_MAX;
+            }
             ValueEq eq;
-            for (size_t i = 0; i < keys.size(); i++) if (eq(keys[i], k)) return i;
+            for (size_t i = 0; i < n; i++) if (eq(keys[i], k)) return i;
             return SIZE_MAX;
         }
-        auto it = index.find(k);
-        return it == index.end() ? SIZE_MAX : it->second;
+        ValueEq eq;
+        size_t mask = index.size() - 1;
+        for (size_t h = mix(ValueHash()(k)) & mask;; h = (h + 1) & mask) {
+            uint32_t e = index[h];
+            if (!e) return SIZE_MAX;
+            if (eq(keys[e - 1], k)) return e - 1;
+        }
     }
     Value* find(const Value& k) { size_t i = slot(k); return i == SIZE_MAX ? nullptr : &vals[i]; }
     void set(const Value& k, const Value& v) {
         size_t i = slot(k);
         if (i != SIZE_MAX) { vals[i] = v; return; }
         keys.push_back(k); vals.push_back(v);
-        if (!index.empty()) index[k] = keys.size() - 1;
-        else if (keys.size() > SMALL) for (size_t j = 0; j < keys.size(); j++) index[keys[j]] = j;
+        if (!index.empty()) { if (keys.size() * 2 > index.size()) reindex(index.size() * 2); else insertIndex(keys.size() - 1); }
+        else if (keys.size() > SMALL) reindex(32);
     }
     bool erase(const Value& k) {
         size_t i = slot(k);
         if (i == SIZE_MAX) return false;
-        if (!index.empty()) index.erase(k);
         keys.erase(keys.begin() + i); vals.erase(vals.begin() + i);
-        if (!index.empty()) for (size_t j = i; j < keys.size(); j++) index[keys[j]] = j;     // tylko przesunięte
+        if (!index.empty()) reindex(index.size());       // positions after i moved
         return true;
     }
     void clear() { keys.clear(); vals.clear(); index.clear(); }
+private:
+    void insertIndex(size_t i) {
+        size_t mask = index.size() - 1;
+        size_t h = mix(ValueHash()(keys[i])) & mask;
+        while (index[h]) h = (h + 1) & mask;
+        index[h] = (uint32_t)(i + 1);
+    }
+    void reindex(size_t n) {
+        while (n < keys.size() * 2) n *= 2;
+        index.assign(n, 0);
+        for (size_t i = 0; i < keys.size(); i++) insertIndex(i);
+    }
 };
 
 struct UpvalDesc { bool local; uint16_t index; };
@@ -170,6 +206,13 @@ struct ObjClass : Obj {
     std::vector<ObjClass*> bases;                 // all bases, in declaration order
     std::vector<ObjClass*> mro;                   // C3 linearisation: this class first (empty = only this class)
     std::unordered_map<ObjStr*, Value> methods;   // methods and class attributes
+    uint32_t fieldHint = 0;                       // most fields an instance had: new instances reserve this many
+    bool hasProp = false;                         // a property was stored here (setattr must check descriptors)
+    bool anyProp() const {
+        if (mro.empty()) return hasProp;
+        for (ObjClass* c : mro) if (c->hasProp) return true;
+        return false;
+    }
     explicit ObjClass(ObjStr* n) : Obj(OT::Class), name(n) {}
     Value* lookup(ObjStr* k) {
         if (mro.empty()) { auto it = methods.find(k); return it == methods.end() ? nullptr : &it->second; }
@@ -253,6 +296,7 @@ public:
         }
     }
     size_t count(ObjStr* k) { return find(k) != end() ? 1 : 0; }
+    void reserve(size_t n) { items.reserve(n); }
     Value& operator[](ObjStr* k) {
         auto it = find(k);
         if (it != items.end()) return it->second;
@@ -324,6 +368,7 @@ struct Limits {
     size_t maxString = 1'000'000;
     size_t maxObjects = 2'000'000;
     size_t maxPoolBytes = 256u << 20;         // pamięć puli obiektów VM (zwalniana razem z VM)
+    size_t maxStringBytes = 512u << 20;       // all live text together (strings live outside the pool)
 };
 
 struct ObjGen;
@@ -333,6 +378,7 @@ struct CallFrame {
     uint32_t base;          // first slot index (slot 0 = first parameter / self); 32 bits keep the frame at 40 bytes
     uint32_t ret;           // where the result goes after return
     bool init = false;      // __init__: zwraca obiekt zamiast None
+    uint8_t binop = 0;      // inlined operator method (op + 1): NotImplemented → TypeError
     ObjGen* gen = nullptr;  // this frame runs a generator (yield suspends it)
 };
 
@@ -358,6 +404,14 @@ struct VM {
     Limits limits;
     std::function<void(const std::string&)> print = [](const std::string&) {};
     std::string printPending;                       // print(..., end=...) text not yet ended by a newline
+    std::function<void(const std::string&)> printErr;   // sys.stderr lines (empty: same as print)
+    std::string errPending;
+    std::vector<std::string> sysArgv, sysPath;      // sys.argv / sys.path (set by the host; empty in games)
+    int hostMaxDepth = 0;                           // recursion cap set by the host; sys.setrecursionlimit cannot exceed it
+    void emitText(const std::string& text, bool err, bool flush = false);   // writes text, whole lines go to the host
+    void installSysNatives();
+    bool inlineBinop(uint32_t op, Value a, Value b);
+    ObjStr* binopNames[13] = {};
 
     /** Kompiluje i wykonuje kod modułu (definicje funkcji, klas, zmienne globalne). */
     void run(const std::string& source, const std::string& name = "main");
@@ -387,6 +441,7 @@ struct VM {
     template <class T, class... A> T* alloc(A&&... a);
     void mark(Value v);
     void markObj(Obj* o);
+    size_t strBytes = 0, nextGcBytes = 32u << 20;   // text bytes since the last GC / threshold
     void gc();
     size_t objectCount() const { return nobjects; }
 

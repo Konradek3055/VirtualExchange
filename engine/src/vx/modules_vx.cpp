@@ -1010,16 +1010,108 @@ def _now():
 
 )VX";
 
+const char* SYS = R"VX(
+maxsize = 9223372036854775807
+byteorder = "little"
+version_info = (1, 0, 0, "final", 0)
+version = "1.0.0 (Vexa VX, C++20 bytecode VM)"
+platform = __sys_platform()
+argv = __sys_argv()
+path = __sys_path()
+
+class _Implementation:
+    name = "vexa"
+    version = version_info
+    cache_tag = None
+
+implementation = _Implementation()
+
+class _Stream:
+    def __init__(self, err):
+        self._err = err
+    def write(self, s):
+        s = str(s)
+        __sys_write(s, self._err)
+        return len(s)
+    def flush(self):
+        __sys_flush(self._err)
+    def isatty(self):
+        return False
+
+stdout = _Stream(False)
+stderr = _Stream(True)
+
+def exit(code=None):
+    raise SystemExit(code)
+
+def getrecursionlimit():
+    return __sys_getrec()
+
+def setrecursionlimit(n):
+    __sys_setrec(n)
+)VX";
+
 struct Src { const char* name; const char* src; };
-const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}, {"re", RE}, {"datetime", DATETIME}};
+const Src MODULES[] = {{"collections", COLLECTIONS}, {"statistics", STATISTICS}, {"re", RE}, {"datetime", DATETIME}, {"sys", SYS}};
 
 }  // namespace
 
 // Returns true and installs the module if `name` is one of the VX-written standard modules.
+void VM::emitText(const std::string& text, bool err, bool flush) {
+    std::string& pend = err ? errPending : printPending;
+    auto& out = err && printErr ? printErr : print;
+    std::string all = pend + text;
+    pend.clear();
+    size_t st = 0;
+    for (size_t nl; (nl = all.find('\n', st)) != std::string::npos; st = nl + 1) out(all.substr(st, nl - st));
+    pend = all.substr(st);
+    if (pend.size() > limits.maxString) pend.clear();
+    if (flush && !pend.empty()) { out(pend); pend.clear(); }
+}
+
+void VM::installSysNatives() {
+    if (hostMaxDepth == 0) hostMaxDepth = limits.maxDepth;
+    defineNative("__sys_platform", [](VM& vm, int, Value*, const KwArgs*) {
+#if defined(__ANDROID__)
+        return vm.strv("android");
+#elif defined(_WIN32)
+        return vm.strv("win32");
+#elif defined(__APPLE__)
+        return vm.strv("darwin");
+#else
+        return vm.strv("linux");
+#endif
+    });
+    auto strList = [](VM& vm, const std::vector<std::string>& v) {
+        ObjList* l = vm.list();
+        vm.roots.push_back(Value::obj(l));
+        for (auto& s : v) l->v.push_back(vm.strv(s));
+        vm.roots.pop_back();
+        return Value::obj(l);
+    };
+    defineNative("__sys_argv", [strList](VM& vm, int, Value*, const KwArgs*) { return strList(vm, vm.sysArgv.empty() ? std::vector<std::string>{""} : vm.sysArgv); });
+    defineNative("__sys_path", [strList](VM& vm, int, Value*, const KwArgs*) { return strList(vm, vm.sysPath); });
+    defineNative("__sys_write", [](VM& vm, int argc, Value* a, const KwArgs*) {
+        if (argc != 2) vm.fail("TypeError", "write() takes 1 argument");
+        vm.emitText(vm.toStr(a[0]), vm.truthy(a[1]));
+        return Value::nil();
+    });
+    defineNative("__sys_flush", [](VM& vm, int, Value* a, const KwArgs*) { vm.emitText("", vm.truthy(a[0]), true); return Value::nil(); });
+    defineNative("__sys_getrec", [](VM& vm, int, Value*, const KwArgs*) { return Value::num(vm.limits.maxDepth); });
+    defineNative("__sys_setrec", [](VM& vm, int, Value* a, const KwArgs*) {
+        int64_t n = vm.intArg(a[0], "setrecursionlimit");
+        if (n < 1) vm.fail("ValueError", "recursion limit must be greater or equal than 1");
+        // the host's limit is a sandbox guarantee: programs may lower it, never raise it above the host's value
+        vm.limits.maxDepth = (int)std::min<int64_t>(n, vm.hostMaxDepth);
+        return Value::nil();
+    });
+}
+
 bool VM::installVxModule(const std::string& name) {
     for (auto& m : MODULES) {
         if (name != m.name) continue;
         if (name == "re") installRegexNatives();
+        if (name == "sys") installSysNatives();
         ObjDict* mod = module(name);
         ObjDict* saved = compilingGlobals;
         compilingGlobals = mod;

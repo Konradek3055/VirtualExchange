@@ -911,7 +911,7 @@ private:
             if (t.t == TT::Op && (t.s == "<" || t.s == ">" || t.s == "<=" || t.s == ">=" || t.s == "==" || t.s == "!=")) { op = t.s; p++; }
             else if (at("in")) { p++; op = "in"; }
             else if (at("not") && peek(1).s == "in") { p += 2; op = "not in"; }
-            else if (at("is")) { p++; op = accept("not") ? "!=" : "=="; }
+            else if (at("is")) { p++; op = accept("not") ? "is not" : "is"; }
             else break;
             ops.push_back(op);
             items.push_back(bitOr());

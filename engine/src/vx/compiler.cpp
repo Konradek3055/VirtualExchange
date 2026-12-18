@@ -205,6 +205,16 @@ private:
                 emit(OP_POP, 0, l);
                 break;
             case SK::Assign:
+                if (s->targets.size() == 1 && (s->targets[0]->k == EK::Tuple || s->targets[0]->k == EK::List) &&
+                    (s->v->k == EK::Tuple || s->v->k == EK::List) && s->v->items.size() == s->targets[0]->items.size() &&
+                    s->v->items.size() >= 2 && s->v->items.size() <= 255) {
+                    // `a, b = x, y` / `self.x, self.y = x, y`: values straight onto the stack, no tuple object
+                    // (same order as Python: all values first, left to right, then the targets left to right)
+                    for (auto& x : s->v->items) expr(x.get());
+                    emit(OP_REVERSE, (uint32_t)s->v->items.size(), l);
+                    for (auto& x : s->targets[0]->items) store(x.get());
+                    break;
+                }
                 expr(s->v.get());
                 for (size_t i = 0; i < s->targets.size(); i++) {
                     if (i + 1 < s->targets.size()) emit(OP_DUP, 0, l);
@@ -486,7 +496,7 @@ private:
     }
     uint32_t cmpop(const std::string& o) {
         static const std::unordered_map<std::string, CmpOp> ops = {
-            {"<", C_LT}, {">", C_GT}, {"<=", C_LE}, {">=", C_GE}, {"==", C_EQ}, {"!=", C_NE}, {"in", C_IN}};
+            {"<", C_LT}, {">", C_GT}, {"<=", C_LE}, {">=", C_GE}, {"==", C_EQ}, {"!=", C_NE}, {"in", C_IN}, {"is", C_IS}, {"is not", C_IS_NOT}};
         auto it = ops.find(o);
         return it != ops.end() ? it->second : C_NOT_IN;
     }

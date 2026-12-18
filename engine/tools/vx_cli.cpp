@@ -49,6 +49,7 @@ static void setupImports(VM& vm, const std::string& baseDir) {
         for (char c : e) { if (c == sep) { if (!cur.empty()) dirs.push_back(cur); cur.clear(); } else cur += c; }
         if (!cur.empty()) dirs.push_back(cur);
     }
+    vm.sysPath = dirs;
     vm.moduleLoader = [dirs](const std::string& name, std::string& src, std::string& path) {
         std::string rel = name;
         for (char& c : rel) if (c == '.') c = '/';
@@ -106,6 +107,7 @@ static void configure(VM& vm, const std::vector<std::string>& args) {
         return Value::num(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
     })));
     vm.installStandard(args);   // the vx program is the `standard` profile: fs, os, socket, http
+    vm.printErr = [](const std::string& s) { fflush(stdout); fwrite(s.data(), 1, s.size(), stderr); fputc('\n', stderr); fflush(stderr); };
     ObjList* l = vm.list();
     for (auto& s : args) l->v.push_back(vm.strv(s));
     vm.setGlobal("args", Value::obj(l));
@@ -191,12 +193,30 @@ int main(int argc, char** argv) {
     for (int i = 2; i < argc; i++) args.push_back(argv[i]);
     VM vm;
     configure(vm, args);
+    vm.sysArgv.push_back(path);
+    for (auto& a : args) vm.sysArgv.push_back(a);
     size_t slash = path.find_last_of("/\\");
     setupImports(vm, slash == std::string::npos ? "." : path.substr(0, slash));
     try {
         vm.run(src, path);
+        vm.emitText("", false, true);
+        vm.emitText("", true, true);
     } catch (VxError& e) {
+        vm.emitText("", false, true);
+        vm.emitText("", true, true);
         fflush(stdout);
+        if (e.kind == "SystemExit") {            // sys.exit(code): number → exit status, text → stderr and status 1
+            std::string m = e.what();
+            auto pos = m.find("SystemExit");
+            if (pos != std::string::npos) m = m.substr(pos + 10);
+            while (!m.empty() && (m[0] == ':' || m[0] == ' ')) m.erase(0, 1);
+            if (m.empty() || m == "None") return 0;
+            char* end = nullptr;
+            long code = std::strtol(m.c_str(), &end, 10);
+            if (end && *end == 0) return (int)code;
+            fprintf(stderr, "%s\n", m.c_str());
+            return 1;
+        }
         fprintf(stderr, "%s: %s\n", path.c_str(), e.full().c_str());
         return 1;
     } catch (std::exception& e) {

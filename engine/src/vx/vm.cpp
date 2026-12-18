@@ -20,7 +20,7 @@ static size_t hashDepth(const Value& v, int depth) {
         case VT::Bool: return v.b ? 1231 : 1237;
         case VT::Num: { double d = v.n == 0 ? 0.0 : v.n; return std::hash<double>()(d); }
         case VT::Obj:
-            if (v.o->type == OT::Str) return ((ObjStr*)v.o)->hash;
+            if (v.o->type == OT::Str) return ((ObjStr*)v.o)->getHash();
             if (v.o->type == OT::Bytes) return std::hash<std::string>()(((ObjBytes*)v.o)->data) ^ 0x5bd1e995;
             if (v.o->type == OT::BigInt) return bigHash(v);
             if (v.o->type == OT::List && ((ObjList*)v.o)->tuple) {
@@ -44,6 +44,7 @@ static bool eqDepth(const Value& a, const Value& b, int depth) {
         case VT::Num: return a.n == b.n;
         case VT::Obj:
             if (a.o == b.o) return true;
+            if (a.o->type == OT::Str && b.o->type == OT::Str) return !((ObjStr*)a.o)->interned && ((ObjStr*)a.o)->s == ((ObjStr*)b.o)->s;
             if (a.o->type == OT::Bytes && b.o->type == OT::Bytes) return ((ObjBytes*)a.o)->data == ((ObjBytes*)b.o)->data;
             if (a.o->type == OT::BigInt && b.o->type == OT::BigInt) { auto *x = (ObjBigInt*)a.o, *y = (ObjBigInt*)b.o; return x->neg == y->neg && x->mag == y->mag; }
             if (a.o->type == OT::List && b.o->type == OT::List && ((ObjList*)a.o)->tuple && ((ObjList*)b.o)->tuple) {
@@ -169,6 +170,15 @@ void VM::internInsert(ObjStr* s) {
 }
 
 ObjStr* VM::str(std::string_view s) {
+    if (s.size() > INTERN_MAX) {
+        if (s.size() > limits.maxString) error("String is too long");
+        ObjStr* o = alloc<ObjStr>(std::string(s), 0);
+        o->interned = false;
+        o->hashed = false;
+        strBytes += s.size();
+        if (strBytes >= nextGcBytes) gcPending = true;
+        return o;
+    }
     size_t h = std::hash<std::string_view>()(s);
     if (!itab.empty()) {
         size_t mask = itab.size() - 1;
@@ -184,6 +194,9 @@ ObjStr* VM::str(std::string_view s) {
     ObjStr* o = alloc<ObjStr>(std::string(s), h);
     internInsert(o);
     icount++;
+    // text lives outside the object pool: count it too, so string garbage triggers the GC and the memory limit
+    strBytes += s.size();
+    if (strBytes >= nextGcBytes) gcPending = true;
     return o;
 }
 
@@ -310,6 +323,7 @@ void VM::gc() {
     for (auto& [n, c] : errClasses) markObj(c);
     for (ObjUpval* u = openUpvals; u; u = u->nextOpen) markObj(u);
     markObj(s_init); markObj(s_str); markObj(s_len);
+    for (ObjStr* s : binopNames) if (s) markObj(s);
     for (auto& [k, v] : nameCache) markObj(v);
     if (markHost) markHost(*this);
     // Słaba tablica napisów
@@ -325,15 +339,22 @@ void VM::gc() {
         icount = live.size();
     }
     Obj** link = &objects;
-    size_t live = 0;
+    size_t live = 0, liveBytes = 0;
     while (*link) {
         Obj* o = *link;
-        if (o->marked) { o->marked = false; link = &o->next; live++; }
-        else { *link = o->next; freeObj(o); }
+        if (o->marked) {
+            o->marked = false;
+            link = &o->next;
+            live++;
+            if (o->type == OT::Str) liveBytes += ((ObjStr*)o)->s.size();
+        } else { *link = o->next; freeObj(o); }
     }
     nobjects = live;
     nextGc = std::max<size_t>(50000, live * 2);
+    strBytes = liveBytes;
+    nextGcBytes = std::max<size_t>(32u << 20, liveBytes * 2);
     gcPending = false;
+    if (liveBytes > limits.maxStringBytes) outOfMemory();
 }
 
 // ---------------------------------------------------------------------- pomocnicze
@@ -506,6 +527,17 @@ std::string VM::toStr(Value v, bool repr) {
     }
 }
 
+// `is`: the same object (objects) or the same value and kind (None, bool, int, float are values in the VM)
+static bool identical(Value a, Value b) {
+    if (a.t != b.t) return false;
+    switch (a.t) {
+        case VT::Nil: return true;
+        case VT::Bool: return a.b == b.b;
+        case VT::Num: return a.n == b.n && a.fl == b.fl;
+        default: return a.o == b.o;
+    }
+}
+
 bool VM::equal(Value a, Value b) {
     if (dataDepth >= 200) error("Data nested too deeply to compare");
     DepthGuard g(dataDepth);
@@ -520,6 +552,7 @@ bool VM::equal(Value a, Value b) {
     }
     if (!a.isObj()) return ValueEq()(a, b);
     if (a.o == b.o) return true;
+    if (a.o->type == OT::Str && b.o->type == OT::Str) return !((ObjStr*)a.o)->interned && ((ObjStr*)a.o)->s == ((ObjStr*)b.o)->s;
     if (a.o->type == OT::Bytes && b.o->type == OT::Bytes) return ((ObjBytes*)a.o)->data == ((ObjBytes*)b.o)->data;
     if (a.o->type == OT::List && b.o->type == OT::List) {
         auto& x = ((ObjList*)a.o)->v; auto& y = ((ObjList*)b.o)->v;
@@ -577,6 +610,26 @@ int64_t VM::length(Value v) {
         default: break;
     }
     error(std::string("len(): ") + typeName(v) + " has no length");
+}
+
+bool VM::inlineBinop(uint32_t op, Value a, Value b) {
+    // a.__op__(b) as a normal frame of the interpreter loop (no C++ recursion, no argument copies). Only when the
+    // reflected method of b cannot be involved: b is not an instance, or both have the same class (as in Python).
+    if (op >= 13) return false;
+    if (b.isObj() && b.o->type == OT::Inst && ((ObjInst*)b.o)->cls != ((ObjInst*)a.o)->cls) return false;
+    static const char* names[] = {"__add__", "__sub__", "__mul__", "__truediv__", "__floordiv__", "__mod__", "__pow__", "__matmul__", "__and__", "__or__", "__xor__", "__lshift__", "__rshift__"};
+    ObjStr*& key = binopNames[op];
+    if (!key) key = str(names[op]);
+    Value* m = ((ObjInst*)a.o)->cls->lookup(key);
+    if (!m || !m->isObj() || m->o->type != OT::Closure) return false;
+    ObjFunc* fn = ((ObjClosure*)m->o)->fn;
+    if (fn->nparams != 2 || fn->varargs >= 0 || fn->varkw >= 0 || fn->isGenerator) return false;
+    size_t base = sp;
+    push(a);
+    push(b);
+    enterClosure((ObjClosure*)m->o, base, base, 2, nullptr, false);
+    frames.back().binop = (uint8_t)(op + 1);
+    return true;
 }
 
 Value VM::instanceOp(Value a, const char* name, Value b, bool& done) {
@@ -776,7 +829,7 @@ void VM::setAttr(Value obj, ObjStr* name, Value v) {
     if (obj.isObj()) {
         if (obj.o->type == OT::Inst) {
             auto* in = (ObjInst*)obj.o;
-            if (!in->cls->methods.empty() || !in->cls->mro.empty()) {
+            if (in->cls->anyProp()) {        // only classes with a property need the descriptor lookup
                 Value* m = in->cls->lookup(name);
                 if (m && m->isObj() && m->o->type == OT::Desc && ((ObjDesc*)m->o)->kind == ObjDesc::Property) {
                     auto* d = (ObjDesc*)m->o;
@@ -787,10 +840,16 @@ void VM::setAttr(Value obj, ObjStr* name, Value v) {
                 }
             }
             in->fields[name] = v;
+            if (in->fields.size() > in->cls->fieldHint && in->fields.size() <= 64) in->cls->fieldHint = (uint32_t)in->fields.size();
             return;
         }
         if (obj.o->type == OT::Dict) { ((ObjDict*)obj.o)->set(Value::obj(name), v); return; }
-        if (obj.o->type == OT::Class) { ((ObjClass*)obj.o)->methods[name] = v; return; }
+        if (obj.o->type == OT::Class) {
+            auto* c = (ObjClass*)obj.o;
+            c->methods[name] = v;
+            if (v.isObj() && v.o->type == OT::Desc) c->hasProp = true;
+            return;
+        }
         if (obj.o->type == OT::Vec) {
             auto* w = (ObjVec*)obj.o;
             double d = numArg(v, "Vec3");
@@ -1230,8 +1289,15 @@ void VM::enterClosure(ObjClosure* cl, size_t base, size_t ret, int argc, const K
     budget(8);
     if ((int)frames.size() >= std::min(limits.maxDepth, 1000)) error("Maximum recursion depth exceeded (limit " + std::to_string(limits.maxDepth) + ")");
     ObjFunc* f = cl->fn;
-    const int self = f->isMethod ? 1 : 0;
     if (base + f->nlocals + 64 >= STACK_MAX) error("Stack overflow");
+    if (argc == f->nparams && !kw && f->varargs < 0 && f->varkw < 0 && !f->isGenerator) [[likely]] {
+        // common case: exact positional arguments – only clear the other locals and push the frame
+        for (size_t i = (size_t)argc; i < (size_t)f->nlocals; i++) stack[base + i] = Value::nil();
+        sp = base + f->nlocals;
+        frames.push_back({cl, f->code.data(), (uint32_t)base, (uint32_t)ret, init});
+        return;
+    }
+    const int self = f->isMethod ? 1 : 0;
     size_t n = (size_t)f->nparams;
     size_t npos = f->varargs >= 0 ? (size_t)f->npos : n;
     Value extra = Value::nil(), extraKw = Value::nil();
@@ -1322,6 +1388,7 @@ void VM::callAt(size_t callee, int argc, const KwArgs* kw, bool) {
         case OT::Class: {
             auto* c = (ObjClass*)fn.o;
             ObjInst* in = alloc<ObjInst>(c);
+            if (c->fieldHint) in->fields.reserve(c->fieldHint);     // one allocation instead of growing 1, 2, 4, 8
             stack[callee] = Value::obj(in);
             Value* init = c->lookup(s_init);
             if (init && init->isObj() && init->o->type == OT::Closure) { enterClosure((ObjClosure*)init->o, callee, callee, argc + 1, kw, true); return; }
@@ -1413,7 +1480,7 @@ bool VM::resumeGen(ObjGen* g, Value& out, Value send, const Value* thr) {
     for (auto& v : g->saved) stack[sp++] = v;
     const uint32_t* ip = g->cl->fn->code.data() + g->ip;
     bool first = g->ip == 0;
-    frames.push_back({g->cl, ip, (uint32_t)base, (uint32_t)ret, false, g});
+    frames.push_back({g->cl, ip, (uint32_t)base, (uint32_t)ret, false, 0, g});
     size_t me = frames.size() - 1;
     for (auto& h : g->handlers) handlers.push_back({me, h.stack + base, h.target});
     g->handlers.clear();
@@ -1528,7 +1595,12 @@ void VM::execute(size_t stopDepth) {
                     case OP_DUP: push(peek()); break;
                     case OP_DUP2: { Value a = peek(1), b = peek(); push(a); push(b); break; }
                     case OP_SWAP: std::swap(stack[sp - 1], stack[sp - 2]); break;
-                    case OP_GET_LOCAL: push(slots[arg]); break;
+                    case OP_GET_LOCAL: {
+                        const Value& v = slots[arg];
+                        if (v.t == VT::Obj && v.o->type == OT::Str) [[unlikely]] ((ObjStr*)v.o)->owned = false;   // copied: no longer only in this slot
+                        push(v);
+                        break;
+                    }
                     case OP_SET_LOCAL: slots[arg] = pop(); break;
                     case OP_GET_GLOBAL: {
                         // inline cache: index in the module globals (bit 31 set = index in the root/builtins dict)
@@ -1561,10 +1633,26 @@ void VM::execute(size_t stopDepth) {
                         if (i != SIZE_MAX) gc_[arg] = (uint32_t)(i + 1);
                         break;
                     }
-                    case OP_GET_UPVAL: push(*f->cl->up[arg]->loc); break;
+                    case OP_GET_UPVAL: {
+                        const Value& v = *f->cl->up[arg]->loc;
+                        if (v.t == VT::Obj && v.o->type == OT::Str) [[unlikely]] ((ObjStr*)v.o)->owned = false;
+                        push(v);
+                        break;
+                    }
                     case OP_SET_UPVAL: *f->cl->up[arg]->loc = pop(); break;
                     case OP_GET_ATTR: { SAVE(); Value o = pop(); push(getAttr(o, KSTR(arg))); break; }
-                    case OP_SET_ATTR: { SAVE(); Value v = pop(); Value o = pop(); setAttr(o, KSTR(arg), v); break; }
+                    case OP_SET_ATTR: {
+                        Value v = pop(), o = pop();
+                        if (o.isObj() && o.o->type == OT::Inst && !((ObjInst*)o.o)->cls->anyProp()) [[likely]] {
+                            auto* in = (ObjInst*)o.o;            // plain instance field (no property in the class)
+                            in->fields[KSTR(arg)] = v;
+                            if (in->fields.size() > in->cls->fieldHint && in->fields.size() <= 64) in->cls->fieldHint = (uint32_t)in->fields.size();
+                            break;
+                        }
+                        SAVE();
+                        setAttr(o, KSTR(arg), v);
+                        break;
+                    }
                     case OP_GET_INDEX: { SAVE(); Value i = pop(); Value o = pop(); push(getIndex(o, i)); break; }
                     case OP_SET_INDEX: {
                         SAVE();
@@ -1665,6 +1753,23 @@ void VM::execute(size_t stopDepth) {
                             double r = op == B_ADD ? a.n + b.n : op == B_SUB ? a.n - b.n : op == B_MUL ? a.n * b.n : 0;
                             if ((op == B_ADD || op == B_SUB || op == B_MUL) && (fl || std::fabs(r) < 9007199254740992.0)) { a.n = r; a.fl = fl; break; }
                         }
+                        if (op == B_ADD && a.t == VT::Obj && a.o->type == OT::Str && b.isObj() && b.o->type == OT::Str) {
+                            auto* x = (ObjStr*)a.o;
+                            const std::string& y = ((ObjStr*)b.o)->s;
+                            if (x->owned && !x->interned) {                   // only this slot holds it: append in place
+                                if (x->s.size() + y.size() > limits.maxString) { SAVE(); error("String is too long"); }
+                                x->s += y;
+                                x->hashed = false;
+                                strBytes += y.size();
+                                if (strBytes >= nextGcBytes) gcPending = true;
+                                break;
+                            }
+                            SAVE();
+                            Value r = binary((int)op, a, b);
+                            if (r.isObj() && r.o->type == OT::Str && !((ObjStr*)r.o)->interned) ((ObjStr*)r.o)->owned = true;   // new object, only in this slot
+                            slots[arg & 0xFFFF] = r;
+                            break;
+                        }
                         SAVE();
                         Value r = binary((int)op, a, b);
                         slots[arg & 0xFFFF] = r;
@@ -1679,6 +1784,11 @@ void VM::execute(size_t stopDepth) {
                                 case C_LT: r = x < y; break; case C_GT: r = x > y; break;
                                 case C_LE: r = x <= y; break; case C_GE: r = x >= y; break;
                                 case C_EQ: r = x == y; break; default: r = x != y;
+                            }
+                            if (opOf(*ip) == OP_JUMP_IF_FALSE) {     // compare-and-branch: `if n < 2:` without a bool on the stack
+                                uint32_t nx = *ip++;
+                                if (!r) ip = f->cl->fn->code.data() + argOf(nx);
+                                break;
                             }
                             push(Value::boolean(r));
                             break;
@@ -1711,6 +1821,7 @@ void VM::execute(size_t stopDepth) {
                             if (c == 'z') { push(Value::num(w->z)); break; }
                         }
                         SAVE();
+                        if (o.isObj() && o.o->type == OT::Str) ((ObjStr*)o.o)->owned = false;   // a bound method may keep it
                         push(getAttr(o, name));
                         break;
                     }
@@ -1759,6 +1870,7 @@ void VM::execute(size_t stopDepth) {
                             }
                         }
                         SAVE();
+                        if (a.isObj() && a.o->type == OT::Inst && inlineBinop(arg, a, b)) { RELOAD(); break; }
                         push(binary(arg, a, b));
                         break;
                     }
@@ -1795,7 +1907,15 @@ void VM::execute(size_t stopDepth) {
                                 case C_LE: r = a.n <= b.n; break; case C_GE: r = a.n >= b.n; break;
                                 case C_EQ: r = a.n == b.n; break; default: r = a.n != b.n;
                             }
-                            if (arg <= C_NE) { push(Value::boolean(r)); break; }
+                            if (arg <= C_NE) {
+                                if (opOf(*ip) == OP_JUMP_IF_FALSE) {
+                                    uint32_t nx = *ip++;
+                                    if (!r) ip = f->cl->fn->code.data() + argOf(nx);
+                                    break;
+                                }
+                                push(Value::boolean(r));
+                                break;
+                            }
                         }
                         SAVE();
                         bool r;
@@ -1804,6 +1924,8 @@ void VM::execute(size_t stopDepth) {
                             case C_NE: r = !equal(a, b); break;
                             case C_IN: r = contains(b, a); break;
                             case C_NOT_IN: r = !contains(b, a); break;
+                            case C_IS: r = identical(a, b); break;
+                            case C_IS_NOT: r = !identical(a, b); break;
                             case C_LT: r = compare(a, b) < 0; break;
                             case C_GT: r = compare(a, b) > 0; break;
                             case C_LE: r = compare(a, b) <= 0; break;
@@ -1818,7 +1940,7 @@ void VM::execute(size_t stopDepth) {
                         ip = to;
                         break;
                     }
-                    case OP_JUMP_IF_FALSE: { Value c = pop(); if (!truthy(c)) ip = f->cl->fn->code.data() + arg; break; }
+                    case OP_JUMP_IF_FALSE: { Value c = pop(); if (!(c.t == VT::Bool ? c.b : truthy(c))) ip = f->cl->fn->code.data() + arg; break; }
                     case OP_JUMP_IF_FALSE_KEEP: if (!truthy(peek())) ip = f->cl->fn->code.data() + arg; break;
                     case OP_JUMP_IF_TRUE_KEEP: if (truthy(peek())) ip = f->cl->fn->code.data() + arg; break;
                     case OP_CALL: {
@@ -1826,7 +1948,9 @@ void VM::execute(size_t stopDepth) {
                         if (gcPending) safePoint();
                         size_t callee = sp - arg - 1;
                         size_t depth = frames.size();
-                        callAt(callee, (int)arg, nullptr, false);
+                        const Value& fv = stack[callee];
+                        if (fv.isObj() && fv.o->type == OT::Closure) enterClosure((ObjClosure*)fv.o, callee + 1, callee, (int)arg, nullptr, false);
+                        else callAt(callee, (int)arg, nullptr, false);
                         if (frames.size() > depth) RELOAD(); else slots = &stack[f->base];
                         break;
                     }
@@ -1893,6 +2017,13 @@ void VM::execute(size_t stopDepth) {
                     }
                     case OP_RETURN: {
                         Value r = pop();
+                        if (f->binop && isNotImpl(r)) [[unlikely]] {      // inlined a.__op__(b) declined
+                            static const char* sym[] = {"+", "-", "*", "/", "//", "%", "**", "@", "&", "|", "^", "<<", ">>"};
+                            std::string m = std::string("unsupported operand type(s) for ") + sym[f->binop - 1] + ": '" +
+                                            typeName(stack[f->base]) + "' and '" + typeName(stack[f->base + 1]) + "'";
+                            SAVE();
+                            fail("TypeError", m);
+                        }
                         if (f->gen) { f->gen->done = true; f->gen->saved.clear(); f->gen->handlers.clear(); r = Value::nil(); }
                         closeUpvals(f->base);
                         if (f->init) r = stack[f->base];
@@ -1932,6 +2063,7 @@ void VM::execute(size_t stopDepth) {
                         push(Value::obj(d));
                         break;
                     }
+                    case OP_REVERSE: std::reverse(&stack[sp - arg], &stack[sp - 1] + 1); break;
                     case OP_UNPACK: {
                         SAVE();
                         Value v = pop();
@@ -2046,6 +2178,7 @@ void VM::execute(size_t stopDepth) {
                         auto* c = (ObjClass*)peek().o;
                         if (v.isObj() && v.o->type == OT::Closure) ((ObjClosure*)v.o)->owner = c;
                         c->methods[KSTR(arg)] = v;
+                        if (v.isObj() && v.o->type == OT::Desc) c->hasProp = true;
                         break;
                     }
                     case OP_GET_SUPER: {
